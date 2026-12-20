@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using KryonDesk.Core.Models;
 using KryonDesk.Core.Storage;
+using KryonDesk.Core.SystemServices;
 
 namespace KryonDesk.Core.Mcp;
 
@@ -203,7 +204,7 @@ public sealed class McpClientService
             {
                 ["protocolVersion"] = "2024-11-05",
                 ["capabilities"] = new JsonObject(),
-                ["clientInfo"] = new JsonObject { ["name"] = "KryonDesk", ["version"] = "1.0.0" }
+                ["clientInfo"] = new JsonObject { ["name"] = "KryonDesk", ["version"] = GitHubUpdateService.CurrentVersion }
             }
         };
         await proc.StandardInput.WriteLineAsync(init.ToJsonString());

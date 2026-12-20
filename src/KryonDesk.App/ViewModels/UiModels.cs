@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using KryonDesk.Core.Agent;
 using KryonDesk.Core.Models;
+using KryonDesk.Core.Storage;
 
 namespace KryonDesk.App.ViewModels;
 
@@ -209,6 +211,125 @@ public sealed partial class AssistantSegmentViewModel : ObservableObject
     }
 }
 
+// Wrapper UI untuk lampiran konteks (file teks, folder, diff, atau gambar dengan thumbnail aman tanpa file lock)
+public sealed partial class AttachmentViewModel : ObservableObject
+{
+    public ContextAttachment Model { get; }
+    public string FullPath { get; }
+    public bool IsImage => Model.Kind == AttachmentKind.Image;
+    public bool IsNotImage => !IsImage;
+    public string Label => Model.Label;
+
+    public string MetadataText
+    {
+        get
+        {
+            if (IsImage)
+            {
+                var parts = new List<string>();
+                if (Model.ImageWidth > 0 && Model.ImageHeight > 0)
+                {
+                    parts.Add($"{Model.ImageWidth}x{Model.ImageHeight}");
+                }
+                if (Model.FileSizeBytes > 0)
+                {
+                    parts.Add(ImageAttachmentHelper.FormatFileSize(Model.FileSizeBytes));
+                }
+                return parts.Count > 0 ? string.Join(" · ", parts) : "Image";
+            }
+
+            return Model.Kind.ToString();
+        }
+    }
+
+    public string TooltipText => IsImage ? $"{Label} ({MetadataText}) — Click to preview" : Label;
+
+    private Bitmap? _thumbnail;
+    private bool _thumbnailAttempted;
+
+    public Bitmap? Thumbnail
+    {
+        get
+        {
+            if (!IsImage) return null;
+            if (!_thumbnailAttempted)
+            {
+                _thumbnailAttempted = true;
+                _thumbnail = LoadThumbnail(FullPath, 320);
+            }
+            return _thumbnail;
+        }
+    }
+
+    public AttachmentViewModel(ContextAttachment model, string? dataDirectory = null)
+    {
+        Model = model;
+        FullPath = model.Kind == AttachmentKind.Image
+            ? ImageAttachmentHelper.ResolveAttachmentPath(model.Path, dataDirectory)
+            : model.Path;
+    }
+
+    private static Bitmap? LoadThumbnail(string path, int decodeWidth)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
+        try
+        {
+            var bytes = File.ReadAllBytes(path);
+            using var ms = new MemoryStream(bytes);
+            return Bitmap.DecodeToWidth(ms, decodeWidth);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+}
+
+// Representasi satu baris file yang diubah dalam kartu ringkasan diff yang dapat dilipat
+public sealed partial class FileDiffItemViewModel : ObservableObject
+{
+    public FileDiffRecord Record { get; }
+    public string FileName { get; }
+    public string DirectoryPath { get; }
+    public bool HasDirectoryPath => !string.IsNullOrWhiteSpace(DirectoryPath);
+    public string AddedText => $"+{Record.AddedLines}";
+    public string RemovedText => $"-{Record.RemovedLines}";
+    public string BadgeText { get; }
+    public IBrush BadgeBrush { get; }
+    public bool HasBadgeText => !string.IsNullOrEmpty(BadgeText);
+    public string FallbackIconName { get; }
+
+    public FileDiffItemViewModel(FileDiffRecord record)
+    {
+        Record = record;
+        var norm = (record.RelativePath ?? string.Empty).Replace('\\', '/');
+        FileName = Path.GetFileName(norm);
+        var dir = Path.GetDirectoryName(norm)?.Replace('\\', '/') ?? string.Empty;
+        DirectoryPath = string.IsNullOrWhiteSpace(dir) ? string.Empty : dir;
+
+        var ext = Path.GetExtension(FileName).ToLowerInvariant();
+        (BadgeText, BadgeBrush, FallbackIconName) = ext switch
+        {
+            ".cs" => ("C#", SolidColorBrush.Parse("#34d399"), "file"),
+            ".ts" or ".tsx" => ("TS", SolidColorBrush.Parse("#60a5fa"), "file"),
+            ".js" or ".jsx" or ".mjs" or ".cjs" => ("JS", SolidColorBrush.Parse("#fbbf24"), "file"),
+            ".py" => ("PY", SolidColorBrush.Parse("#60a5fa"), "file"),
+            ".go" => ("GO", SolidColorBrush.Parse("#38bdf8"), "file"),
+            ".rs" => ("RS", SolidColorBrush.Parse("#fb923c"), "file"),
+            ".php" => ("PH", SolidColorBrush.Parse("#a78bfa"), "file"),
+            ".json" => ("{}", SolidColorBrush.Parse("#fbbf24"), "file"),
+            ".md" => ("MD", SolidColorBrush.Parse("#9a9aa6"), "file"),
+            ".axaml" or ".xaml" or ".xml" or ".html" or ".htm" => ("<>", SolidColorBrush.Parse("#a78bfa"), "file"),
+            ".css" or ".scss" or ".sass" => ("#", SolidColorBrush.Parse("#60a5fa"), "file"),
+            ".sql" => ("DB", SolidColorBrush.Parse("#f472b6"), "file"),
+            ".ps1" or ".sh" or ".bat" or ".cmd" => (">_", SolidColorBrush.Parse("#34d399"), "file"),
+            ".yml" or ".yaml" or ".toml" => ("YM", SolidColorBrush.Parse("#f87171"), "file"),
+            ".svg" or ".png" or ".jpg" or ".jpeg" or ".webp" or ".gif" or ".bmp" => (string.Empty, SolidColorBrush.Parse("#a78bfa"), "image"),
+            _ => (string.Empty, SolidColorBrush.Parse("#9a9aa6"), "file")
+        };
+    }
+}
+
 public sealed partial class ChatMessageViewModel : ObservableObject
 {
     public ChatMessage Model { get; }
@@ -222,6 +343,7 @@ public sealed partial class ChatMessageViewModel : ObservableObject
     [ObservableProperty] private bool _isStreaming;
     [ObservableProperty] private bool _isTimelineExpanded;
     [ObservableProperty] private bool _isReasoningExpanded;
+    [ObservableProperty] private bool _isDiffListExpanded;
     [ObservableProperty] private string _modelDisplay = string.Empty;
     [ObservableProperty] private string _providerName = string.Empty;
     [ObservableProperty] private MessageFeedback _feedback;
@@ -243,16 +365,20 @@ public sealed partial class ChatMessageViewModel : ObservableObject
 
     public string TimelineChevronIcon => IsTimelineExpanded ? "chevron-down" : "chevron-right";
     public string ReasoningChevronIcon => IsReasoningExpanded ? "chevron-down" : "chevron-right";
+    public string DiffListChevronIcon => IsDiffListExpanded ? "chevron-down" : "chevron-right";
 
     partial void OnIsTimelineExpandedChanged(bool value) => OnPropertyChanged(nameof(TimelineChevronIcon));
     partial void OnIsReasoningExpandedChanged(bool value) => OnPropertyChanged(nameof(ReasoningChevronIcon));
+    partial void OnIsDiffListExpandedChanged(bool value) => OnPropertyChanged(nameof(DiffListChevronIcon));
 
     public System.Collections.ObjectModel.ObservableCollection<AssistantSegmentViewModel> Segments { get; } = [];
     public System.Collections.ObjectModel.ObservableCollection<AgentStepViewModel> Steps { get; } = [];
     public System.Collections.ObjectModel.ObservableCollection<FileDiffRecord> FileDiffs { get; } = [];
-    public System.Collections.ObjectModel.ObservableCollection<ContextAttachment> Attachments { get; } = [];
+    public System.Collections.ObjectModel.ObservableCollection<FileDiffItemViewModel> DiffItems { get; } = [];
+    public System.Collections.ObjectModel.ObservableCollection<AttachmentViewModel> Attachments { get; } = [];
 
     public bool HasSteps => Steps.Count > 0;
+    public bool HasContent => !string.IsNullOrWhiteSpace(Content);
     public bool HasReasoning => !string.IsNullOrWhiteSpace(ReasoningContent);
     public bool HasDiffs => FileDiffs.Count > 0;
     public bool HasAttachments => Attachments.Count > 0;
@@ -277,6 +403,7 @@ public sealed partial class ChatMessageViewModel : ObservableObject
 
     partial void OnContentChanged(string value)
     {
+        OnPropertyChanged(nameof(HasContent));
         OnPropertyChanged(nameof(ShowThinkingPlaceholder));
         OnPropertyChanged(nameof(IsStreamingAndHasContent));
         OnPropertyChanged(nameof(StreamingStatusText));
@@ -317,6 +444,39 @@ public sealed partial class ChatMessageViewModel : ObservableObject
 
     public int DiffAddedTotal => FileDiffs.Sum(d => d.AddedLines);
     public int DiffRemovedTotal => FileDiffs.Sum(d => d.RemovedLines);
+    public string DiffFilesCountText => $"{FileDiffs.Count} file{(FileDiffs.Count == 1 ? "" : "s")} changed";
+    public string DiffAddedTotalText => $"+{DiffAddedTotal}";
+    public string DiffRemovedTotalText => $"-{DiffRemovedTotal}";
+
+    public void UpsertFileDiff(FileDiffRecord diff)
+    {
+        var normalized = (diff.RelativePath ?? string.Empty).Replace('\\', '/');
+        diff.RelativePath = normalized;
+
+        var existingIdx = -1;
+        for (var i = 0; i < FileDiffs.Count; i++)
+        {
+            if (FileDiffs[i].RelativePath.Equals(normalized, StringComparison.OrdinalIgnoreCase))
+            {
+                existingIdx = i;
+                break;
+            }
+        }
+
+        var vm = new FileDiffItemViewModel(diff);
+        if (existingIdx >= 0)
+        {
+            FileDiffs[existingIdx] = diff;
+            DiffItems[existingIdx] = vm;
+        }
+        else
+        {
+            FileDiffs.Add(diff);
+            DiffItems.Add(vm);
+        }
+
+        RefreshComputed();
+    }
 
     public string RelativeTimeText
     {
@@ -330,7 +490,7 @@ public sealed partial class ChatMessageViewModel : ObservableObject
         }
     }
 
-    public ChatMessageViewModel(ChatMessage model)
+    public ChatMessageViewModel(ChatMessage model, string? dataDirectory = null)
     {
         Model = model;
         Content = model.Content;
@@ -351,11 +511,11 @@ public sealed partial class ChatMessageViewModel : ObservableObject
         }
         foreach (var d in model.FileDiffs)
         {
-            FileDiffs.Add(d);
+            UpsertFileDiff(d);
         }
         foreach (var a in model.Attachments)
         {
-            Attachments.Add(a);
+            Attachments.Add(new AttachmentViewModel(a, dataDirectory));
         }
 
         if (IsAssistant)
@@ -577,6 +737,9 @@ public sealed partial class ChatMessageViewModel : ObservableObject
         OnPropertyChanged(nameof(DiffSummaryText));
         OnPropertyChanged(nameof(DiffAddedTotal));
         OnPropertyChanged(nameof(DiffRemovedTotal));
+        OnPropertyChanged(nameof(DiffFilesCountText));
+        OnPropertyChanged(nameof(DiffAddedTotalText));
+        OnPropertyChanged(nameof(DiffRemovedTotalText));
     }
 }
 

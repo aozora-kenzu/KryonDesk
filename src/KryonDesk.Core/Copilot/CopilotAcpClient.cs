@@ -8,6 +8,7 @@ using KryonDesk.Core.Models;
 using KryonDesk.Core.Providers;
 using KryonDesk.Core.Security;
 using KryonDesk.Core.Storage;
+using KryonDesk.Core.SystemServices;
 
 namespace KryonDesk.Core.Copilot;
 
@@ -270,22 +271,41 @@ public sealed class CopilotAcpClient
             return SelectOptionId(optionsJson, decision);
         };
 
-        var promptText = BuildPromptFromHistory(ctx.History);
-        if (isChatOnly)
+        WorkspaceDiffTracker.WorkspaceSnapshot? diffSnapshot = null;
+        if (!isChatOnly && !string.IsNullOrWhiteSpace(ctx.WorkspaceRoot) && Directory.Exists(ctx.WorkspaceRoot))
         {
-            promptText = "[Chat-only mode: answer conversationally without editing files or running shell commands.]\n\n" + promptText;
+            try { diffSnapshot = await WorkspaceDiffTracker.CaptureSnapshotAsync(ctx.WorkspaceRoot, ct); }
+            catch { }
         }
+
+        var promptBlocks = BuildAcpPromptBlocks(ctx.History, isChatOnly, ctx.DataDirectory, session.SupportsImagePrompt);
         var promptParams = new JsonObject
         {
             ["sessionId"] = session.SessionId,
-            ["prompt"] = new JsonArray
-            {
-                new JsonObject { ["type"] = "text", ["text"] = promptText }
-            }
+            ["prompt"] = promptBlocks
         };
 
         using var cancelReg = ct.Register(() => _ = session.CancelAsync());
-        await session.SendRequestAsync("session/prompt", promptParams, TimeSpan.FromMinutes(15), ct);
+        try
+        {
+            await session.SendRequestAsync("session/prompt", promptParams, TimeSpan.FromMinutes(15), ct);
+        }
+        finally
+        {
+            if (diffSnapshot is not null)
+            {
+                try
+                {
+                    var diffs = await WorkspaceDiffTracker.ComputeDiffsAsync(diffSnapshot, CancellationToken.None);
+                    foreach (var diff in diffs)
+                    {
+                        var merged = WorkspaceDiffTracker.UpsertDiff(assistantMsg.FileDiffs, diff);
+                        ctx.OnDiffRecorded?.Invoke(merged);
+                    }
+                }
+                catch { }
+            }
+        }
 
         sw.Stop();
         assistantMsg.Content = contentBuilder.ToString().Trim();
@@ -496,9 +516,10 @@ public sealed class CopilotAcpClient
             {
                 ["protocolVersion"] = AcpProtocolVersion,
                 ["clientCapabilities"] = new JsonObject(),
-                ["clientInfo"] = new JsonObject { ["name"] = "KryonDesk", ["version"] = "1.0.0" }
+                ["clientInfo"] = new JsonObject { ["name"] = "KryonDesk", ["version"] = GitHubUpdateService.CurrentVersion }
             };
-            await session.SendRequestAsync("initialize", initParams, TimeSpan.FromSeconds(25), ct);
+            var initResp = await session.SendRequestAsync("initialize", initParams, TimeSpan.FromSeconds(25), ct);
+            session.SupportsImagePrompt = ParseSupportsImagePrompt(initResp);
 
             var newSessionParams = new JsonObject
             {
@@ -526,7 +547,73 @@ public sealed class CopilotAcpClient
         }
     }
 
-    private static string BuildPromptFromHistory(List<ChatMessage> history)
+    internal static bool ParseSupportsImagePrompt(JsonElement? initResp)
+    {
+        if (initResp is not { ValueKind: JsonValueKind.Object } root)
+        {
+            return true;
+        }
+
+        if (root.TryGetProperty("agentCapabilities", out var caps) && caps.ValueKind == JsonValueKind.Object &&
+            caps.TryGetProperty("promptCapabilities", out var promptCaps) && promptCaps.ValueKind == JsonValueKind.Object &&
+            promptCaps.TryGetProperty("image", out var imgEl) &&
+            (imgEl.ValueKind == JsonValueKind.True || imgEl.ValueKind == JsonValueKind.False))
+        {
+            return imgEl.GetBoolean();
+        }
+
+        // Default true jika server tidak secara eksplisit mengembalikan false
+        return true;
+    }
+
+    internal static JsonArray BuildAcpPromptBlocks(
+        List<ChatMessage> history,
+        bool isChatOnly,
+        string dataDirectory,
+        bool supportsImagePrompt)
+    {
+        var promptText = BuildPromptFromHistory(history, dataDirectory, supportsImagePrompt);
+        if (isChatOnly)
+        {
+            promptText = "[Chat-only mode: answer conversationally without editing files or running shell commands.]\n\n" + promptText;
+        }
+
+        var blocks = new JsonArray();
+        if (!string.IsNullOrEmpty(promptText) || !supportsImagePrompt)
+        {
+            blocks.Add(new JsonObject { ["type"] = "text", ["text"] = promptText });
+        }
+
+        if (supportsImagePrompt)
+        {
+            var lastUser = history.LastOrDefault(m => m.Role == "user");
+            if (lastUser is not null)
+            {
+                foreach (var att in lastUser.Attachments.Where(a => a.Kind == AttachmentKind.Image))
+                {
+                    var img = ImageAttachmentHelper.TryLoadImageContent(att, dataDirectory);
+                    if (img is not null)
+                    {
+                        blocks.Add(new JsonObject
+                        {
+                            ["type"] = "image",
+                            ["data"] = img.Base64Data,
+                            ["mimeType"] = img.MimeType
+                        });
+                    }
+                }
+            }
+        }
+
+        if (blocks.Count == 0)
+        {
+            blocks.Add(new JsonObject { ["type"] = "text", ["text"] = "Please inspect the attached image." });
+        }
+
+        return blocks;
+    }
+
+    private static string BuildPromptFromHistory(List<ChatMessage> history, string dataDirectory, bool supportsImagePrompt)
     {
         var lastUser = history.LastOrDefault(m => m.Role == "user");
         if (lastUser is null) return string.Empty;
@@ -545,10 +632,27 @@ public sealed class CopilotAcpClient
         }
 
         sb.Append(lastUser.Content);
-        if (lastUser.Attachments.Count > 0)
+        var nonImages = lastUser.Attachments.Where(a => a.Kind != AttachmentKind.Image).ToList();
+        var imageAtts = lastUser.Attachments.Where(a => a.Kind == AttachmentKind.Image).ToList();
+        var imageNotes = new List<string>();
+
+        foreach (var img in imageAtts)
+        {
+            var resolved = ImageAttachmentHelper.ResolveAttachmentPath(img.Path, dataDirectory);
+            if (!supportsImagePrompt)
+            {
+                imageNotes.Add($"- Image: {img.Label} ({resolved})");
+            }
+            else if (string.IsNullOrWhiteSpace(resolved) || !File.Exists(resolved))
+            {
+                imageNotes.Add($"- [Image unavailable: {img.Label}]");
+            }
+        }
+
+        if (nonImages.Count > 0 || imageNotes.Count > 0)
         {
             sb.AppendLine("\n\n[Attached Context]");
-            foreach (var att in lastUser.Attachments)
+            foreach (var att in nonImages)
             {
                 sb.AppendLine($"- {att.Kind}: {att.Label} ({att.Path})");
                 if (!string.IsNullOrWhiteSpace(att.ContentPreview))
@@ -557,6 +661,10 @@ public sealed class CopilotAcpClient
                     sb.AppendLine(att.ContentPreview);
                     sb.AppendLine("```");
                 }
+            }
+            foreach (var note in imageNotes)
+            {
+                sb.AppendLine(note);
             }
         }
         return sb.ToString();
@@ -757,6 +865,7 @@ public sealed class CopilotAcpClient
 
         public string SessionId { get; set; } = string.Empty;
         public List<string> AvailableModels { get; set; } = [];
+        public bool SupportsImagePrompt { get; set; } = true;
         public Action<string>? OnTextDelta { get; set; }
         public Action<string>? OnReasoningDelta { get; set; }
         public Action<string, string, string, string, string, string>? OnToolCallUpdate { get; set; }

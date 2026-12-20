@@ -289,6 +289,32 @@ public sealed class AnthropicClient : IAiProviderClient
                 }
                 messages.Add(new JsonObject { ["role"] = "assistant", ["content"] = contentBlocks });
             }
+            else if (msg.Role == "user" && msg.Images.Count > 0)
+            {
+                var contentBlocks = new JsonArray();
+                foreach (var img in msg.Images)
+                {
+                    contentBlocks.Add(new JsonObject
+                    {
+                        ["type"] = "image",
+                        ["source"] = new JsonObject
+                        {
+                            ["type"] = "base64",
+                            ["media_type"] = img.MimeType,
+                            ["data"] = img.Base64Data
+                        }
+                    });
+                }
+                if (!string.IsNullOrEmpty(msg.Content))
+                {
+                    contentBlocks.Add(new JsonObject
+                    {
+                        ["type"] = "text",
+                        ["text"] = msg.Content
+                    });
+                }
+                messages.Add(new JsonObject { ["role"] = "user", ["content"] = contentBlocks });
+            }
             else if (msg.Role is "user" or "assistant")
             {
                 messages.Add(new JsonObject { ["role"] = msg.Role, ["content"] = msg.Content });

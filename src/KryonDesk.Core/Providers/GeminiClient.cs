@@ -265,6 +265,30 @@ public sealed class GeminiClient : IAiProviderClient
                 }
                 contents.Add(new JsonObject { ["role"] = "model", ["parts"] = parts });
             }
+            else if (msg.Role == "user" && msg.Images.Count > 0)
+            {
+                var parts = new JsonArray();
+                foreach (var img in msg.Images)
+                {
+                    parts.Add(new JsonObject
+                    {
+                        ["inlineData"] = new JsonObject
+                        {
+                            ["mimeType"] = img.MimeType,
+                            ["data"] = img.Base64Data
+                        }
+                    });
+                }
+                if (!string.IsNullOrEmpty(msg.Content))
+                {
+                    parts.Add(new JsonObject { ["text"] = msg.Content });
+                }
+                contents.Add(new JsonObject
+                {
+                    ["role"] = "user",
+                    ["parts"] = parts
+                });
+            }
             else if (msg.Role is "user" or "assistant")
             {
                 contents.Add(new JsonObject

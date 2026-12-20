@@ -367,6 +367,34 @@ public sealed class OpenAiCompatibleClient : IAiProviderClient
                     ["tool_calls"] = calls
                 });
             }
+            else if (msg.Role == "user" && msg.Images.Count > 0)
+            {
+                var parts = new JsonArray();
+                if (!string.IsNullOrEmpty(msg.Content))
+                {
+                    parts.Add(new JsonObject
+                    {
+                        ["type"] = "text",
+                        ["text"] = msg.Content
+                    });
+                }
+                foreach (var img in msg.Images)
+                {
+                    parts.Add(new JsonObject
+                    {
+                        ["type"] = "image_url",
+                        ["image_url"] = new JsonObject
+                        {
+                            ["url"] = $"data:{img.MimeType};base64,{img.Base64Data}"
+                        }
+                    });
+                }
+                messages.Add(new JsonObject
+                {
+                    ["role"] = "user",
+                    ["content"] = parts
+                });
+            }
             else
             {
                 messages.Add(new JsonObject

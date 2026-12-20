@@ -10,6 +10,7 @@ public sealed class PortablePaths
     public string UpdatesDirectory { get; }
     public string BinDirectory { get; }
     public string CopilotHomeDirectory { get; }
+    public string AttachmentsDirectory { get; }
     public string PortableCopilotExecutablePath => Path.Combine(BinDirectory, "copilot.exe");
 
     public string SettingsFile => Path.Combine(DataDirectory, "settings.json");
@@ -34,6 +35,7 @@ public sealed class PortablePaths
         UpdatesDirectory = Path.Combine(DataDirectory, "updates");
         BinDirectory = Path.Combine(DataDirectory, "bin");
         CopilotHomeDirectory = Path.Combine(DataDirectory, "copilot-home");
+        AttachmentsDirectory = Path.Combine(DataDirectory, "attachments");
     }
 
     public void EnsureDirectories()
@@ -44,6 +46,7 @@ public sealed class PortablePaths
         Directory.CreateDirectory(UpdatesDirectory);
         Directory.CreateDirectory(BinDirectory);
         Directory.CreateDirectory(CopilotHomeDirectory);
+        Directory.CreateDirectory(AttachmentsDirectory);
     }
 
     public string GetConversationFile(string conversationId)

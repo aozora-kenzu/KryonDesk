@@ -2,24 +2,29 @@
   <img src="src/KryonDesk.App/Assets/appicon.png" width="96" alt="KryonDesk Icon" />
 </p>
 
-<h1 align="center">KryonDesk v1 (v1.0.1)</h1>
+<h1 align="center">KryonDesk v1 (v1.0.2)</h1>
 
 <p align="center">
   Portable Windows desktop multi-provider AI agentic workspace built with .NET 10, Avalonia UI 12, and CommunityToolkit.Mvvm.
 </p>
 
 <p align="center">
-  <img src="https://badges.botsec.dev/badge/Version/v1.0.1/blue" alt="Version" />
-  <img src="https://badges.botsec.dev/badge/Platform/Windows_x64/60a5fa" alt="Platform" />
-  <img src="https://badges.botsec.dev/badge/Stack/.NET_10_+_Avalonia_12/a78bfa" alt="Stack" />
+  <a href="https://github.com/aozora-kenzu/KryonDesk/actions/workflows/ci.yml"><img src="https://badges.botsec.dev/github/actions/workflow/status/aozora-kenzu/KryonDesk/ci.yml?logo=githubactions&amp;logoColor=white" alt="CI" /></a>
+  <a href="https://github.com/aozora-kenzu/KryonDesk/actions/workflows/release.yml"><img src="https://badges.botsec.dev/github/actions/workflow/status/aozora-kenzu/KryonDesk/release.yml?logo=githubactions&amp;label=release&amp;logoColor=white" alt="Release build" /></a>
+  <a href="https://github.com/aozora-kenzu/KryonDesk/releases"><img src="https://badges.botsec.dev/github/v/release/aozora-kenzu/KryonDesk?logo=github&amp;logoColor=white" alt="Release" /></a>
+  <a href="https://github.com/aozora-kenzu/KryonDesk/commits/main"><img src="https://badges.botsec.dev/github/last-commit/aozora-kenzu/KryonDesk?logo=github&amp;logoColor=white" alt="Last commit" /></a>
 </p>
 <p align="center">
-  <img src="https://badges.botsec.dev/badge/Portable/Single_File_EXE/34d399" alt="Portable" />
-  <img src="https://badges.botsec.dev/badge/Security/DPAPI_Encrypted/fbbf24" alt="Security" />
-  <img src="https://badges.botsec.dev/badge/License/MIT/9a9aa6" alt="License" />
+  <a href="LICENSE"><img src="https://badges.botsec.dev/github/license/aozora-kenzu/KryonDesk?logo=github&amp;logoColor=white" alt="License" /></a>
+  <a href="https://github.com/aozora-kenzu/KryonDesk/releases"><img src="https://badges.botsec.dev/github/downloads/aozora-kenzu/KryonDesk/total?logo=github&amp;logoColor=white" alt="Total downloads" /></a>
+  <img src="https://badges.botsec.dev/badge/Windows-10%2F11-0078D4" alt="Windows 10/11" />
+  <img src="https://badges.botsec.dev/badge/.NET-10-512BD4?logo=dotnet&amp;logoColor=white" alt=".NET 10" />
+  <img src="https://badges.botsec.dev/badge/Avalonia-12.2-3fb950?logo=avaloniaui&amp;logoColor=white" alt="Avalonia 12.2" />
 </p>
 <p align="center">
-  <img src="https://badges.botsec.dev/badge/Providers/OpenAI_OpenRouter_Anthropic_Gemini_GitHub_Copilot_Custom/3b82f6" alt="Providers" />
+  <a href="https://t.me/AozoraKZ"><img src="https://badges.botsec.dev/badge/Telegram-2CA5E0?logo=telegram&amp;logoColor=white" alt="Telegram" /></a>
+  <a href="mailto:aozora@botsec.dev"><img src="https://badges.botsec.dev/badge/Email-D14836?logo=gmail&amp;logoColor=white" alt="Email" /></a>
+  <a href="https://botsec.dev"><img src="https://badges.botsec.dev/badge/Website-58a6ff?logo=googlechrome&amp;logoColor=white" alt="Website" /></a>
 </p>
 
 <p align="center">
@@ -41,8 +46,8 @@
 ## Highlights
 
 - **Multi-Provider Native Streaming:** OpenAI, OpenRouter, Anthropic Messages API, Google Gemini API, **GitHub Copilot CLI Portable (ACP via Fine-Grained PAT + Auto mode + live quota %)**, and unlimited custom OpenAI-compatible endpoints.
-- **Floating Composer & Context Controls:** Host (`This computer` / SSH), Project selector, Git branch & isolated worktree creator, `+ Add Context`, searchable collapsible Model Tree with automatic `Thinking effort` hover submenu, `Agent` / `Chat-only` mode toggle, Local Permissions (`Request Review`, `Auto`, `Turbo`), auto-list continuation (`Shift+Enter`), and context usage ring.
-- **Interleaved Agentic Timeline:** Chronological segments separating narration from collapsible `Worked for ...` blocks (collapsed by default with dynamic chevrons), calm Gemini-style orbiting dots loader, live action labels (`Finding`, `Viewing`, `Searching`, `Editing`, `Checking`, `Running`), human-readable step details with live tool outputs, inline tool approval cards, and unified Diff Review drawer.
+- **Floating Composer & Multimodal Vision:** Host (`This computer` / SSH), Project selector, Git branch & isolated worktree creator, `+ Add Context`, clipboard screenshot paste (`Ctrl+V`), drag-and-drop & picker image attachments (PNG/JPG/WebP/GIF/BMP) with thumbnails and lightbox preview, searchable collapsible Model Tree with automatic `Thinking effort` hover submenu, `Agent` / `Chat-only` mode toggle, Local Permissions (`Request Review`, `Auto`, `Turbo`), auto-list continuation (`Shift+Enter`), sticky auto-scroll during streaming, and context usage ring.
+- **Interleaved Agentic Timeline & Diff Side Panel:** Chronological segments separating narration from collapsible `Worked for ...` blocks (collapsed by default with dynamic chevrons), calm Gemini-style orbiting dots loader, live action labels (`Finding`, `Viewing`, `Searching`, `Editing`, `Checking`, `Running`), human-readable step details with live tool outputs, inline tool approval cards, and a collapsible `N files changed +N -M` summary card (across all providers including GitHub Copilot CLI) opening diffs in the resizable Side Panel (`Review Diff` / `Live Logs`).
 - **Organized Sidebar & Productivity:** Resizable auto-fit sidebar, collapsible & pinnable **Projects** and **Conversations** roots (collapsed by default on startup), right-click **Rename Conversation**, quick search (`Ctrl+K`), **Open IDE** targeting **Zed IDE**, MCP plugin manager (Stdio & HTTP JSON-RPC), background Automations scheduler, and native Windows toast notifications with custom sound.
 - **Hardened Security & Portability:** API keys & PATs encrypted with Windows DPAPI (`CurrentUser`), automatic secret redaction in live/file logs, strict workspace path containment for built-in tools, regex backtracking timeouts, quoted SSH `ArgumentList` execution, single-instance named Mutex guard, `ForceSmoothAnimations` override, and GitHub Releases auto-updater requiring verified `.sha256` checksums.
 
@@ -57,10 +62,12 @@
 - MCP plugin support (Stdio with async stderr draining + quoted args/env forwarding to Copilot ACP, and HTTP JSON-RPC 2.0)
 - `@` file mentions and `/` slash commands (`/clear`, `/diff`, `/git`, `/usage`, `/settings`, `/review`, `/help`)
 - Native CommonMark & GFM Markdown rendering powered by Markdig (nested inline formatting, GFM tables with horizontal scrolling, task lists, and fenced code blocks)
+- Multimodal vision & screenshot paste (`Ctrl+V` / `Shift+Insert`, drag-and-drop, PNG/JPG/WebP/GIF/BMP with auto BMP-to-PNG conversion) stored portably in `data/attachments/` and sent via OpenAI `image_url`, Anthropic `image`, Gemini `inlineData`, and Copilot ACP `image` content blocks
+- Turn-scoped workspace diff tracking (Git repos and non-Git folders) with collapsible per-turn file change cards and a resizable `Review Diff` / `Live Logs` Side Panel
 
 ## Portable Setup & Directory Layout
 
-Download `KryonDesk.exe` (or extract `KryonDesk-v1.0.1-win-x64-portable.zip`) into any writable folder and run it directly:
+Download `KryonDesk.exe` (or extract `KryonDesk-v1.0.2-win-x64-portable.zip`) into any writable folder and run it directly:
 
 ```text
 KryonDesk/
@@ -74,6 +81,7 @@ KryonDesk/
     |-- plugins.json
     |-- usage.json
     |-- window-state.json
+    |-- attachments/         (portable pasted screenshots & attached images)
     |-- bin/                 (optional portable GitHub Copilot CLI binary)
     |-- copilot-home/        (isolated portable Copilot CLI home)
     |-- conversations/

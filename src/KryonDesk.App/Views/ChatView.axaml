@@ -55,11 +55,11 @@
       </Grid>
 
       <!-- ACTIVE CONVERSATION (Identik dengan screenshot 7-8) -->
-      <Grid Grid.Row="0" IsVisible="{Binding !ShowEmptyState}">
+      <Grid Grid.Row="0" IsVisible="{Binding !ShowEmptyState}" ClipToBounds="True">
         <ScrollViewer x:Name="ChatScrollViewer"
                       VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled"
-                      Padding="0,18,0,18">
+                      Padding="0,18,0,28">
           <ItemsControl ItemsSource="{Binding Messages}" MaxWidth="820" Margin="32,0">
             <ItemsControl.ItemTemplate>
               <DataTemplate DataType="vm:ChatMessageViewModel">
@@ -80,18 +80,35 @@
                           <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
-                          <DataTemplate DataType="models:ContextAttachment">
-                            <Border Background="#1f1f27" BorderBrush="#2f2f38" BorderThickness="1"
-                                    CornerRadius="6" Padding="7,3" Margin="0,0,6,4">
-                              <StackPanel Orientation="Horizontal" Spacing="5">
-                                <controls:SvgIcon IconName="file" Width="12" Height="12" Foreground="#60a5fa" />
-                                <TextBlock Text="{Binding Label}" FontSize="11" Foreground="#d4d4d8" />
-                              </StackPanel>
-                            </Border>
+                          <DataTemplate DataType="vm:AttachmentViewModel">
+                            <Grid Margin="0,0,6,4">
+                              <Button IsVisible="{Binding IsImage}"
+                                      Padding="0"
+                                      Background="Transparent"
+                                      BorderThickness="0"
+                                      CornerRadius="10"
+                                      Cursor="Hand"
+                                      ToolTip.Tip="{Binding TooltipText}"
+                                      Command="{Binding $parent[UserControl].DataContext.OpenImagePreviewCommand}"
+                                      CommandParameter="{Binding}">
+                                <Border CornerRadius="10" ClipToBounds="True" BorderBrush="#2f2f3a" BorderThickness="1" Background="#0e0e12">
+                                  <Image Source="{Binding Thumbnail}" MaxWidth="220" MaxHeight="160" Stretch="Uniform" />
+                                </Border>
+                              </Button>
+                              <Border IsVisible="{Binding IsNotImage}"
+                                      Background="#1f1f27" BorderBrush="#2f2f38" BorderThickness="1"
+                                      CornerRadius="6" Padding="7,3">
+                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                  <controls:SvgIcon IconName="file" Width="12" Height="12" Foreground="#60a5fa" />
+                                  <TextBlock Text="{Binding Label}" FontSize="11" Foreground="#d4d4d8" />
+                                </StackPanel>
+                              </Border>
+                            </Grid>
                           </DataTemplate>
                         </ItemsControl.ItemTemplate>
                       </ItemsControl>
-                      <SelectableTextBlock Text="{Binding Content}"
+                      <SelectableTextBlock IsVisible="{Binding HasContent}"
+                                           Text="{Binding Content}"
                                            TextWrapping="Wrap"
                                            FontSize="13"
                                            Foreground="#f3f4f6"
@@ -235,29 +252,73 @@
                       <TextBlock Text="Streaming..." FontSize="11" Foreground="#9a9aa6" VerticalAlignment="Center" />
                     </StackPanel>
 
-                    <!-- File Changes Summary Card ("2 files changed +47 -1" | Review) -->
+                    <!-- Collapsible File Changes Card (gaya Antigravity, tanpa tombol Review) -->
                     <Border IsVisible="{Binding HasDiffs}"
-                            Background="#111115"
-                            BorderBrush="#24242c"
+                            Background="#0e0e12"
+                            BorderBrush="#22222a"
                             BorderThickness="1"
                             CornerRadius="10"
-                            Padding="12,9"
                             Margin="0,4,0,0">
-                      <DockPanel>
-                        <Button DockPanel.Dock="Right"
-                                Classes="OutlineBtn"
-                                Padding="10,4"
-                                Command="{Binding $parent[UserControl].DataContext.OpenDiffReviewCommand}"
+                      <StackPanel>
+                        <Button HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Left"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                Padding="12,9"
+                                CornerRadius="10"
+                                Command="{Binding $parent[UserControl].DataContext.ToggleDiffListCommand}"
                                 CommandParameter="{Binding}">
-                          <StackPanel Orientation="Horizontal" Spacing="6">
-                            <controls:SvgIcon IconName="file-edit" Width="13" Height="13" Foreground="#e5e7eb" />
-                            <TextBlock Text="Review" FontSize="12" />
+                          <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding DiffFilesCountText}" FontSize="12" Foreground="#d4d4d8" />
+                            <TextBlock Text="{Binding DiffAddedTotalText}" FontSize="12" Foreground="#34d399" />
+                            <TextBlock Text="{Binding DiffRemovedTotalText}" FontSize="12" Foreground="#f87171" />
+                            <controls:SvgIcon IconName="{Binding DiffListChevronIcon}" Width="12" Height="12" Foreground="#71717a" />
                           </StackPanel>
                         </Button>
-                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                          <TextBlock Text="{Binding DiffSummaryText}" FontSize="12" Foreground="#d4d4d8" />
+
+                        <StackPanel IsVisible="{Binding IsDiffListExpanded}">
+                          <Border Height="1" Background="#1d1d25" />
+                          <ItemsControl ItemsSource="{Binding DiffItems}" Margin="6,6">
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate DataType="vm:FileDiffItemViewModel">
+                                <Button Classes="ListRow"
+                                        Padding="8,5"
+                                        CornerRadius="7"
+                                        ToolTip.Tip="Open diff in Side Panel"
+                                        Command="{Binding $parent[UserControl].DataContext.OpenDiffFileCommand}"
+                                        CommandParameter="{Binding}">
+                                  <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                    <Grid Grid.Column="0" Width="22" VerticalAlignment="Center">
+                                      <TextBlock Text="{Binding BadgeText}"
+                                                 IsVisible="{Binding HasBadgeText}"
+                                                 FontSize="10.5"
+                                                 FontWeight="SemiBold"
+                                                 Foreground="{Binding BadgeBrush}"
+                                                 HorizontalAlignment="Center"
+                                                 VerticalAlignment="Center" />
+                                      <controls:SvgIcon IconName="{Binding FallbackIconName}"
+                                                        IsVisible="{Binding !HasBadgeText}"
+                                                        Width="14" Height="14"
+                                                        Foreground="#9a9aa6"
+                                                        HorizontalAlignment="Center"
+                                                        VerticalAlignment="Center" />
+                                    </Grid>
+                                    <Grid Grid.Column="1" ColumnDefinitions="Auto,*" ColumnSpacing="8" VerticalAlignment="Center">
+                                      <TextBlock Grid.Column="0" Text="{Binding FileName}" FontSize="12" FontWeight="Medium" Foreground="#f3f4f6" />
+                                      <TextBlock Grid.Column="1" Text="{Binding DirectoryPath}" FontSize="11.5" Foreground="#666672"
+                                                 TextTrimming="CharacterEllipsis" IsVisible="{Binding HasDirectoryPath}" />
+                                    </Grid>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                      <TextBlock Text="{Binding AddedText}" FontSize="11.5" Foreground="#34d399" />
+                                      <TextBlock Text="{Binding RemovedText}" FontSize="11.5" Foreground="#f87171" />
+                                    </StackPanel>
+                                  </Grid>
+                                </Button>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
                         </StackPanel>
-                      </DockPanel>
+                      </StackPanel>
                     </Border>
 
                     <!-- Message Action Bar (Copy, Fork, Thumbs Up/Down, Time, Usage) -->
@@ -405,7 +466,9 @@
         </Border>
 
         <!-- Floating Composer Card -->
-        <Border Background="#121215"
+        <Border x:Name="ComposerCard"
+                DragDrop.AllowDrop="True"
+                Background="#121215"
                 BorderBrush="#24242a"
                 BorderThickness="1"
                 CornerRadius="16"
@@ -555,27 +618,55 @@
                 <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
               </ItemsControl.ItemsPanel>
               <ItemsControl.ItemTemplate>
-                <DataTemplate DataType="models:ContextAttachment">
-                  <Border Background="#1a1a22" BorderBrush="#2f2f3a" BorderThickness="1" CornerRadius="6" Padding="7,3" Margin="0,0,6,4">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                      <controls:SvgIcon IconName="file" Width="12" Height="12" Foreground="#60a5fa" />
-                      <TextBlock Text="{Binding Label}" FontSize="11.5" Foreground="#e5e7eb" VerticalAlignment="Center" />
-                      <Button Padding="2" MinWidth="16" MinHeight="16" ToolTip.Tip="Remove attachment"
-                              Command="{Binding $parent[UserControl].DataContext.RemoveAttachmentCommand}"
-                              CommandParameter="{Binding}">
-                        <controls:SvgIcon IconName="close" Width="10" Height="10" Foreground="#9a9aa6" />
-                      </Button>
-                    </StackPanel>
-                  </Border>
+                <DataTemplate DataType="vm:AttachmentViewModel">
+                  <Grid Margin="0,0,6,4">
+                    <!-- Image Attachment Thumbnail Card -->
+                    <Border IsVisible="{Binding IsImage}"
+                            Background="#1a1a22" BorderBrush="#2f2f3a" BorderThickness="1" CornerRadius="9" Padding="5">
+                      <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Button Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="6" Cursor="Hand"
+                                ToolTip.Tip="{Binding TooltipText}"
+                                Command="{Binding $parent[UserControl].DataContext.OpenImagePreviewCommand}"
+                                CommandParameter="{Binding}">
+                          <Border Width="44" Height="44" CornerRadius="6" ClipToBounds="True" Background="#0e0e12" BorderBrush="#2f2f3a" BorderThickness="1">
+                            <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
+                          </Border>
+                        </Button>
+                        <StackPanel Spacing="1" MaxWidth="160" VerticalAlignment="Center">
+                          <TextBlock Text="{Binding Label}" FontSize="11.5" Foreground="#e5e7eb" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Text="{Binding MetadataText}" FontSize="10" Foreground="#888896" />
+                        </StackPanel>
+                        <Button Padding="2" MinWidth="18" MinHeight="18" VerticalAlignment="Top" ToolTip.Tip="Remove attachment"
+                                Command="{Binding $parent[UserControl].DataContext.RemoveAttachmentCommand}"
+                                CommandParameter="{Binding}">
+                          <controls:SvgIcon IconName="close" Width="10" Height="10" Foreground="#9a9aa6" />
+                        </Button>
+                      </StackPanel>
+                    </Border>
+
+                    <!-- Non-Image File / Folder / Diff Chip -->
+                    <Border IsVisible="{Binding IsNotImage}"
+                            Background="#1a1a22" BorderBrush="#2f2f3a" BorderThickness="1" CornerRadius="6" Padding="7,3">
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <controls:SvgIcon IconName="file" Width="12" Height="12" Foreground="#60a5fa" />
+                        <TextBlock Text="{Binding Label}" FontSize="11.5" Foreground="#e5e7eb" VerticalAlignment="Center" />
+                        <Button Padding="2" MinWidth="16" MinHeight="16" ToolTip.Tip="Remove attachment"
+                                Command="{Binding $parent[UserControl].DataContext.RemoveAttachmentCommand}"
+                                CommandParameter="{Binding}">
+                          <controls:SvgIcon IconName="close" Width="10" Height="10" Foreground="#9a9aa6" />
+                        </Button>
+                      </StackPanel>
+                    </Border>
+                  </Grid>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
 
-            <!-- PROMPT TEXTAREA (Borderless tanpa kotak biru ganda + Tunneling Enter-to-Send & Auto-List) -->
+            <!-- PROMPT TEXTAREA (Borderless tanpa kotak biru ganda + Tunneling Enter-to-Send, Paste Image & Auto-List) -->
             <TextBox x:Name="PromptBox"
                      Classes="BorderlessInput"
                      Text="{Binding PromptText, Mode=TwoWay}"
-                     PlaceholderText="Ask anything, @ to mention, / for actions (Enter to send, Shift+Enter newline)"
+                     PlaceholderText="Ask anything, @ to mention, / for actions, Ctrl+V to paste image"
                      AcceptsReturn="True"
                      TextWrapping="Wrap"
                      MinHeight="46"
@@ -600,6 +691,12 @@
                           <StackPanel Orientation="Horizontal" Spacing="9">
                             <controls:SvgIcon IconName="attachment" Width="14" Height="14" Foreground="#d4d4d8" />
                             <TextBlock Text="Files" FontSize="12" Foreground="#f3f4f6" />
+                          </StackPanel>
+                        </Button>
+                        <Button Classes="ListRow" Padding="10,7" Click="OnAttachImagesClick">
+                          <StackPanel Orientation="Horizontal" Spacing="9">
+                            <controls:SvgIcon IconName="image" Width="14" Height="14" Foreground="#60a5fa" />
+                            <TextBlock Text="Images" FontSize="12" Foreground="#f3f4f6" />
                           </StackPanel>
                         </Button>
                         <Button Classes="ListRow" Padding="10,7" Click="OnAttachFolderClick">
@@ -997,6 +1094,32 @@
         </Border>
 
       </StackPanel>
+    </Grid>
+
+    <!-- IMAGE LIGHTBOX PREVIEW OVERLAY -->
+    <Grid IsVisible="{Binding IsImagePreviewOpen}" Background="#d9000000" ZIndex="60">
+      <Button HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Background="Transparent" BorderThickness="0"
+              Padding="0" Command="{Binding CloseImagePreviewCommand}" />
+      <Border MaxWidth="980" MaxHeight="760" Margin="32"
+              HorizontalAlignment="Center" VerticalAlignment="Center"
+              Background="#121216" BorderBrush="#2f2f38" BorderThickness="1" CornerRadius="14" Padding="14">
+        <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
+          <DockPanel Grid.Row="0" LastChildFill="True">
+            <Button DockPanel.Dock="Right" Classes="IconBtn" ToolTip.Tip="Close preview (Esc)"
+                    Command="{Binding CloseImagePreviewCommand}">
+              <controls:SvgIcon IconName="close" Width="15" Height="15" Foreground="#e5e7eb" />
+            </Button>
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <controls:SvgIcon IconName="image" Width="15" Height="15" Foreground="#60a5fa" />
+              <TextBlock Text="{Binding PreviewImageTitle}" FontSize="13" FontWeight="SemiBold" Foreground="#f3f4f6" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+          </DockPanel>
+          <Border Grid.Row="1" Background="#0a0a0e" BorderBrush="#24242c" BorderThickness="1" CornerRadius="10" ClipToBounds="True">
+            <Image Source="{Binding PreviewImageBitmap}" MaxWidth="920" MaxHeight="620" Stretch="Uniform" />
+          </Border>
+          <TextBlock Grid.Row="2" Text="{Binding PreviewImageSubtitle}" FontSize="11.5" Foreground="#9a9aa6" HorizontalAlignment="Center" />
+        </Grid>
+      </Border>
     </Grid>
   </Grid>
 </UserControl>

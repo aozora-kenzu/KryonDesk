@@ -16,6 +16,9 @@ public sealed partial class MainWindow : Window
     private bool _isResizingSidebar;
     private double _resizeStartX;
     private double _resizeStartWidth;
+    private bool _isResizingRightPanel;
+    private double _rightResizeStartX;
+    private double _rightResizeStartWidth;
 
     public MainWindow()
     {
@@ -226,6 +229,42 @@ public sealed partial class MainWindow : Window
         if (Vm is null) return;
         Vm.AutoFitSidebarWidth();
         Vm.SaveSidebarWidth(0);
+        e.Handled = true;
+    }
+
+    private void OnRightPanelResizePressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (Vm is null || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        _isResizingRightPanel = true;
+        _rightResizeStartX = e.GetPosition(this).X;
+        _rightResizeStartWidth = Vm.RightPanelWidth;
+        e.Pointer.Capture(RightPanelResizeHandle);
+        e.Handled = true;
+    }
+
+    private void OnRightPanelResizeMoved(object? sender, PointerEventArgs e)
+    {
+        if (!_isResizingRightPanel || Vm is null) return;
+        // Arah drag kanan berlawanan dengan sidebar kiri (drag ke kiri = perlebar)
+        var delta = e.GetPosition(this).X - _rightResizeStartX;
+        var maxAllowed = Math.Min(780, Math.Max(340, Bounds.Width - 420));
+        Vm.RightPanelWidth = Math.Clamp(Math.Round(_rightResizeStartWidth - delta), 300, maxAllowed);
+        e.Handled = true;
+    }
+
+    private void OnRightPanelResizeReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (!_isResizingRightPanel || Vm is null) return;
+        _isResizingRightPanel = false;
+        e.Pointer.Capture(null);
+        Vm.SaveRightPanelWidth(Vm.RightPanelWidth);
+        e.Handled = true;
+    }
+
+    private void OnRightPanelResizeDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        if (Vm is null) return;
+        Vm.SaveRightPanelWidth(420);
         e.Handled = true;
     }
 

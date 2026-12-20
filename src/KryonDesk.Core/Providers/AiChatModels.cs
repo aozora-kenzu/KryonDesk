@@ -27,11 +27,20 @@ public sealed class AiToolResult
     public bool IsError { get; set; }
 }
 
+// Konten gambar multimodal (base64) yang dikirim ke provider vision/ACP
+public sealed class AiImageContent
+{
+    public string MimeType { get; set; } = "image/png";
+    public string Base64Data { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+}
+
 // Satu pesan dalam format internal terpadu lintas provider
 public sealed class AiMessage
 {
     public string Role { get; set; } = "user"; // system | user | assistant | tool
     public string Content { get; set; } = string.Empty;
+    public List<AiImageContent> Images { get; set; } = [];
     public List<AiToolCall> ToolCalls { get; set; } = [];
     public AiToolResult? ToolResult { get; set; }
 }

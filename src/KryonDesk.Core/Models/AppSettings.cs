@@ -19,6 +19,7 @@ public sealed class AppSettings
     public bool SidebarVisible { get; set; } = true;
     public double SidebarWidth { get; set; } = 0;
     public bool RightPanelVisible { get; set; }
+    public double RightPanelWidth { get; set; } = 420;
     public bool EnableDesktopNotifications { get; set; } = true;
     public bool EnableNotificationSound { get; set; } = true;
     public bool NotifyOnlyWhenUnfocused { get; set; }

@@ -1,13 +1,16 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Avalonia.Media.Imaging;
 using Avalonia.Media.Transformation;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using KryonDesk.App.ViewModels;
 using KryonDesk.Core.Agent;
 using KryonDesk.Core.Models;
+using KryonDesk.Core.Storage;
 
 namespace KryonDesk.App.Views;
 
@@ -20,20 +23,127 @@ public sealed partial class ChatView : UserControl
     private bool _isScrollNavActive;
     private bool _isPointerInScrollNav;
     private int _scrollNavHideVersion;
+    private bool _isAutoScrollPinned = true;
+    private bool _isProgrammaticScroll;
+    private bool _scrollToBottomQueued;
+    private MainWindowViewModel? _subscribedVm;
 
     public ChatView()
     {
         InitializeComponent();
-        // Gunakan Tunneling agar Enter mengirim pesan sebelum TextBox AcceptsReturn menelannya sebagai newline
+        // Gunakan Tunneling agar Enter mengirim pesan dan Ctrl+V menangani paste gambar sebelum TextBox memprosesnya
         PromptBox.AddHandler(InputElement.KeyDownEvent, OnPromptPreviewKeyDown, RoutingStrategies.Tunnel);
+        AddHandler(InputElement.KeyDownEvent, OnChatViewKeyDown, RoutingStrategies.Bubble);
+        ComposerCard.AddHandler(DragDrop.DragOverEvent, OnComposerDragOver);
+        ComposerCard.AddHandler(DragDrop.DropEvent, OnComposerDrop);
         ChatScrollViewer.ScrollChanged += OnChatScrollChanged;
+        DataContextChanged += OnChatDataContextChanged;
+        AttachVmSubscription();
     }
 
     private MainWindowViewModel? Vm => DataContext as MainWindowViewModel;
 
+    private void OnChatDataContextChanged(object? sender, EventArgs e)
+    {
+        AttachVmSubscription();
+    }
+
+    private void AttachVmSubscription()
+    {
+        if (ReferenceEquals(_subscribedVm, Vm)) return;
+        if (_subscribedVm is not null)
+        {
+            _subscribedVm.ScrollToBottomRequested -= OnScrollToBottomRequested;
+        }
+        _subscribedVm = Vm;
+        if (_subscribedVm is not null)
+        {
+            _subscribedVm.ScrollToBottomRequested += OnScrollToBottomRequested;
+        }
+    }
+
+    private void OnScrollToBottomRequested(bool force)
+    {
+        if (force)
+        {
+            _isAutoScrollPinned = true;
+        }
+        if (!_isAutoScrollPinned || _scrollToBottomQueued)
+        {
+            return;
+        }
+
+        _scrollToBottomQueued = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _scrollToBottomQueued = false;
+            if (_isAutoScrollPinned)
+            {
+                ScrollToBottomCore();
+            }
+        }, DispatcherPriority.Background);
+    }
+
+    private void ScrollToBottomCore()
+    {
+        if (_isProgrammaticScroll) return;
+        _isProgrammaticScroll = true;
+        try
+        {
+            var targetY = Math.Max(0.0, ChatScrollViewer.Extent.Height - ChatScrollViewer.Viewport.Height);
+            ChatScrollViewer.Offset = new Vector(ChatScrollViewer.Offset.X, targetY);
+            ChatScrollViewer.ScrollToEnd();
+        }
+        finally
+        {
+            _isProgrammaticScroll = false;
+        }
+
+        if (_isScrollNavActive || _isPointerInScrollNav)
+        {
+            UpdateScrollButtonsVisibility();
+        }
+    }
+
+    private void OnChatViewKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (Vm is null) return;
+
+        if (e.Key == Key.Escape && Vm.IsImagePreviewOpen)
+        {
+            e.Handled = true;
+            Vm.CloseImagePreviewCommand.Execute(null);
+            return;
+        }
+
+        var isPaste = (e.Key == Key.V && e.KeyModifiers == KeyModifiers.Control) ||
+                      (e.Key == Key.Insert && e.KeyModifiers == KeyModifiers.Shift);
+        if (isPaste && e.Source is not TextBox)
+        {
+            e.Handled = true;
+            _ = HandlePromptPasteAsync(fallbackToTextBoxPaste: false);
+        }
+    }
+
     private void OnPromptPreviewKeyDown(object? sender, KeyEventArgs e)
     {
         if (Vm is null) return;
+
+        if (e.Key == Key.Escape && Vm.IsImagePreviewOpen)
+        {
+            e.Handled = true;
+            Vm.CloseImagePreviewCommand.Execute(null);
+            return;
+        }
+
+        var isPaste = (e.Key == Key.V && e.KeyModifiers == KeyModifiers.Control) ||
+                      (e.Key == Key.Insert && e.KeyModifiers == KeyModifiers.Shift);
+        if (isPaste)
+        {
+            e.Handled = true;
+            _ = HandlePromptPasteAsync(fallbackToTextBoxPaste: true);
+            return;
+        }
 
         if (e.Key == Key.Enter)
         {
@@ -179,6 +289,176 @@ public sealed partial class ChatView : UserControl
         }
     }
 
+    private async Task HandlePromptPasteAsync(bool fallbackToTextBoxPaste)
+    {
+        var vm = Vm;
+        var top = TopLevel.GetTopLevel(this);
+        var clipboard = top?.Clipboard;
+
+        if (vm is null || clipboard is null)
+        {
+            if (fallbackToTextBoxPaste)
+            {
+                await Dispatcher.UIThread.InvokeAsync(() => PromptBox.Paste());
+            }
+            return;
+        }
+
+        // 1. Prioritas utama: bitmap langsung dari clipboard Windows (Snipping Tool, Win+Shift+S, Copy Image)
+        try
+        {
+            using var bitmap = await clipboard.TryGetBitmapAsync();
+            if (bitmap is not null)
+            {
+                using var ms = new MemoryStream();
+                bitmap.Save(ms, PngBitmapEncoderOptions.Default);
+                var bytes = ms.ToArray();
+                if (bytes.Length > 0)
+                {
+                    var width = bitmap.PixelSize.Width;
+                    var height = bitmap.PixelSize.Height;
+                    await Dispatcher.UIThread.InvokeAsync(() => vm.AttachClipboardImage(bytes, width, height));
+                    return;
+                }
+            }
+        }
+        catch
+        {
+            // Clipboard mungkin terkunci sementara atau tidak berisi bitmap standar
+        }
+
+        // 2. Fallback: raw format PNG dari aplikasi browser/screenshot tertentu
+        try
+        {
+            var pngFormat = DataFormat.CreateBytesPlatformFormat("PNG");
+            var pngBytes = await clipboard.TryGetValueAsync(pngFormat);
+            if (pngBytes is { Length: > 0 })
+            {
+                var width = 0;
+                var height = 0;
+                try
+                {
+                    using var ms = new MemoryStream(pngBytes);
+                    using var bmp = new Bitmap(ms);
+                    width = bmp.PixelSize.Width;
+                    height = bmp.PixelSize.Height;
+                }
+                catch { }
+
+                await Dispatcher.UIThread.InvokeAsync(() => vm.AttachClipboardImage(pngBytes, width, height));
+                return;
+            }
+        }
+        catch
+        {
+        }
+
+        // 3. Fallback: file gambar yang di-copy dari File Explorer
+        try
+        {
+            var files = await clipboard.TryGetFilesAsync();
+            if (files is { Length: > 0 })
+            {
+                var imagePaths = files
+                    .Select(f => f.TryGetLocalPath())
+                    .Where(p => !string.IsNullOrWhiteSpace(p) && ImageAttachmentHelper.IsSupportedImageExtension(p!))
+                    .Cast<string>()
+                    .ToList();
+
+                if (imagePaths.Count > 0)
+                {
+                    await Dispatcher.UIThread.InvokeAsync(() =>
+                    {
+                        foreach (var path in imagePaths)
+                        {
+                            vm.AttachImageFile(path);
+                        }
+                    });
+                    return;
+                }
+            }
+        }
+        catch
+        {
+        }
+
+        // 4. Bila bukan gambar, lanjutkan paste teks normal bawaan TextBox
+        if (fallbackToTextBoxPaste)
+        {
+            await Dispatcher.UIThread.InvokeAsync(() => PromptBox.Paste());
+        }
+    }
+
+    private void OnComposerDragOver(object? sender, DragEventArgs e)
+    {
+        if (e.DataTransfer.Contains(DataFormat.File))
+        {
+            e.DragEffects = DragDropEffects.Copy;
+            e.Handled = true;
+        }
+        else
+        {
+            e.DragEffects = DragDropEffects.None;
+        }
+    }
+
+    private void OnComposerDrop(object? sender, DragEventArgs e)
+    {
+        if (Vm is null) return;
+        try
+        {
+            var files = e.DataTransfer.TryGetFiles();
+            if (files is null || files.Length == 0) return;
+
+            foreach (var f in files)
+            {
+                var path = f.TryGetLocalPath();
+                if (string.IsNullOrWhiteSpace(path)) continue;
+                if (ImageAttachmentHelper.IsSupportedImageExtension(path))
+                {
+                    Vm.AttachImageFile(path);
+                }
+                else
+                {
+                    Vm.AttachFile(path);
+                }
+            }
+            e.Handled = true;
+        }
+        catch
+        {
+        }
+    }
+
+    private async void OnAttachImagesClick(object? sender, RoutedEventArgs e)
+    {
+        AddContextButton.Flyout?.Hide();
+        var top = TopLevel.GetTopLevel(this);
+        if (top is null || Vm is null) return;
+
+        var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Attach Images",
+            AllowMultiple = true,
+            FileTypeFilter =
+            [
+                new FilePickerFileType("Images")
+                {
+                    Patterns = ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.gif", "*.bmp"]
+                }
+            ]
+        });
+
+        foreach (var f in files)
+        {
+            var path = f.TryGetLocalPath();
+            if (!string.IsNullOrWhiteSpace(path))
+            {
+                Vm.AttachImageFile(path);
+            }
+        }
+    }
+
     private async void OnAttachFilesClick(object? sender, RoutedEventArgs e)
     {
         AddContextButton.Flyout?.Hide();
@@ -251,29 +531,57 @@ public sealed partial class ChatView : UserControl
 
     private void OnScrollTopClick(object? sender, RoutedEventArgs e)
     {
+        _isAutoScrollPinned = false;
         ChatScrollViewer.ScrollToHome();
         UpdateScrollButtonsVisibility();
     }
 
     private void OnScrollBottomClick(object? sender, RoutedEventArgs e)
     {
-        ChatScrollViewer.ScrollToEnd();
+        _isAutoScrollPinned = true;
+        ScrollToBottomCore();
         UpdateScrollButtonsVisibility();
     }
 
     private void OnChatScrollChanged(object? sender, ScrollChangedEventArgs e)
     {
+        if (_isProgrammaticScroll)
+        {
+            return;
+        }
+
         var maxOffset = ChatScrollViewer.Extent.Height - ChatScrollViewer.Viewport.Height;
         if (maxOffset <= 48.0)
         {
+            _isAutoScrollPinned = true;
             _isScrollNavActive = false;
             ApplyScrollButtonState(ScrollUpButton, false, -6);
             ApplyScrollButtonState(ScrollDownButton, false, 6);
             return;
         }
 
-        // Hanya tampilkan tombol saat user benar-benar melakukan scroll, bukan saat konten baru bertambah 1 balasan pendek
-        if (Math.Abs(e.OffsetDelta.Y) > 0.5)
+        var (nextPinned, isManualScroll) = ChatScrollVisibilityHelper.UpdateAutoScrollPin(
+            _isAutoScrollPinned,
+            ChatScrollViewer.Offset.Y,
+            ChatScrollViewer.Extent.Height,
+            ChatScrollViewer.Viewport.Height,
+            e.OffsetDelta.Y,
+            e.ExtentDelta.Y,
+            e.ViewportDelta.Y);
+
+        _isAutoScrollPinned = nextPinned;
+
+        if (Math.Abs(e.ExtentDelta.Y) > 0.5 || Math.Abs(e.ViewportDelta.Y) > 0.5)
+        {
+            if (_isAutoScrollPinned)
+            {
+                OnScrollToBottomRequested(force: false);
+            }
+            return;
+        }
+
+        // Hanya tampilkan tombol saat user benar-benar melakukan scroll manual
+        if (isManualScroll)
         {
             _isScrollNavActive = true;
             UpdateScrollButtonsVisibility();

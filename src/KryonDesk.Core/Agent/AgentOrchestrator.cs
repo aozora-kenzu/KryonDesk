@@ -31,6 +31,7 @@ public sealed class AgentRunContext
     public WorkspaceMode WorkspaceMode { get; set; } = WorkspaceMode.Agent;
     public required List<ChatMessage> History { get; set; }
     public string WorkspaceRoot { get; set; } = string.Empty;
+    public string DataDirectory { get; set; } = string.Empty;
     public HostMode HostMode { get; set; } = HostMode.Local;
     public SshHostConfig? SshHost { get; set; }
     public PermissionMode PermissionMode { get; set; } = PermissionMode.RequestReview;
@@ -117,12 +118,19 @@ public sealed class AgentOrchestrator
             }
         }
 
-        var aiMessages = ConvertHistory(ctx.History);
+        var aiMessages = ConvertHistory(ctx.History, ctx.DataDirectory);
         var systemPrompt = BuildSystemPrompt(ctx, hasWorkspace, mcpToolMap.Count);
         var contentBuilder = new StringBuilder();
         var reasoningBuilder = new StringBuilder();
         var totalUsage = new TokenUsage();
         var maxSteps = Math.Clamp(ctx.MaxSteps, 1, 30);
+
+        WorkspaceDiffTracker.WorkspaceSnapshot? diffSnapshot = null;
+        if (!isChatOnly && hasWorkspace && ctx.HostMode == HostMode.Local)
+        {
+            try { diffSnapshot = await WorkspaceDiffTracker.CaptureSnapshotAsync(ctx.WorkspaceRoot, cancellationToken); }
+            catch { }
+        }
 
         for (var step = 0; step < maxSteps; step++)
         {
@@ -276,8 +284,8 @@ public sealed class AgentOrchestrator
                     {
                         stepItem.AddedLines = outcome.Diff.AddedLines;
                         stepItem.RemovedLines = outcome.Diff.RemovedLines;
-                        assistantMsg.FileDiffs.Add(outcome.Diff);
-                        ctx.OnDiffRecorded?.Invoke(outcome.Diff);
+                        var mergedDiff = WorkspaceDiffTracker.UpsertDiff(assistantMsg.FileDiffs, outcome.Diff);
+                        ctx.OnDiffRecorded?.Invoke(mergedDiff);
                     }
                 }
 
@@ -299,6 +307,22 @@ public sealed class AgentOrchestrator
         }
 
         sw.Stop();
+        if (diffSnapshot is not null)
+        {
+            try
+            {
+                var detected = await WorkspaceDiffTracker.ComputeDiffsAsync(diffSnapshot, CancellationToken.None);
+                foreach (var diff in detected)
+                {
+                    if (!assistantMsg.FileDiffs.Any(d => d.RelativePath.Equals(diff.RelativePath, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        var merged = WorkspaceDiffTracker.UpsertDiff(assistantMsg.FileDiffs, diff);
+                        ctx.OnDiffRecorded?.Invoke(merged);
+                    }
+                }
+            }
+            catch { }
+        }
         assistantMsg.Content = contentBuilder.ToString().Trim();
         assistantMsg.ReasoningContent = reasoningBuilder.ToString().Trim();
         assistantMsg.DurationSeconds = Math.Round(sw.Elapsed.TotalSeconds, 1);
@@ -312,31 +336,58 @@ public sealed class AgentOrchestrator
         return assistantMsg;
     }
 
-    private static List<AiMessage> ConvertHistory(List<ChatMessage> history)
+    private static List<AiMessage> ConvertHistory(List<ChatMessage> history, string dataDirectory)
     {
         var list = new List<AiMessage>();
         foreach (var msg in history)
         {
             if (msg.Role is not ("user" or "assistant")) continue;
             var content = msg.Content;
+            var images = new List<AiImageContent>();
+
             if (msg.Role == "user" && msg.Attachments.Count > 0)
             {
-                var sb = new StringBuilder(content);
-                sb.AppendLine();
-                sb.AppendLine("\n[Attached Context]");
-                foreach (var att in msg.Attachments)
+                var nonImages = msg.Attachments.Where(a => a.Kind != AttachmentKind.Image).ToList();
+                var imageAtts = msg.Attachments.Where(a => a.Kind == AttachmentKind.Image).ToList();
+                var missingImages = new List<string>();
+
+                foreach (var imgAtt in imageAtts)
                 {
-                    sb.AppendLine($"- {att.Kind}: {att.Label} ({att.Path})");
-                    if (!string.IsNullOrWhiteSpace(att.ContentPreview))
+                    var loaded = ImageAttachmentHelper.TryLoadImageContent(imgAtt, dataDirectory);
+                    if (loaded is not null)
                     {
-                        sb.AppendLine("```");
-                        sb.AppendLine(att.ContentPreview);
-                        sb.AppendLine("```");
+                        images.Add(loaded);
+                    }
+                    else
+                    {
+                        missingImages.Add(imgAtt.Label);
                     }
                 }
-                content = sb.ToString().Trim();
+
+                if (nonImages.Count > 0 || missingImages.Count > 0)
+                {
+                    var sb = new StringBuilder(content);
+                    sb.AppendLine();
+                    sb.AppendLine("\n[Attached Context]");
+                    foreach (var att in nonImages)
+                    {
+                        sb.AppendLine($"- {att.Kind}: {att.Label} ({att.Path})");
+                        if (!string.IsNullOrWhiteSpace(att.ContentPreview))
+                        {
+                            sb.AppendLine("```");
+                            sb.AppendLine(att.ContentPreview);
+                            sb.AppendLine("```");
+                        }
+                    }
+                    foreach (var miss in missingImages)
+                    {
+                        sb.AppendLine($"- [Image unavailable: {miss}]");
+                    }
+                    content = sb.ToString().Trim();
+                }
             }
-            list.Add(new AiMessage { Role = msg.Role, Content = content });
+
+            list.Add(new AiMessage { Role = msg.Role, Content = content, Images = images });
         }
         return list;
     }

@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Text;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -48,6 +50,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public WindowStateService WindowStateService => _windowStateService;
     public AppSettings CurrentSettings => _settings;
     public Action<string, string, DesktopNotificationKind, bool>? DesktopNotificationRequested { get; set; }
+    public event Action<bool>? ScrollToBottomRequested;
     public string AppVersion => GitHubUpdateService.CurrentVersion;
     public string AppFolder => _store.Paths.AppDirectory;
     public string DataFolder => _store.Paths.DataDirectory;
@@ -59,6 +62,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private bool _isProjectsSectionExpanded;
     [ObservableProperty] private bool _isConversationsSectionExpanded;
     [ObservableProperty] private bool _isRightPanelVisible;
+    [ObservableProperty] private double _rightPanelWidth = 420;
     [ObservableProperty] private string _rightPanelTab = "Diff"; // Diff | Logs
     [ObservableProperty] private bool _isSettingsOpen;
     [ObservableProperty] private string _settingsTab = "Providers"; // Providers | Ssh | Agent | General | Usage
@@ -73,6 +77,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private bool _isRenameModalOpen;
     [ObservableProperty] private string _renameConversationTitle = string.Empty;
     private ConversationRecord? _renameTarget;
+
+    // Image lightbox preview modal state
+    [ObservableProperty] private bool _isImagePreviewOpen;
+    [ObservableProperty] private Bitmap? _previewImageBitmap;
+    [ObservableProperty] private string _previewImageTitle = string.Empty;
+    [ObservableProperty] private string _previewImageSubtitle = string.Empty;
 
     // Settings observable fields
     [ObservableProperty] private string _displayName = "AKZ";
@@ -174,7 +184,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public ObservableCollection<ConversationListItemViewModel> UnassignedConversations { get; } = [];
     public ObservableCollection<ConversationListItemViewModel> SearchResults { get; } = [];
     public ObservableCollection<ChatMessageViewModel> Messages { get; } = [];
-    public ObservableCollection<ContextAttachment> Attachments { get; } = [];
+    public ObservableCollection<AttachmentViewModel> Attachments { get; } = [];
     public ObservableCollection<AutocompleteSuggestion> AutocompleteSuggestions { get; } = [];
     public ObservableCollection<ProviderEditorViewModel> ProviderEditors { get; } = [];
     public ObservableCollection<ModelDescriptor> AvailableModels { get; } = [];
@@ -203,6 +213,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
     partial void OnIsConversationsSectionExpandedChanged(bool value) => OnPropertyChanged(nameof(ConversationsChevronIcon));
     public bool IsDiffTab => RightPanelTab == "Diff";
     public bool IsLogsTab => RightPanelTab == "Logs";
+    public bool HasSessionDiffs => SessionDiffFiles.Count > 0;
+    public IBrush DiffTabForeground => IsDiffTab ? SolidColorBrush.Parse("#f3f4f6") : SolidColorBrush.Parse("#9a9aa6");
+    public IBrush LogsTabForeground => IsLogsTab ? SolidColorBrush.Parse("#f3f4f6") : SolidColorBrush.Parse("#9a9aa6");
+    public IBrush DiffTabBackground => IsDiffTab ? SolidColorBrush.Parse("#1c1c24") : Brushes.Transparent;
+    public IBrush LogsTabBackground => IsLogsTab ? SolidColorBrush.Parse("#1c1c24") : Brushes.Transparent;
     public bool ShowEmptyState => Messages.Count == 0;
     public bool HasActiveProject => SelectedProject is not null;
     public bool HasPendingApproval => PendingApproval is not null;
@@ -334,6 +349,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(IsDiffTab));
         OnPropertyChanged(nameof(IsLogsTab));
+        OnPropertyChanged(nameof(DiffTabForeground));
+        OnPropertyChanged(nameof(LogsTabForeground));
+        OnPropertyChanged(nameof(DiffTabBackground));
+        OnPropertyChanged(nameof(LogsTabBackground));
     }
 
     partial void OnSettingsTabChanged(string value)
@@ -497,6 +516,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         IsSidebarVisible = _settings.SidebarVisible;
         SidebarWidth = _settings.SidebarWidth >= 200 ? Math.Clamp(_settings.SidebarWidth, 200, 480) : 260;
         IsRightPanelVisible = _settings.RightPanelVisible;
+        RightPanelWidth = _settings.RightPanelWidth >= 300 ? Math.Clamp(_settings.RightPanelWidth, 300, 780) : 420;
         SelectedWorkspaceMode = _settings.DefaultWorkspaceMode;
         SelectedPermissionMode = _settings.DefaultPermissionMode;
     }
@@ -773,6 +793,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _store.SaveSettings(_settings);
     }
 
+    public void SaveRightPanelWidth(double width)
+    {
+        var clamped = Math.Clamp(Math.Round(width), 300, 780);
+        RightPanelWidth = clamped;
+        _settings.RightPanelWidth = clamped;
+        _store.SaveSettings(_settings);
+    }
+
     private void RebuildSearchResults()
     {
         SearchResults.Clear();
@@ -849,9 +877,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void ToggleRightPanel(string tab)
+    private void ToggleRightPanel(string? tab)
     {
-        if (IsRightPanelVisible && RightPanelTab == tab)
+        if (string.IsNullOrWhiteSpace(tab))
+        {
+            IsRightPanelVisible = !IsRightPanelVisible;
+        }
+        else if (IsRightPanelVisible && RightPanelTab == tab)
         {
             IsRightPanelVisible = false;
         }
@@ -862,6 +894,32 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         _settings.RightPanelVisible = IsRightPanelVisible;
         _store.SaveSettings(_settings);
+    }
+
+    [RelayCommand]
+    private void SelectRightPanelTab(string tab)
+    {
+        RightPanelTab = tab;
+        IsRightPanelVisible = true;
+        _settings.RightPanelVisible = true;
+        _store.SaveSettings(_settings);
+    }
+
+    private void UpsertSessionDiff(FileDiffRecord diff)
+    {
+        var normalized = (diff.RelativePath ?? string.Empty).Replace('\\', '/');
+        diff.RelativePath = normalized;
+        for (var i = 0; i < SessionDiffFiles.Count; i++)
+        {
+            if (SessionDiffFiles[i].RelativePath.Equals(normalized, StringComparison.OrdinalIgnoreCase))
+            {
+                SessionDiffFiles[i] = diff;
+                OnPropertyChanged(nameof(HasSessionDiffs));
+                return;
+            }
+        }
+        SessionDiffFiles.Add(diff);
+        OnPropertyChanged(nameof(HasSessionDiffs));
     }
 
     [RelayCommand]
@@ -885,6 +943,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Messages.Clear();
         SessionDiffFiles.Clear();
         SelectedDiffFile = null;
+        OnPropertyChanged(nameof(HasSessionDiffs));
         Attachments.Clear();
         OnPropertyChanged(nameof(HasAttachments));
         OnPropertyChanged(nameof(ShowEmptyState));
@@ -966,14 +1025,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
         SessionDiffFiles.Clear();
         foreach (var msg in record.Messages)
         {
-            var vm = new ChatMessageViewModel(msg) { IsTimelineExpanded = false };
+            var vm = new ChatMessageViewModel(msg, _store.Paths.DataDirectory) { IsTimelineExpanded = false };
             Messages.Add(vm);
             foreach (var d in msg.FileDiffs)
             {
-                SessionDiffFiles.Add(d);
+                UpsertSessionDiff(d);
             }
         }
         SelectedDiffFile = SessionDiffFiles.LastOrDefault();
+        OnPropertyChanged(nameof(HasSessionDiffs));
 
         ActiveView = "Chat";
         OnPropertyChanged(nameof(ShowEmptyState));
@@ -982,6 +1042,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         OnPropertyChanged(nameof(HasBreadcrumb));
         UpdateContextRing();
         RebuildSidebarCollections();
+        ScrollToBottomRequested?.Invoke(true);
     }
 
     [RelayCommand]
@@ -1359,6 +1420,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public void AttachFile(string fullPath)
     {
         if (!File.Exists(fullPath)) return;
+        if (ImageAttachmentHelper.IsSupportedImageExtension(fullPath))
+        {
+            AttachImageFile(fullPath);
+            return;
+        }
+
         var preview = string.Empty;
         try
         {
@@ -1367,25 +1434,114 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         catch { }
 
-        Attachments.Add(new ContextAttachment
+        var att = new ContextAttachment
         {
             Kind = AttachmentKind.File,
             Label = Path.GetFileName(fullPath),
             Path = fullPath,
             ContentPreview = preview
-        });
+        };
+        Attachments.Add(new AttachmentViewModel(att, _store.Paths.DataDirectory));
         OnPropertyChanged(nameof(HasAttachments));
+    }
+
+    public void AttachClipboardImage(byte[] pngBytes, int width, int height)
+    {
+        try
+        {
+            var label = $"Screenshot {DateTimeOffset.Now:HH:mm:ss}.png";
+            var att = ImageAttachmentHelper.SaveImageBytes(
+                _store.Paths.DataDirectory,
+                pngBytes,
+                "image/png",
+                label,
+                width,
+                height);
+            Attachments.Add(new AttachmentViewModel(att, _store.Paths.DataDirectory));
+            OnPropertyChanged(nameof(HasAttachments));
+            var dims = width > 0 && height > 0 ? $" ({width}x{height})" : string.Empty;
+            ShowToast($"Pasted screenshot{dims}.", "success");
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Attachment", "Failed to save clipboard image", ex);
+            ShowToast($"Failed to paste image: {ex.Message}", "error");
+        }
+    }
+
+    public void AttachImageFile(string fullPath)
+    {
+        try
+        {
+            if (!File.Exists(fullPath)) return;
+            if (!ImageAttachmentHelper.IsSupportedImageExtension(fullPath))
+            {
+                ShowToast($"Unsupported image format: {Path.GetExtension(fullPath)}", "warn");
+                return;
+            }
+
+            var ext = Path.GetExtension(fullPath)?.ToLowerInvariant();
+            var rawBytes = File.ReadAllBytes(fullPath);
+            var width = 0;
+            var height = 0;
+
+            try
+            {
+                using var dimStream = new MemoryStream(rawBytes);
+                using var bmp = new Bitmap(dimStream);
+                width = bmp.PixelSize.Width;
+                height = bmp.PixelSize.Height;
+
+                // Konversi BMP ke PNG agar kompatibel dengan OpenAI, Anthropic, Gemini, dan Copilot ACP
+                if (ext == ".bmp")
+                {
+                    using var pngStream = new MemoryStream();
+                    bmp.Save(pngStream, PngBitmapEncoderOptions.Default);
+                    var pngLabel = Path.ChangeExtension(Path.GetFileName(fullPath), ".png");
+                    var bmpAtt = ImageAttachmentHelper.SaveImageBytes(
+                        _store.Paths.DataDirectory,
+                        pngStream.ToArray(),
+                        "image/png",
+                        pngLabel,
+                        width,
+                        height);
+                    Attachments.Add(new AttachmentViewModel(bmpAtt, _store.Paths.DataDirectory));
+                    OnPropertyChanged(nameof(HasAttachments));
+                    ShowToast($"Attached image {pngLabel}.", "success");
+                    return;
+                }
+            }
+            catch
+            {
+                if (ext == ".bmp")
+                {
+                    ShowToast("Failed to convert BMP image to PNG.", "error");
+                    return;
+                }
+            }
+
+            var att = ImageAttachmentHelper.ImportImageFile(_store.Paths.DataDirectory, fullPath, width, height);
+            Attachments.Add(new AttachmentViewModel(att, _store.Paths.DataDirectory));
+            OnPropertyChanged(nameof(HasAttachments));
+            ShowToast($"Attached image {att.Label}.", "success");
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Attachment", "Failed to attach image file", ex);
+            ShowToast($"Failed to attach image: {ex.Message}", "error");
+        }
     }
 
     public void AttachFolder(string folderPath)
     {
         if (!Directory.Exists(folderPath)) return;
-        Attachments.Add(new ContextAttachment
+        var att = new ContextAttachment
         {
             Kind = AttachmentKind.Folder,
             Label = Path.GetFileName(folderPath.TrimEnd(Path.DirectorySeparatorChar)),
             Path = folderPath
-        });
+        };
+        Attachments.Add(new AttachmentViewModel(att, _store.Paths.DataDirectory));
         OnPropertyChanged(nameof(HasAttachments));
     }
 
@@ -1403,22 +1559,61 @@ public sealed partial class MainWindowViewModel : ObservableObject
             ShowToast("No unstaged Git diff found.", "info");
             return;
         }
-        Attachments.Add(new ContextAttachment
+        var att = new ContextAttachment
         {
             Kind = AttachmentKind.Diff,
             Label = "Working Diff",
             Path = SelectedProject.LocalPath,
             ContentPreview = diff.Length > 6000 ? diff[..6000] + "\n...[truncated]" : diff
-        });
+        };
+        Attachments.Add(new AttachmentViewModel(att, _store.Paths.DataDirectory));
         OnPropertyChanged(nameof(HasAttachments));
         ShowToast("Attached active Git diff.", "success");
     }
 
     [RelayCommand]
-    private void RemoveAttachment(ContextAttachment att)
+    private void RemoveAttachment(AttachmentViewModel att)
     {
         Attachments.Remove(att);
         OnPropertyChanged(nameof(HasAttachments));
+    }
+
+    [RelayCommand]
+    private void OpenImagePreview(AttachmentViewModel? att)
+    {
+        if (att is null || !att.IsImage) return;
+        if (string.IsNullOrWhiteSpace(att.FullPath) || !File.Exists(att.FullPath))
+        {
+            ShowToast("Image file is no longer available in data/attachments.", "warn");
+            return;
+        }
+
+        try
+        {
+            var bytes = File.ReadAllBytes(att.FullPath);
+            using var ms = new MemoryStream(bytes);
+            var fullBitmap = new Bitmap(ms);
+            PreviewImageBitmap?.Dispose();
+            PreviewImageBitmap = fullBitmap;
+            PreviewImageTitle = att.Label;
+            PreviewImageSubtitle = att.MetadataText;
+            IsImagePreviewOpen = true;
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Attachment", "Failed to open image preview", ex);
+            ShowToast($"Unable to preview image: {ex.Message}", "error");
+        }
+    }
+
+    [RelayCommand]
+    private void CloseImagePreview()
+    {
+        IsImagePreviewOpen = false;
+        PreviewImageBitmap?.Dispose();
+        PreviewImageBitmap = null;
+        PreviewImageTitle = string.Empty;
+        PreviewImageSubtitle = string.Empty;
     }
 
     [RelayCommand]
@@ -1559,7 +1754,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             Role = "user",
             Content = input,
-            Attachments = [.. Attachments],
+            Attachments = [.. Attachments.Select(a => a.Model)],
             Timestamp = DateTimeOffset.UtcNow
         };
         Attachments.Clear();
@@ -1574,7 +1769,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         if (targetConversation.Messages.Count == 0)
         {
-            targetConversation.Title = input.Length > 42 ? input[..42] + "..." : input;
+            var titleSource = !string.IsNullOrWhiteSpace(input)
+                ? input
+                : userMsg.Attachments.FirstOrDefault()?.Label ?? "New Conversation";
+            targetConversation.Title = titleSource.Length > 42 ? titleSource[..42] + "..." : titleSource;
             if (!_conversations.Any(c => c.Id == targetConversation.Id))
             {
                 _conversations.Insert(0, targetConversation);
@@ -1582,7 +1780,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         targetConversation.Messages.Add(userMsg);
-        Messages.Add(new ChatMessageViewModel(userMsg));
+        Messages.Add(new ChatMessageViewModel(userMsg, _store.Paths.DataDirectory));
         OnPropertyChanged(nameof(ShowEmptyState));
         OnPropertyChanged(nameof(BreadcrumbText));
         OnPropertyChanged(nameof(HasBreadcrumb));
@@ -1594,12 +1792,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
             ProviderName = targetProvider.Name,
             Timestamp = DateTimeOffset.UtcNow
         };
-        var assistantVm = new ChatMessageViewModel(assistantPlaceholder)
+        var assistantVm = new ChatMessageViewModel(assistantPlaceholder, _store.Paths.DataDirectory)
         {
             IsStreaming = true,
             IsTimelineExpanded = false
         };
         Messages.Add(assistantVm);
+        ScrollToBottomRequested?.Invoke(true);
 
         IsGenerating = true;
         using var turnCts = new CancellationTokenSource();
@@ -1629,6 +1828,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 WorkspaceMode = SelectedWorkspaceMode,
                 History = [.. targetConversation.Messages],
                 WorkspaceRoot = workspaceRoot,
+                DataDirectory = _store.Paths.DataDirectory,
                 HostMode = SelectedHostMode,
                 SshHost = SelectedSshHost,
                 PermissionMode = SelectedPermissionMode,
@@ -1639,22 +1839,26 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 OnTextDelta = delta => Dispatcher.UIThread.Post(() =>
                 {
                     assistantVm.AppendStreamingText(delta);
+                    if (ReferenceEquals(_activeConversation, targetConversation)) ScrollToBottomRequested?.Invoke(false);
                 }),
                 OnReasoningDelta = delta => Dispatcher.UIThread.Post(() =>
                 {
                     assistantVm.AppendStreamingReasoning(delta);
+                    if (ReferenceEquals(_activeConversation, targetConversation)) ScrollToBottomRequested?.Invoke(false);
                 }),
                 OnStepUpdated = step => Dispatcher.UIThread.Post(() =>
                 {
                     assistantVm.UpsertStreamingStep(step);
+                    if (ReferenceEquals(_activeConversation, targetConversation)) ScrollToBottomRequested?.Invoke(false);
                 }),
                 OnDiffRecorded = diff => Dispatcher.UIThread.Post(() =>
                 {
-                    assistantVm.FileDiffs.Add(diff);
+                    assistantVm.UpsertFileDiff(diff);
                     if (ReferenceEquals(_activeConversation, targetConversation))
                     {
-                        SessionDiffFiles.Add(diff);
+                        UpsertSessionDiff(diff);
                         SelectedDiffFile = diff;
+                        ScrollToBottomRequested?.Invoke(false);
                     }
                     assistantVm.RefreshComputed();
                 }),
@@ -1679,6 +1883,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                                             (completed.Usage.EstimatedCostUsd > 0 ? $" · ${completed.Usage.EstimatedCostUsd:0.0000}" : string.Empty);
                 }
                 assistantVm.RefreshComputed();
+                if (ReferenceEquals(_activeConversation, targetConversation)) ScrollToBottomRequested?.Invoke(false);
             });
 
             var summary = string.IsNullOrWhiteSpace(completed.Content)
@@ -1759,7 +1964,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
             ArgumentsPreview = req.ArgumentsPreview,
             RiskLabel = req.RiskLevel.ToString()
         };
-        await Dispatcher.UIThread.InvokeAsync(() => PendingApproval = vm);
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            PendingApproval = vm;
+            ScrollToBottomRequested?.Invoke(false);
+        });
         DesktopNotificationRequested?.Invoke(
             "Approval Required",
             $"{req.ToolName} requires your review.",
@@ -1816,10 +2025,30 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         if (msg is not null && msg.FileDiffs.Count > 0)
         {
-            SelectedDiffFile = msg.FileDiffs.Last();
+            var latest = msg.FileDiffs.Last();
+            UpsertSessionDiff(latest);
+            SelectedDiffFile = latest;
         }
         RightPanelTab = "Diff";
         IsRightPanelVisible = true;
+        _settings.RightPanelVisible = true;
+        _store.SaveSettings(_settings);
+    }
+
+    [RelayCommand]
+    private void ToggleDiffList(ChatMessageViewModel msg)
+        => msg.IsDiffListExpanded = !msg.IsDiffListExpanded;
+
+    [RelayCommand]
+    private void OpenDiffFile(FileDiffItemViewModel? item)
+    {
+        if (item is null) return;
+        UpsertSessionDiff(item.Record);
+        SelectedDiffFile = item.Record;
+        RightPanelTab = "Diff";
+        IsRightPanelVisible = true;
+        _settings.RightPanelVisible = true;
+        _store.SaveSettings(_settings);
     }
 
     [RelayCommand]

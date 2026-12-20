@@ -59,7 +59,8 @@ public enum AttachmentKind
     File,
     Folder,
     Snippet,
-    Diff
+    Diff,
+    Image
 }
 
 // Konfigurasi koneksi SSH host untuk eksekusi remote
@@ -93,6 +94,13 @@ public sealed class ContextAttachment
     public string Label { get; set; } = string.Empty;
     public string Path { get; set; } = string.Empty;
     public string ContentPreview { get; set; } = string.Empty;
+    public string MimeType { get; set; } = string.Empty;
+    public int ImageWidth { get; set; }
+    public int ImageHeight { get; set; }
+    public long FileSizeBytes { get; set; }
+
+    [JsonIgnore]
+    public bool IsImage => Kind == AttachmentKind.Image;
 }
 
 // Satu langkah eksekusi agent yang ditampilkan pada timeline collapsible

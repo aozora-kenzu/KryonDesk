@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -12,7 +13,40 @@ public sealed class GitHubUpdateService
 {
     public const string RepoOwner = "aozora-kenzu";
     public const string RepoName = "KryonDesk";
-    public const string CurrentVersion = "1.0.0";
+    public static string CurrentVersion { get; } = ResolveCurrentVersion();
+
+    internal static string ResolveCurrentVersion()
+    {
+        var entry = Assembly.GetEntryAssembly();
+        var asm = entry?.GetName().Name?.StartsWith("KryonDesk", StringComparison.OrdinalIgnoreCase) == true
+            ? entry
+            : typeof(GitHubUpdateService).Assembly;
+
+        var infoVersion = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        if (!string.IsNullOrWhiteSpace(infoVersion))
+        {
+            return ExtractCleanVersion(infoVersion);
+        }
+
+        var v = asm.GetName().Version;
+        return v is not null ? $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "1.0.0";
+    }
+
+    internal static string ExtractCleanVersion(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return "1.0.0";
+        }
+
+        var cleaned = raw.Trim().TrimStart('v', 'V');
+        var plusIdx = cleaned.IndexOf('+');
+        if (plusIdx >= 0)
+        {
+            cleaned = cleaned[..plusIdx];
+        }
+        return string.IsNullOrWhiteSpace(cleaned) ? "1.0.0" : cleaned;
+    }
 
     private readonly HttpClient _http;
     private readonly PortablePaths _paths;
