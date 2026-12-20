@@ -1,0 +1,401 @@
+using System.Diagnostics;
+using System.Text;
+using KryonDesk.Core.Copilot;
+using KryonDesk.Core.Mcp;
+using KryonDesk.Core.Models;
+using KryonDesk.Core.Providers;
+using KryonDesk.Core.Storage;
+
+namespace KryonDesk.Core.Agent;
+
+public enum ToolApprovalDecision
+{
+    Approve,
+    ApproveSession,
+    Deny
+}
+
+public sealed class ToolApprovalRequest
+{
+    public string ToolName { get; set; } = string.Empty;
+    public string ArgumentsPreview { get; set; } = string.Empty;
+    public ToolRiskLevel RiskLevel { get; set; }
+}
+
+public sealed class AgentRunContext
+{
+    public required ProviderConfig Provider { get; set; }
+    public required string ModelId { get; set; }
+    public ModelDescriptor? ModelDescriptor { get; set; }
+    public ThinkingEffort ThinkingEffort { get; set; } = ThinkingEffort.Standard;
+    public WorkspaceMode WorkspaceMode { get; set; } = WorkspaceMode.Agent;
+    public required List<ChatMessage> History { get; set; }
+    public string WorkspaceRoot { get; set; } = string.Empty;
+    public HostMode HostMode { get; set; } = HostMode.Local;
+    public SshHostConfig? SshHost { get; set; }
+    public PermissionMode PermissionMode { get; set; } = PermissionMode.RequestReview;
+    public List<McpPluginConfig> EnabledPlugins { get; set; } = [];
+    public string SystemPromptOverride { get; set; } = string.Empty;
+    public int MaxSteps { get; set; } = 15;
+    public HashSet<string> SessionApprovedTools { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public Action<string>? OnTextDelta { get; set; }
+    public Action<string>? OnReasoningDelta { get; set; }
+    public Action<AgentStepItem>? OnStepUpdated { get; set; }
+    public Action<FileDiffRecord>? OnDiffRecorded { get; set; }
+    public Func<ToolApprovalRequest, CancellationToken, Task<ToolApprovalDecision>>? OnApprovalRequested { get; set; }
+}
+
+// Orkestrator loop agent multi-step: streaming teks, reasoning, built-in tools, MCP tools, dan diff review
+public sealed class AgentOrchestrator
+{
+    private readonly ProviderRouter _router;
+    private readonly WorkspaceTools _workspaceTools;
+    private readonly McpClientService _mcpClient;
+    private readonly AppLogService _log;
+    private readonly CopilotAcpClient? _copilotAcp;
+
+    public AgentOrchestrator(
+        ProviderRouter router,
+        WorkspaceTools workspaceTools,
+        McpClientService mcpClient,
+        AppLogService log,
+        CopilotAcpClient? copilotAcp = null)
+    {
+        _router = router;
+        _workspaceTools = workspaceTools;
+        _mcpClient = mcpClient;
+        _log = log;
+        _copilotAcp = copilotAcp;
+    }
+
+    public async Task<ChatMessage> RunTurnAsync(AgentRunContext ctx, CancellationToken cancellationToken = default)
+    {
+        if (ctx.Provider.Kind == ProviderKind.GitHubModels && _copilotAcp is not null)
+        {
+            var pat = _router.ResolveApiKey(ctx.Provider);
+            return await _copilotAcp.RunTurnAsync(ctx, pat, cancellationToken);
+        }
+
+        var sw = Stopwatch.StartNew();
+        var assistantMsg = new ChatMessage
+        {
+            Role = "assistant",
+            ModelDisplay = ctx.ModelDescriptor?.DisplayName ?? ctx.ModelId,
+            ProviderName = ctx.Provider.Name,
+            Timestamp = DateTimeOffset.UtcNow
+        };
+
+        var mcpToolMap = new Dictionary<string, (McpPluginConfig Plugin, McpToolDefinition Tool)>(StringComparer.OrdinalIgnoreCase);
+        var specs = new List<AiToolSpec>();
+
+        var isChatOnly = ctx.WorkspaceMode == WorkspaceMode.ChatOnly;
+        var hasWorkspace = !isChatOnly && !string.IsNullOrWhiteSpace(ctx.WorkspaceRoot) &&
+                           (ctx.HostMode == HostMode.Ssh || Directory.Exists(ctx.WorkspaceRoot));
+        if (hasWorkspace)
+        {
+            specs.AddRange(WorkspaceTools.GetToolSpecs());
+        }
+
+        if (!isChatOnly)
+        {
+            foreach (var plugin in ctx.EnabledPlugins.Where(p => p.Enabled))
+            {
+                foreach (var tool in plugin.DiscoveredTools)
+                {
+                    var safeName = $"mcp__{Sanitize(plugin.Name)}__{Sanitize(tool.Name)}";
+                    mcpToolMap[safeName] = (plugin, tool);
+                    specs.Add(new AiToolSpec
+                    {
+                        Name = safeName,
+                        Description = $"[MCP: {plugin.Name}] {tool.Description}",
+                        InputSchemaJson = string.IsNullOrWhiteSpace(tool.InputSchemaJson)
+                            ? "{\"type\":\"object\",\"properties\":{}}"
+                            : tool.InputSchemaJson
+                    });
+                }
+            }
+        }
+
+        var aiMessages = ConvertHistory(ctx.History);
+        var systemPrompt = BuildSystemPrompt(ctx, hasWorkspace, mcpToolMap.Count);
+        var contentBuilder = new StringBuilder();
+        var reasoningBuilder = new StringBuilder();
+        var totalUsage = new TokenUsage();
+        var maxSteps = Math.Clamp(ctx.MaxSteps, 1, 30);
+
+        for (var step = 0; step < maxSteps; step++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var resolvedEffort = ctx.ModelDescriptor is not null
+                ? ModelEffortDetector.ResolveEffort(ctx.ModelDescriptor, ctx.ThinkingEffort)
+                : ctx.ThinkingEffort;
+
+            var req = new AiChatRequest
+            {
+                ModelId = ctx.ModelId,
+                SystemPrompt = systemPrompt,
+                Messages = aiMessages,
+                Tools = ctx.ModelDescriptor?.SupportsTools == false ? [] : specs,
+                ThinkingEffort = resolvedEffort
+            };
+
+            var roundText = new StringBuilder();
+            var toolCalls = new List<AiToolCall>();
+            string? streamError = null;
+            var addedRoundSeparator = false;
+
+            await foreach (var evt in _router.StreamChatAsync(ctx.Provider, req, cancellationToken))
+            {
+                switch (evt.Kind)
+                {
+                    case AiStreamEventKind.TextDelta:
+                        if (!addedRoundSeparator && contentBuilder.Length > 0 && !contentBuilder.ToString().EndsWith('\n'))
+                        {
+                            contentBuilder.Append("\n\n");
+                        }
+                        addedRoundSeparator = true;
+                        roundText.Append(evt.Text);
+                        contentBuilder.Append(evt.Text);
+                        ctx.OnTextDelta?.Invoke(evt.Text);
+                        break;
+
+                    case AiStreamEventKind.ReasoningDelta:
+                        reasoningBuilder.Append(evt.Text);
+                        ctx.OnReasoningDelta?.Invoke(evt.Text);
+                        break;
+
+                    case AiStreamEventKind.ToolCallCompleted when evt.ToolCall is not null:
+                        toolCalls.Add(evt.ToolCall);
+                        break;
+
+                    case AiStreamEventKind.Usage when evt.Usage is not null:
+                        totalUsage.InputTokens += evt.Usage.InputTokens;
+                        totalUsage.OutputTokens += evt.Usage.OutputTokens;
+                        totalUsage.ReasoningTokens += evt.Usage.ReasoningTokens;
+                        break;
+
+                    case AiStreamEventKind.Error:
+                        streamError = evt.Text;
+                        break;
+                }
+            }
+
+            if (streamError is not null)
+            {
+                _log.Error("Agent", $"Stream error from {ctx.Provider.Name}: {streamError}");
+                var errNote = $"\n\n> **Provider Error:** {streamError}";
+                contentBuilder.Append(errNote);
+                ctx.OnTextDelta?.Invoke(errNote);
+                break;
+            }
+
+            if (toolCalls.Count == 0)
+            {
+                break;
+            }
+
+            aiMessages.Add(new AiMessage
+            {
+                Role = "assistant",
+                Content = roundText.ToString(),
+                ToolCalls = toolCalls
+            });
+
+            foreach (var tc in toolCalls)
+            {
+                var initKind = mcpToolMap.ContainsKey(tc.Name) ? AgentStepKind.Mcp : InferStepKind(tc.Name);
+                var (initDetails, initRange) = AgentActivityFormatter.FormatToolDetails(tc.ArgumentsJson, null, initKind);
+                var stepItem = new AgentStepItem
+                {
+                    Kind = initKind,
+                    Summary = FormatInitialToolSummary(tc.Name),
+                    LineRange = initRange,
+                    Details = initDetails,
+                    Status = AgentStepStatus.Running
+                };
+                assistantMsg.Steps.Add(stepItem);
+                ctx.OnStepUpdated?.Invoke(stepItem);
+
+                var toolSw = Stopwatch.StartNew();
+                var risk = PermissionPolicy.Classify(tc.Name, tc.ArgumentsJson);
+                var needsApproval = PermissionPolicy.RequiresApproval(ctx.PermissionMode, risk)
+                                    && !ctx.SessionApprovedTools.Contains(tc.Name);
+
+                var decision = ToolApprovalDecision.Approve;
+                if (needsApproval && ctx.OnApprovalRequested is not null)
+                {
+                    decision = await ctx.OnApprovalRequested(new ToolApprovalRequest
+                    {
+                        ToolName = tc.Name,
+                        ArgumentsPreview = tc.ArgumentsJson.Length > 500 ? tc.ArgumentsJson[..500] + "..." : tc.ArgumentsJson,
+                        RiskLevel = risk
+                    }, cancellationToken);
+
+                    if (decision == ToolApprovalDecision.ApproveSession)
+                    {
+                        ctx.SessionApprovedTools.Add(tc.Name);
+                    }
+                }
+
+                string toolOutput;
+                bool isErr;
+                if (decision == ToolApprovalDecision.Deny)
+                {
+                    isErr = true;
+                    toolOutput = "User denied permission to run this tool.";
+                    stepItem.Summary = $"Denied {tc.Name}";
+                    stepItem.Status = AgentStepStatus.Denied;
+                    stepItem.Details = toolOutput;
+                }
+                else if (mcpToolMap.TryGetValue(tc.Name, out var mcpEntry))
+                {
+                    var mcpRes = await _mcpClient.CallToolAsync(mcpEntry.Plugin, mcpEntry.Tool.Name, tc.ArgumentsJson, cancellationToken);
+                    isErr = mcpRes.IsError;
+                    toolOutput = mcpRes.Output;
+                    stepItem.Summary = $"MCP {mcpEntry.Plugin.Name}: {mcpEntry.Tool.Name}";
+                    stepItem.Details = toolOutput;
+                    stepItem.Status = isErr ? AgentStepStatus.Failed : AgentStepStatus.Completed;
+                }
+                else
+                {
+                    var outcome = await _workspaceTools.ExecuteAsync(
+                        tc.Name, tc.ArgumentsJson, ctx.WorkspaceRoot, ctx.HostMode, ctx.SshHost, cancellationToken);
+                    isErr = outcome.IsError;
+                    toolOutput = outcome.Output;
+                    var (formattedDetails, formattedRange) = AgentActivityFormatter.FormatToolDetails(tc.ArgumentsJson, toolOutput, outcome.StepKind);
+                    stepItem.Kind = outcome.StepKind;
+                    stepItem.Summary = AgentActivityFormatter.CleanStepSummary(outcome.Summary, outcome.StepKind);
+                    stepItem.TargetPath = outcome.TargetPath;
+                    stepItem.LineRange = string.IsNullOrWhiteSpace(outcome.LineRange) ? formattedRange : outcome.LineRange;
+                    stepItem.Details = string.IsNullOrWhiteSpace(formattedDetails) ? outcome.Output : formattedDetails;
+                    stepItem.Status = isErr ? AgentStepStatus.Failed : AgentStepStatus.Completed;
+
+                    if (outcome.Diff is not null)
+                    {
+                        stepItem.AddedLines = outcome.Diff.AddedLines;
+                        stepItem.RemovedLines = outcome.Diff.RemovedLines;
+                        assistantMsg.FileDiffs.Add(outcome.Diff);
+                        ctx.OnDiffRecorded?.Invoke(outcome.Diff);
+                    }
+                }
+
+                stepItem.DurationMs = toolSw.ElapsedMilliseconds;
+                ctx.OnStepUpdated?.Invoke(stepItem);
+
+                aiMessages.Add(new AiMessage
+                {
+                    Role = "tool",
+                    ToolResult = new AiToolResult
+                    {
+                        ToolCallId = tc.Id,
+                        ToolName = tc.Name,
+                        Content = toolOutput,
+                        IsError = isErr
+                    }
+                });
+            }
+        }
+
+        sw.Stop();
+        assistantMsg.Content = contentBuilder.ToString().Trim();
+        assistantMsg.ReasoningContent = reasoningBuilder.ToString().Trim();
+        assistantMsg.DurationSeconds = Math.Round(sw.Elapsed.TotalSeconds, 1);
+
+        if (totalUsage.TotalTokens > 0)
+        {
+            _router.RecordUsage(ctx.Provider, ctx.ModelDescriptor, ctx.ModelId, totalUsage);
+            assistantMsg.Usage = totalUsage;
+        }
+
+        return assistantMsg;
+    }
+
+    private static List<AiMessage> ConvertHistory(List<ChatMessage> history)
+    {
+        var list = new List<AiMessage>();
+        foreach (var msg in history)
+        {
+            if (msg.Role is not ("user" or "assistant")) continue;
+            var content = msg.Content;
+            if (msg.Role == "user" && msg.Attachments.Count > 0)
+            {
+                var sb = new StringBuilder(content);
+                sb.AppendLine();
+                sb.AppendLine("\n[Attached Context]");
+                foreach (var att in msg.Attachments)
+                {
+                    sb.AppendLine($"- {att.Kind}: {att.Label} ({att.Path})");
+                    if (!string.IsNullOrWhiteSpace(att.ContentPreview))
+                    {
+                        sb.AppendLine("```");
+                        sb.AppendLine(att.ContentPreview);
+                        sb.AppendLine("```");
+                    }
+                }
+                content = sb.ToString().Trim();
+            }
+            list.Add(new AiMessage { Role = msg.Role, Content = content });
+        }
+        return list;
+    }
+
+    private static string BuildSystemPrompt(AgentRunContext ctx, bool hasWorkspace, int mcpToolCount)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("You are KryonDesk, a concise, accurate, and capable AI engineering assistant running inside a portable Windows desktop workspace.");
+        sb.AppendLine($"Current date/time: {DateTimeOffset.Now:yyyy-MM-dd HH:mm zzz}.");
+
+        if (ctx.WorkspaceMode == WorkspaceMode.ChatOnly)
+        {
+            sb.AppendLine("Mode: Chat-only. Answer conversationally without invoking tools, editing files, or running commands.");
+        }
+        else if (hasWorkspace)
+        {
+            var mode = ctx.HostMode == HostMode.Ssh && ctx.SshHost is not null
+                ? $"SSH host '{ctx.SshHost.Name}' ({ctx.SshHost.Username}@{ctx.SshHost.Host}:{ctx.SshHost.Port})"
+                : "Local Windows machine";
+            sb.AppendLine($"Execution target: {mode}.");
+            sb.AppendLine($"Workspace path: {ctx.WorkspaceRoot}");
+            sb.AppendLine("When inspecting or modifying files, use the provided workspace tools carefully and report exact file paths and changes.");
+        }
+
+        if (mcpToolCount > 0)
+        {
+            sb.AppendLine($"You also have {mcpToolCount} connected MCP plugin tool(s) available.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(ctx.SystemPromptOverride))
+        {
+            sb.AppendLine();
+            sb.AppendLine(ctx.SystemPromptOverride.Trim());
+        }
+
+        return sb.ToString().Trim();
+    }
+
+    private static AgentStepKind InferStepKind(string toolName) => toolName.ToLowerInvariant() switch
+    {
+        "read_file" => AgentStepKind.Read,
+        "write_file" or "edit_file" => AgentStepKind.Edit,
+        "list_directory" or "search_files" => AgentStepKind.Search,
+        "run_command" => AgentStepKind.Command,
+        "git_status" or "git_diff" => AgentStepKind.Git,
+        _ => AgentStepKind.Mcp
+    };
+
+    private static string FormatInitialToolSummary(string toolName) => toolName.ToLowerInvariant() switch
+    {
+        "read_file" => "Viewing file...",
+        "write_file" or "edit_file" => "Editing file...",
+        "list_directory" => "Finding files...",
+        "search_files" => "Searching files...",
+        "git_status" or "git_diff" => "Checking Git status...",
+        "run_command" => "Running command...",
+        _ => $"Calling {toolName}..."
+    };
+
+    private static string Sanitize(string raw)
+        => new string(raw.Select(c => char.IsLetterOrDigit(c) ? c : '_').ToArray());
+}

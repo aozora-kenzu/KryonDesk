@@ -1,0 +1,101 @@
+using Avalonia;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Markup.Xaml;
+using Avalonia.Threading;
+using KryonDesk.App.Services;
+using KryonDesk.App.ViewModels;
+using KryonDesk.App.Views;
+using KryonDesk.Core.Agent;
+using KryonDesk.Core.Automations;
+using KryonDesk.Core.Copilot;
+using KryonDesk.Core.Git;
+using KryonDesk.Core.Mcp;
+using KryonDesk.Core.Providers;
+using KryonDesk.Core.Security;
+using KryonDesk.Core.Storage;
+using KryonDesk.Core.SystemServices;
+
+namespace KryonDesk.App;
+
+public sealed class App : Application
+{
+    private HttpClient? _httpClient;
+    private AutomationSchedulerService? _scheduler;
+    private WindowsNotificationService? _notifications;
+
+    public override void Initialize()
+    {
+        AvaloniaXamlLoader.Load(this);
+    }
+
+    public override void OnFrameworkInitializationCompleted()
+    {
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            var paths = new PortablePaths();
+            var redactor = new SecretRedactor();
+            var log = new AppLogService(paths, redactor);
+            var store = new WorkspaceStore(paths, redactor);
+            var windowStateService = new WindowStateService(paths);
+
+            _httpClient = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+            var copilotBinary = new CopilotCliBinaryService(paths, log, _httpClient);
+            var copilotQuota = new CopilotQuotaService(_httpClient, log);
+            var copilotAcp = new CopilotAcpClient(paths, copilotBinary, redactor, log);
+
+            var router = new ProviderRouter(_httpClient, store, log, copilotBinary, copilotQuota, copilotAcp);
+            var tools = new WorkspaceTools(redactor);
+            var mcp = new McpClientService(_httpClient, log);
+            var orchestrator = new AgentOrchestrator(router, tools, mcp, log, copilotAcp);
+            var git = new GitService();
+            var updater = new GitHubUpdateService(_httpClient, paths, log);
+
+            var mainVm = new MainWindowViewModel(store, log, router, orchestrator, git, mcp, updater, windowStateService, copilotBinary, copilotQuota);
+            var mainWindow = new MainWindow { DataContext = mainVm };
+            desktop.MainWindow = mainWindow;
+
+            _notifications = new WindowsNotificationService(paths.DataDirectory);
+            _notifications.Register(() =>
+                Dispatcher.UIThread.Post(() => WindowsNotificationService.ForceBringToForeground(mainWindow)));
+            mainVm.DesktopNotificationRequested = (title, body, kind, forceTest) =>
+                _notifications?.Notify(mainWindow, mainVm.CurrentSettings, title, body, kind, forceTest);
+
+            _scheduler = new AutomationSchedulerService(
+                () => mainVm.GetAutomationsSnapshot(),
+                (task, ct) => mainVm.RunAutomationBackgroundAsync(task, ct));
+            _scheduler.Start();
+
+            if (Program.InstanceGuard is not null)
+            {
+                Program.InstanceGuard.ActivateRequested += () =>
+                {
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (mainWindow.WindowState == Avalonia.Controls.WindowState.Minimized)
+                        {
+                            mainWindow.WindowState = Avalonia.Controls.WindowState.Normal;
+                        }
+                        mainWindow.Show();
+                        mainWindow.Activate();
+                        mainWindow.Topmost = true;
+                        mainWindow.Topmost = false;
+                        mainVm.ShowToast("KryonDesk is already running. Focused existing window.", "info");
+                    });
+                };
+                Program.InstanceGuard.StartListening();
+            }
+
+            desktop.Exit += (_, _) =>
+            {
+                _scheduler?.Dispose();
+                _notifications?.Dispose();
+                _httpClient?.Dispose();
+                log.Info("App", "KryonDesk exited cleanly.");
+            };
+
+            log.Info("App", $"KryonDesk v{GitHubUpdateService.CurrentVersion} started (portable data: {paths.DataDirectory}).");
+        }
+
+        base.OnFrameworkInitializationCompleted();
+    }
+}

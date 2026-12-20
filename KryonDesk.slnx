@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/KryonDesk.App/KryonDesk.App.csproj" />
+    <Project Path="src/KryonDesk.Core/KryonDesk.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/KryonDesk.Core.Tests/KryonDesk.Core.Tests.csproj" />
+  </Folder>
+</Solution>

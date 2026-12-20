@@ -1,0 +1,159 @@
+using KryonDesk.Core.Copilot;
+using KryonDesk.Core.Models;
+using KryonDesk.Core.Security;
+using KryonDesk.Core.Storage;
+
+namespace KryonDesk.Core.Providers;
+
+// Router terpusat yang memilih adapter provider tepat, mendekripsi API key, dan mencatat usage
+public sealed class ProviderRouter
+{
+    private readonly OpenAiCompatibleClient _openAiClient;
+    private readonly AnthropicClient _anthropicClient;
+    private readonly GeminiClient _geminiClient;
+    private readonly CopilotCliBinaryService? _copilotBinary;
+    private readonly CopilotQuotaService? _copilotQuota;
+    private readonly CopilotAcpClient? _copilotAcp;
+    private readonly WorkspaceStore _store;
+    private readonly AppLogService _log;
+
+    public ProviderRouter(
+        HttpClient httpClient,
+        WorkspaceStore store,
+        AppLogService log,
+        CopilotCliBinaryService? copilotBinary = null,
+        CopilotQuotaService? copilotQuota = null,
+        CopilotAcpClient? copilotAcp = null)
+    {
+        _openAiClient = new OpenAiCompatibleClient(httpClient);
+        _anthropicClient = new AnthropicClient(httpClient);
+        _geminiClient = new GeminiClient(httpClient);
+        _copilotBinary = copilotBinary;
+        _copilotQuota = copilotQuota;
+        _copilotAcp = copilotAcp;
+        _store = store;
+        _log = log;
+    }
+
+    public IAiProviderClient GetClient(ProviderKind kind) => kind switch
+    {
+        ProviderKind.Anthropic => _anthropicClient,
+        ProviderKind.Gemini => _geminiClient,
+        _ => _openAiClient
+    };
+
+    public string ResolveApiKey(ProviderConfig provider)
+        => DpapiSecretStore.Decrypt(provider.EncryptedApiKey);
+
+    public IAsyncEnumerable<AiStreamEvent> StreamChatAsync(
+        ProviderConfig provider,
+        AiChatRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var apiKey = ResolveApiKey(provider);
+        _log.Info("Provider", $"Streaming chat via {provider.Name} ({provider.Kind}) model={request.ModelId}");
+        return GetClient(provider.Kind).StreamChatAsync(provider, apiKey, request, cancellationToken);
+    }
+
+    public async Task<List<ModelDescriptor>> RefreshModelsAsync(
+        ProviderConfig provider,
+        CancellationToken cancellationToken = default)
+    {
+        var apiKey = ResolveApiKey(provider);
+        List<ModelDescriptor> models;
+        if (provider.Kind == ProviderKind.GitHubModels && _copilotAcp is not null)
+        {
+            models = await _copilotAcp.DiscoverModelsAsync(provider, apiKey, null, cancellationToken);
+            if (models.Count == 0)
+            {
+                models = CopilotAcpClient.GetDefaultCopilotModels(provider);
+            }
+        }
+        else
+        {
+            models = await GetClient(provider.Kind).FetchModelsAsync(provider, apiKey, cancellationToken);
+        }
+
+        if (models.Count > 0)
+        {
+            provider.CachedModels = models;
+        }
+        _log.Info("Provider", $"Refreshed {models.Count} models from {provider.Name}");
+        return models;
+    }
+
+    public async Task<(bool Success, string Message)> TestConnectionAsync(
+        ProviderConfig provider,
+        CancellationToken cancellationToken = default)
+    {
+        var apiKey = ResolveApiKey(provider);
+        if (provider.Kind == ProviderKind.GitHubModels && _copilotBinary is not null)
+        {
+            var bin = await _copilotBinary.DetectAsync(cancellationToken);
+            if (!bin.IsInstalled)
+            {
+                return (false, bin.DiagnosticMessage);
+            }
+            if (string.IsNullOrWhiteSpace(apiKey))
+            {
+                return (false, "GitHub PAT is required. Paste a Fine-Grained PAT (github_pat_...).");
+            }
+            var quota = _copilotQuota is not null ? await _copilotQuota.TryFetchRealtimeQuotaAsync(apiKey, cancellationToken) : null;
+            var msg = quota is not null && quota.HasQuota
+                ? $"Copilot CLI {bin.Version} ready · {quota.PlanLabel} ({quota.CreditsSummary})"
+                : $"Copilot CLI {bin.Version} ready (PAT configured).";
+            _log.Info("Provider", $"Connection test for {provider.Name}: {msg}");
+            return (true, msg);
+        }
+
+        var result = await GetClient(provider.Kind).TestConnectionAsync(provider, apiKey, cancellationToken);
+        _log.Write(result.Success ? "INFO" : "WARN", "Provider", $"Connection test for {provider.Name}: {result.Message}");
+        return result;
+    }
+
+    public static double EstimateCost(ModelDescriptor? model, TokenUsage usage)
+    {
+        if (model is null || usage.TotalTokens == 0)
+        {
+            return 0;
+        }
+
+        var inCost = (usage.InputTokens / 1_000_000.0) * model.InputPricePerMillion;
+        var outCost = ((usage.OutputTokens + usage.ReasoningTokens) / 1_000_000.0) * model.OutputPricePerMillion;
+        return Math.Round(inCost + outCost, 6);
+    }
+
+    public void RecordUsage(ProviderConfig provider, ModelDescriptor? model, string modelId, TokenUsage usage)
+    {
+        if (usage.TotalTokens == 0)
+        {
+            return;
+        }
+
+        usage.EstimatedCostUsd = EstimateCost(model, usage);
+        var summary = _store.LoadUsage();
+        var existing = summary.Entries.FirstOrDefault(e =>
+            e.ProviderId == provider.Id &&
+            e.ModelId.Equals(modelId, StringComparison.OrdinalIgnoreCase));
+
+        if (existing is null)
+        {
+            existing = new UsageEntry
+            {
+                ProviderId = provider.Id,
+                ProviderName = provider.Name,
+                ModelId = modelId
+            };
+            summary.Entries.Add(existing);
+        }
+
+        existing.Requests++;
+        existing.InputTokens += usage.InputTokens;
+        existing.OutputTokens += usage.OutputTokens;
+        existing.ReasoningTokens += usage.ReasoningTokens;
+        existing.EstimatedCostUsd += usage.EstimatedCostUsd;
+        existing.LastUsedAt = DateTimeOffset.UtcNow;
+
+        _store.SaveUsage(summary);
+    }
+}

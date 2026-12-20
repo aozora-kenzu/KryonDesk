@@ -1,0 +1,1006 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="using:KryonDesk.App.Controls"
+             xmlns:vm="using:KryonDesk.App.ViewModels"
+             xmlns:models="using:KryonDesk.Core.Models"
+             x:Class="KryonDesk.App.Views.ChatView">
+
+  <Grid Background="#000000">
+    <!-- Area utama: Empty State atau Active Conversation ScrollViewer -->
+    <Grid RowDefinitions="*,Auto">
+
+      <!-- EMPTY STATE (Identik dengan screenshot 1-6, 9-10) -->
+      <Grid Grid.Row="0" IsVisible="{Binding ShowEmptyState}" Margin="24,0">
+        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="22" MaxWidth="620">
+          <!-- Stylized silver-dark KryonDesk arch emblem -->
+          <Image Source="avares://KryonDesk/Assets/appicon.png"
+                 Width="68" Height="68"
+                 Opacity="0.88"
+                 HorizontalAlignment="Center" />
+
+          <TextBlock Text="{Binding GreetingText}"
+                     FontSize="23"
+                     FontWeight="Medium"
+                     Foreground="#f3f4f6"
+                     HorizontalAlignment="Center"
+                     TextAlignment="Center" />
+
+          <StackPanel Spacing="10" Margin="0,12,0,0" HorizontalAlignment="Center">
+            <Button HorizontalAlignment="Left" Padding="12,8" CornerRadius="9"
+                    Command="{Binding UseStarterPromptCommand}"
+                    CommandParameter="Inspect this project architecture and summarize key files and potential improvements.">
+              <StackPanel Orientation="Horizontal" Spacing="10">
+                <controls:SvgIcon IconName="globe" Width="16" Height="16" Foreground="#60a5fa" />
+                <TextBlock Text="Inspect this project architecture" FontSize="12.5" Foreground="#e5e7eb" />
+              </StackPanel>
+            </Button>
+            <Button HorizontalAlignment="Left" Padding="12,8" CornerRadius="9"
+                    Command="{Binding UseStarterPromptCommand}"
+                    CommandParameter="Review recent code changes and git diff to find bugs or security issues.">
+              <StackPanel Orientation="Horizontal" Spacing="10">
+                <controls:SvgIcon IconName="sparkles" Width="16" Height="16" Foreground="#a78bfa" />
+                <TextBlock Text="Review recent changes and find bugs" FontSize="12.5" Foreground="#e5e7eb" />
+              </StackPanel>
+            </Button>
+            <Button HorizontalAlignment="Left" Padding="12,8" CornerRadius="9"
+                    Command="{Binding UseStarterPromptCommand}"
+                    CommandParameter="SETTINGS">
+              <StackPanel Orientation="Horizontal" Spacing="10">
+                <controls:SvgIcon IconName="key" Width="16" Height="16" Foreground="#9a9aa6" />
+                <TextBlock Text="Configure AI API providers &amp; models" FontSize="12.5" Foreground="#e5e7eb" />
+              </StackPanel>
+            </Button>
+          </StackPanel>
+        </StackPanel>
+      </Grid>
+
+      <!-- ACTIVE CONVERSATION (Identik dengan screenshot 7-8) -->
+      <Grid Grid.Row="0" IsVisible="{Binding !ShowEmptyState}">
+        <ScrollViewer x:Name="ChatScrollViewer"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled"
+                      Padding="0,18,0,18">
+          <ItemsControl ItemsSource="{Binding Messages}" MaxWidth="820" Margin="32,0">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate DataType="vm:ChatMessageViewModel">
+                <Grid Margin="0,0,0,22">
+
+                  <!-- USER MESSAGE BUBBLE (Right-aligned dark pill) -->
+                  <Border IsVisible="{Binding IsUser}"
+                          HorizontalAlignment="Right"
+                          MaxWidth="620"
+                          Background="#16161b"
+                          BorderBrush="#24242c"
+                          BorderThickness="1"
+                          CornerRadius="14"
+                          Padding="15,10">
+                    <StackPanel Spacing="8">
+                      <ItemsControl ItemsSource="{Binding Attachments}" IsVisible="{Binding HasAttachments}">
+                        <ItemsControl.ItemsPanel>
+                          <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate DataType="models:ContextAttachment">
+                            <Border Background="#1f1f27" BorderBrush="#2f2f38" BorderThickness="1"
+                                    CornerRadius="6" Padding="7,3" Margin="0,0,6,4">
+                              <StackPanel Orientation="Horizontal" Spacing="5">
+                                <controls:SvgIcon IconName="file" Width="12" Height="12" Foreground="#60a5fa" />
+                                <TextBlock Text="{Binding Label}" FontSize="11" Foreground="#d4d4d8" />
+                              </StackPanel>
+                            </Border>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                      <SelectableTextBlock Text="{Binding Content}"
+                                           TextWrapping="Wrap"
+                                           FontSize="13"
+                                           Foreground="#f3f4f6"
+                                           LineHeight="20" />
+                    </StackPanel>
+                  </Border>
+
+                  <!-- ASSISTANT TURN (Interleaved text & collapsible activity segments) -->
+                  <StackPanel IsVisible="{Binding IsAssistant}" Spacing="10">
+
+                    <!-- Initial Thinking placeholder before any segment arrives -->
+                    <Border IsVisible="{Binding ShowThinkingPlaceholder}"
+                            HorizontalAlignment="Left"
+                            Background="#0e0e13"
+                            BorderBrush="#242430"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="12,8">
+                      <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <controls:OrbitingDotsLoader Width="26" Height="15" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding StreamingStatusText}" FontSize="12" Foreground="#d4d4d8" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </Border>
+
+                    <!-- Chronological Segments (Worked/Activity blocks cleanly separated between comments) -->
+                    <ItemsControl ItemsSource="{Binding Segments}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="vm:AssistantSegmentViewModel">
+                          <StackPanel Spacing="6" Margin="0,0,0,8">
+
+                            <!-- ACTIVITY SEGMENT: collapsible "Worked for Xs" / live "Finding / Viewing / Searching..." -->
+                            <StackPanel IsVisible="{Binding IsActivity}" Spacing="6">
+                              <Button HorizontalAlignment="Left"
+                                      Padding="4,2"
+                                      CornerRadius="6"
+                                      Command="{Binding $parent[UserControl].DataContext.ToggleSegmentExpandCommand}"
+                                      CommandParameter="{Binding}">
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                  <controls:OrbitingDotsLoader IsVisible="{Binding IsWorking}" Width="22" Height="13" VerticalAlignment="Center" />
+                                  <TextBlock Text="{Binding HeaderText}" FontSize="12" Foreground="#9a9aa6" MaxWidth="660" TextTrimming="CharacterEllipsis" />
+                                  <controls:SvgIcon IconName="{Binding ExpandChevronIcon}" Width="12" Height="12" Foreground="#666672" />
+                                </StackPanel>
+                              </Button>
+
+                              <!-- Collapsed by default body -->
+                              <StackPanel IsVisible="{Binding IsExpanded}" Spacing="6" Margin="6,0,0,0">
+                                <Border IsVisible="{Binding HasReasoning}"
+                                        Background="#0e0e12"
+                                        BorderBrush="#22222a"
+                                        BorderThickness="1"
+                                        CornerRadius="9"
+                                        Padding="10,7">
+                                  <StackPanel Spacing="6">
+                                    <Button HorizontalAlignment="Left" Padding="2,1"
+                                            Command="{Binding $parent[UserControl].DataContext.ToggleSegmentReasoningCommand}"
+                                            CommandParameter="{Binding}">
+                                      <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <controls:SvgIcon IconName="sparkles" Width="13" Height="13" Foreground="#a78bfa" />
+                                        <TextBlock Text="Thought process" FontSize="11.5" Foreground="#a78bfa" />
+                                        <controls:SvgIcon IconName="{Binding ReasoningChevronIcon}" Width="11" Height="11" Foreground="#666672" />
+                                      </StackPanel>
+                                    </Button>
+                                    <SelectableTextBlock IsVisible="{Binding IsReasoningExpanded}"
+                                                         Text="{Binding Reasoning}"
+                                                         TextWrapping="Wrap"
+                                                         FontSize="11.5"
+                                                         Foreground="#9a9aa6"
+                                                         LineHeight="18" />
+                                  </StackPanel>
+                                </Border>
+
+                                <Border IsVisible="{Binding HasSteps}"
+                                        BorderBrush="#24242c"
+                                        BorderThickness="1,0,0,0"
+                                        Padding="12,2,0,2">
+                                  <ItemsControl ItemsSource="{Binding Steps}">
+                                    <ItemsControl.ItemTemplate>
+                                      <DataTemplate DataType="vm:AgentStepViewModel">
+                                        <StackPanel Spacing="3" Margin="0,0,0,3">
+                                          <Button HorizontalAlignment="Left" Padding="4,3" CornerRadius="6"
+                                                  Command="{Binding $parent[UserControl].DataContext.ToggleStepDetailsCommand}"
+                                                  CommandParameter="{Binding}">
+                                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                              <controls:SvgIcon IconName="{Binding IconName}" Width="13" Height="13" Foreground="#9a9aa6" />
+                                              <TextBlock Text="{Binding Summary}" FontSize="12" Foreground="#d4d4d8" MaxWidth="620" TextTrimming="CharacterEllipsis" />
+                                              <TextBlock Text="{Binding LineRange}" FontSize="11.5" Foreground="#666672" />
+                                              <TextBlock Text="{Binding AddedText}" FontSize="11.5" Foreground="#34d399" IsVisible="{Binding HasLineStats}" />
+                                              <TextBlock Text="{Binding RemovedText}" FontSize="11.5" Foreground="#f87171" IsVisible="{Binding HasLineStats}" />
+                                              <controls:SvgIcon IconName="{Binding ExpandChevronIcon}" Width="11" Height="11" Foreground="#71717a" IsVisible="{Binding HasDetails}" />
+                                            </StackPanel>
+                                          </Button>
+                                          <Border IsVisible="{Binding IsExpanded}"
+                                                  Background="#0c0c10"
+                                                  BorderBrush="#22222a"
+                                                  BorderThickness="1"
+                                                  CornerRadius="8"
+                                                  Margin="18,0,0,4">
+                                            <StackPanel>
+                                              <DockPanel Margin="10,6" LastChildFill="True">
+                                                <TextBlock DockPanel.Dock="Right"
+                                                           Text="{Binding DurationLabel}"
+                                                           IsVisible="{Binding HasDuration}"
+                                                           FontSize="10.5"
+                                                           Foreground="#666672"
+                                                           VerticalAlignment="Center" />
+                                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                  <Ellipse Width="6" Height="6" Fill="{Binding StatusBrush}" VerticalAlignment="Center" />
+                                                  <TextBlock Text="{Binding StatusLabel}" FontSize="10.5" FontWeight="Medium" Foreground="{Binding StatusBrush}" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                              </DockPanel>
+                                              <Border Height="1" Background="#1e1e26" />
+                                              <ScrollViewer MaxHeight="260" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
+                                                <SelectableTextBlock Text="{Binding Details}"
+                                                                     FontSize="11.5"
+                                                                     Foreground="#c4c4cf"
+                                                                     LineHeight="18"
+                                                                     Margin="10,8"
+                                                                     TextWrapping="Wrap" />
+                                              </ScrollViewer>
+                                            </StackPanel>
+                                          </Border>
+                                        </StackPanel>
+                                      </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                  </ItemsControl>
+                                </Border>
+                              </StackPanel>
+                            </StackPanel>
+
+                            <!-- TEXT SEGMENT: Rich Markdown narration/reply -->
+                            <controls:MarkdownView IsVisible="{Binding IsText}" Source="{Binding Text}" Margin="2,2,0,0" />
+
+                          </StackPanel>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <!-- Live streaming indicator below text -->
+                    <StackPanel IsVisible="{Binding IsStreamingAndHasContent}"
+                                Orientation="Horizontal"
+                                Spacing="6"
+                                Margin="2,2,0,0"
+                                VerticalAlignment="Center">
+                      <controls:OrbitingDotsLoader Width="20" Height="12" VerticalAlignment="Center" />
+                      <TextBlock Text="Streaming..." FontSize="11" Foreground="#9a9aa6" VerticalAlignment="Center" />
+                    </StackPanel>
+
+                    <!-- File Changes Summary Card ("2 files changed +47 -1" | Review) -->
+                    <Border IsVisible="{Binding HasDiffs}"
+                            Background="#111115"
+                            BorderBrush="#24242c"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="12,9"
+                            Margin="0,4,0,0">
+                      <DockPanel>
+                        <Button DockPanel.Dock="Right"
+                                Classes="OutlineBtn"
+                                Padding="10,4"
+                                Command="{Binding $parent[UserControl].DataContext.OpenDiffReviewCommand}"
+                                CommandParameter="{Binding}">
+                          <StackPanel Orientation="Horizontal" Spacing="6">
+                            <controls:SvgIcon IconName="file-edit" Width="13" Height="13" Foreground="#e5e7eb" />
+                            <TextBlock Text="Review" FontSize="12" />
+                          </StackPanel>
+                        </Button>
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                          <TextBlock Text="{Binding DiffSummaryText}" FontSize="12" Foreground="#d4d4d8" />
+                        </StackPanel>
+                      </DockPanel>
+                    </Border>
+
+                    <!-- Message Action Bar (Copy, Fork, Thumbs Up/Down, Time, Usage) -->
+                    <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,2,0,0" IsVisible="{Binding !IsStreaming}">
+                      <Button Classes="IconBtn" ToolTip.Tip="Copy message" Click="OnCopyMessageClick" Tag="{Binding Content}">
+                        <controls:SvgIcon IconName="copy" Width="13" Height="13" Foreground="#71717a" />
+                      </Button>
+                      <Button Classes="IconBtn" ToolTip.Tip="Fork conversation here"
+                              Command="{Binding $parent[UserControl].DataContext.ForkConversationCommand}"
+                              CommandParameter="{Binding}">
+                        <controls:SvgIcon IconName="git-fork" Width="13" Height="13" Foreground="#71717a" />
+                      </Button>
+                      <Button Classes="IconBtn" ToolTip.Tip="Good response" Click="OnFeedbackUpClick" Tag="{Binding Model.Id}">
+                        <controls:SvgIcon IconName="thumbs-up" Width="13" Height="13" Foreground="{Binding FeedbackUpBrush}" />
+                      </Button>
+                      <Button Classes="IconBtn" ToolTip.Tip="Needs improvement" Click="OnFeedbackDownClick" Tag="{Binding Model.Id}">
+                        <controls:SvgIcon IconName="thumbs-down" Width="13" Height="13" Foreground="{Binding FeedbackDownBrush}" />
+                      </Button>
+                      <TextBlock Text="{Binding RelativeTimeText}" FontSize="11" Foreground="#666672" VerticalAlignment="Center" Margin="6,0,0,0" />
+                      <Border IsVisible="{Binding HasUsage}" Background="#141418" BorderBrush="#24242c" BorderThickness="1"
+                              CornerRadius="5" Padding="6,1" Margin="6,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding UsageText}" FontSize="10.5" Foreground="#9a9aa6" />
+                      </Border>
+                    </StackPanel>
+
+                  </StackPanel>
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+
+        <!-- Floating Scroll-to-Top button (di atas, fade & slide halus) -->
+        <Button x:Name="ScrollUpButton"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Top"
+                Margin="0,12,0,0"
+                Opacity="0"
+                IsHitTestVisible="False"
+                RenderTransform="translateY(-6px)"
+                Classes="OutlineBtn"
+                Background="#141417"
+                Padding="7"
+                CornerRadius="999"
+                ToolTip.Tip="Scroll to top"
+                PointerEntered="OnScrollNavPointerEntered"
+                PointerExited="OnScrollNavPointerExited"
+                Click="OnScrollTopClick">
+          <Button.Transitions>
+            <Transitions>
+              <DoubleTransition Property="Opacity" Duration="0:0:0.22" Easing="CubicEaseOut" />
+              <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.22" Easing="CubicEaseOut" />
+            </Transitions>
+          </Button.Transitions>
+          <controls:SvgIcon IconName="arrow-up" Width="13" Height="13" Foreground="#9a9aa6" />
+        </Button>
+
+        <!-- Floating Scroll-to-Bottom button (di bawah, fade & slide halus) -->
+        <Button x:Name="ScrollDownButton"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Bottom"
+                Margin="0,0,0,12"
+                Opacity="0"
+                IsHitTestVisible="False"
+                RenderTransform="translateY(6px)"
+                Classes="OutlineBtn"
+                Background="#141417"
+                Padding="7"
+                CornerRadius="999"
+                ToolTip.Tip="Scroll to bottom"
+                PointerEntered="OnScrollNavPointerEntered"
+                PointerExited="OnScrollNavPointerExited"
+                Click="OnScrollBottomClick">
+          <Button.Transitions>
+            <Transitions>
+              <DoubleTransition Property="Opacity" Duration="0:0:0.22" Easing="CubicEaseOut" />
+              <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.22" Easing="CubicEaseOut" />
+            </Transitions>
+          </Button.Transitions>
+          <controls:SvgIcon IconName="arrow-down" Width="13" Height="13" Foreground="#9a9aa6" />
+        </Button>
+      </Grid>
+
+      <!-- BOTTOM FLOATING ROUNDED COMPOSER (Identik dengan 10 screenshot Antigravity) -->
+      <StackPanel Grid.Row="1" MaxWidth="820" Margin="28,0,28,18" Spacing="8">
+
+        <!-- Inline Tool Approval Card -->
+        <Border IsVisible="{Binding HasPendingApproval}"
+                Background="#17141d"
+                BorderBrush="#4c3f6b"
+                BorderThickness="1"
+                CornerRadius="12"
+                Padding="14,12">
+          <StackPanel Spacing="8">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <controls:SvgIcon IconName="shield-energy" Width="16" Height="16" Foreground="#fbbf24" />
+              <TextBlock Text="Approval Required" FontWeight="SemiBold" FontSize="12.5" Foreground="#f3f4f6" />
+              <Border Background="#2a213b" CornerRadius="5" Padding="6,1">
+                <TextBlock Text="{Binding PendingApproval.RiskLabel}" FontSize="10.5" Foreground="#fbbf24" />
+              </Border>
+            </StackPanel>
+            <TextBlock Text="{Binding PendingApproval.ToolName}" FontSize="12.5" FontWeight="SemiBold" Foreground="#60a5fa" />
+            <Border Background="#0d0d11" BorderBrush="#262630" BorderThickness="1" CornerRadius="7" Padding="8,6">
+              <TextBlock Text="{Binding PendingApproval.ArgumentsPreview}" FontSize="11.5" Foreground="#d4d4d8" TextWrapping="Wrap" MaxHeight="100" />
+            </Border>
+            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+              <Button Classes="DangerBtn" Padding="12,5" Command="{Binding DenyToolCommand}">
+                <TextBlock Text="Deny" FontSize="12" />
+              </Button>
+              <Button Classes="OutlineBtn" Padding="12,5" Command="{Binding ApproveToolSessionCommand}">
+                <TextBlock Text="Allow for Session" FontSize="12" />
+              </Button>
+              <Button Classes="PrimaryBtn" Padding="14,5" Command="{Binding ApproveToolCommand}">
+                <TextBlock Text="Approve" FontSize="12" />
+              </Button>
+            </StackPanel>
+          </StackPanel>
+        </Border>
+
+        <!-- Autocomplete Popup (@ mentions & / slash commands) -->
+        <Border IsVisible="{Binding IsAutocompleteOpen}"
+                Background="#16161a"
+                BorderBrush="#2f2f38"
+                BorderThickness="1"
+                CornerRadius="12"
+                Padding="6"
+                MaxHeight="220">
+          <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <ItemsControl ItemsSource="{Binding AutocompleteSuggestions}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate DataType="vm:AutocompleteSuggestion">
+                  <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="9,6" CornerRadius="7"
+                          Command="{Binding $parent[UserControl].DataContext.ApplySuggestionCommand}"
+                          CommandParameter="{Binding}">
+                    <StackPanel Orientation="Horizontal" Spacing="9">
+                      <controls:SvgIcon IconName="{Binding IconName}" Width="14" Height="14" Foreground="#60a5fa" />
+                      <TextBlock Text="{Binding Title}" FontSize="12" FontWeight="Medium" Foreground="#f3f4f6" />
+                      <TextBlock Text="{Binding Subtitle}" FontSize="11.5" Foreground="#666672" />
+                    </StackPanel>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </Border>
+
+        <!-- Floating Composer Card -->
+        <Border Background="#121215"
+                BorderBrush="#24242a"
+                BorderThickness="1"
+                CornerRadius="16"
+                Padding="12,10,12,10">
+          <StackPanel Spacing="6">
+
+            <!-- Slim OLED indeterminate busy bar saat AI sedang berpikir / streaming -->
+            <ProgressBar Classes="BusyStreamBar"
+                         IsIndeterminate="True"
+                         IsVisible="{Binding IsGenerating}"
+                         Margin="2,-2,2,2" />
+
+            <!-- TOP CONTEXT PILLS ROW: Host | Project | Git Branch/Worktree -->
+            <StackPanel Orientation="Horizontal" Spacing="4">
+
+              <!-- 1. HOST SELECTOR (This computer / SSH Host) -->
+              <Button x:Name="HostSelectorButton" Classes="ComposerPill">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                  <controls:SvgIcon IconName="computer" Width="13" Height="13" Foreground="#9a9aa6" />
+                  <TextBlock Text="{Binding HostPillText}" FontSize="12" />
+                  <controls:SvgIcon IconName="chevron-down" Width="11" Height="11" Foreground="#666672" />
+                </StackPanel>
+                <Button.Flyout>
+                  <Flyout Placement="TopEdgeAlignedLeft">
+                    <StackPanel Width="240" Spacing="3">
+                      <Button Classes="ListRow" Padding="10,8" Click="OnSelectLocalHostClick">
+                        <StackPanel Orientation="Horizontal" Spacing="9">
+                          <controls:SvgIcon IconName="computer" Width="14" Height="14" Foreground="#f3f4f6" />
+                          <TextBlock Text="This computer" FontSize="12" Foreground="#f3f4f6" />
+                        </StackPanel>
+                      </Button>
+                      <Border Height="1" Background="#24242a" Margin="6,3" />
+                      <TextBlock Text="SSH Hosts" FontSize="10.5" Foreground="#666672" Margin="10,2" />
+                      <ItemsControl ItemsSource="{Binding SshHostsList}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate DataType="models:SshHostConfig">
+                            <Button Classes="ListRow" Padding="10,7" Click="OnSelectSshHostClick" Tag="{Binding}">
+                              <StackPanel Orientation="Horizontal" Spacing="9">
+                                <controls:SvgIcon IconName="terminal" Width="14" Height="14" Foreground="#60a5fa" />
+                                <StackPanel>
+                                  <TextBlock Text="{Binding Name}" FontSize="12" Foreground="#f3f4f6" />
+                                  <TextBlock Text="{Binding Host}" FontSize="10.5" Foreground="#666672" />
+                                </StackPanel>
+                              </StackPanel>
+                            </Button>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                      <Button Classes="ListRow" Padding="10,7" Click="OnManageSshHostsClick">
+                        <StackPanel Orientation="Horizontal" Spacing="9">
+                          <controls:SvgIcon IconName="plus" Width="13" Height="13" Foreground="#9a9aa6" />
+                          <TextBlock Text="Manage SSH Hosts..." FontSize="11.5" Foreground="#9a9aa6" />
+                        </StackPanel>
+                      </Button>
+                    </StackPanel>
+                  </Flyout>
+                </Button.Flyout>
+              </Button>
+
+              <!-- 2. PROJECT SELECTOR (No Project / Projects / New Project) -->
+              <Button x:Name="ProjectSelectorButton" Classes="ComposerPill">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                  <controls:SvgIcon IconName="folder" Width="13" Height="13" Foreground="#9a9aa6" />
+                  <TextBlock Text="{Binding ProjectPillText}" FontSize="12" />
+                  <controls:SvgIcon IconName="chevron-down" Width="11" Height="11" Foreground="#666672" />
+                </StackPanel>
+                <Button.Flyout>
+                  <Flyout Placement="TopEdgeAlignedLeft">
+                    <StackPanel Width="240" Spacing="3">
+                      <ItemsControl ItemsSource="{Binding ProjectsList}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate DataType="models:ProjectItem">
+                            <Button Classes="ListRow" Padding="10,7" Click="OnSelectProjectClick" Tag="{Binding}">
+                              <StackPanel Orientation="Horizontal" Spacing="9">
+                                <controls:SvgIcon IconName="folder" Width="14" Height="14" Foreground="#d4d4d8" />
+                                <TextBlock Text="{Binding Name}" FontSize="12" Foreground="#f3f4f6" />
+                              </StackPanel>
+                            </Button>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                      <Button Classes="ListRow" Padding="10,7" Click="OnPickNewProjectClick">
+                        <StackPanel Orientation="Horizontal" Spacing="9">
+                          <controls:SvgIcon IconName="folder-add" Width="14" Height="14" Foreground="#60a5fa" />
+                          <TextBlock Text="New Project" FontSize="12" Foreground="#f3f4f6" />
+                        </StackPanel>
+                      </Button>
+                      <Border Height="1" Background="#24242a" Margin="6,3" />
+                      <Button Classes="ListRow" Padding="10,7" Click="OnSelectNoProjectClick">
+                        <StackPanel Orientation="Horizontal" Spacing="9">
+                          <controls:SvgIcon IconName="close" Width="13" Height="13" Foreground="#9a9aa6" />
+                          <TextBlock Text="No Project" FontSize="12" Foreground="#d4d4d8" />
+                        </StackPanel>
+                      </Button>
+                    </StackPanel>
+                  </Flyout>
+                </Button.Flyout>
+              </Button>
+
+              <!-- 3. GIT BRANCH / WORKTREE SELECTOR (hanya muncul bila project dipilih) -->
+              <Button x:Name="BranchSelectorButton" Classes="ComposerPill" IsVisible="{Binding HasActiveProject}">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                  <controls:SvgIcon IconName="git-branch" Width="13" Height="13" Foreground="#9a9aa6" />
+                  <TextBlock Text="{Binding ActiveBranchDisplay}" FontSize="12" />
+                  <controls:SvgIcon IconName="chevron-down" Width="11" Height="11" Foreground="#666672" />
+                </StackPanel>
+                <Button.Flyout>
+                  <Flyout Placement="TopEdgeAlignedLeft">
+                    <StackPanel Width="250" Spacing="3">
+                      <StackPanel Orientation="Horizontal" Spacing="7" Margin="10,4">
+                        <controls:SvgIcon IconName="folder" Width="13" Height="13" Foreground="#9a9aa6" />
+                        <TextBlock Text="{Binding ProjectPillText}" FontSize="11.5" Foreground="#9a9aa6" />
+                      </StackPanel>
+                      <ItemsControl ItemsSource="{Binding GitBranches}" IsVisible="{Binding IsActiveProjectGitRepo}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate>
+                            <Button Classes="ListRow" Padding="10,7" Click="OnCheckoutBranchClick" Tag="{Binding}">
+                              <StackPanel Orientation="Horizontal" Spacing="9">
+                                <controls:SvgIcon IconName="git-branch" Width="13" Height="13" Foreground="#34d399" />
+                                <TextBlock Text="{Binding}" FontSize="12" Foreground="#f3f4f6" />
+                              </StackPanel>
+                            </Button>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                      <Border Height="1" Background="#24242a" Margin="6,3" />
+                      <Button Classes="ListRow" Padding="10,8" IsEnabled="{Binding IsActiveProjectGitRepo}" Click="OnCreateWorktreeClick">
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">
+                          <controls:SvgIcon Grid.Column="0" IconName="git-fork" Width="14" Height="14" Foreground="#60a5fa" VerticalAlignment="Top" Margin="0,2,0,0" />
+                          <StackPanel Grid.Column="1" Spacing="2">
+                            <TextBlock Text="Work in a New Worktree" FontSize="12" Foreground="#f3f4f6" />
+                            <TextBlock Text="Keeps your checkout untouched" FontSize="10.5" Foreground="#666672" TextWrapping="Wrap" IsVisible="{Binding IsActiveProjectGitRepo}" />
+                            <TextBlock Text="Worktrees require a Git repository" FontSize="10.5" Foreground="#666672" TextWrapping="Wrap" IsVisible="{Binding !IsActiveProjectGitRepo}" />
+                          </StackPanel>
+                        </Grid>
+                      </Button>
+                    </StackPanel>
+                  </Flyout>
+                </Button.Flyout>
+              </Button>
+
+            </StackPanel>
+
+            <!-- ATTACHED CONTEXT CHIPS -->
+            <ItemsControl ItemsSource="{Binding Attachments}" IsVisible="{Binding HasAttachments}" Margin="2,0">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate DataType="models:ContextAttachment">
+                  <Border Background="#1a1a22" BorderBrush="#2f2f3a" BorderThickness="1" CornerRadius="6" Padding="7,3" Margin="0,0,6,4">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                      <controls:SvgIcon IconName="file" Width="12" Height="12" Foreground="#60a5fa" />
+                      <TextBlock Text="{Binding Label}" FontSize="11.5" Foreground="#e5e7eb" VerticalAlignment="Center" />
+                      <Button Padding="2" MinWidth="16" MinHeight="16" ToolTip.Tip="Remove attachment"
+                              Command="{Binding $parent[UserControl].DataContext.RemoveAttachmentCommand}"
+                              CommandParameter="{Binding}">
+                        <controls:SvgIcon IconName="close" Width="10" Height="10" Foreground="#9a9aa6" />
+                      </Button>
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <!-- PROMPT TEXTAREA (Borderless tanpa kotak biru ganda + Tunneling Enter-to-Send & Auto-List) -->
+            <TextBox x:Name="PromptBox"
+                     Classes="BorderlessInput"
+                     Text="{Binding PromptText, Mode=TwoWay}"
+                     PlaceholderText="Ask anything, @ to mention, / for actions (Enter to send, Shift+Enter newline)"
+                     AcceptsReturn="True"
+                     TextWrapping="Wrap"
+                     MinHeight="46"
+                     MaxHeight="180"
+                     Padding="6,8"
+                     FontSize="13" />
+
+            <!-- BOTTOM COMPOSER TOOLBAR -->
+            <DockPanel LastChildFill="False">
+
+              <!-- Left: + Add Context | Model Selector -->
+              <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+
+                <!-- 4. + ADD CONTEXT POPOVER -->
+                <Button x:Name="AddContextButton" Classes="IconBtn" ToolTip.Tip="Add context">
+                  <controls:SvgIcon IconName="plus" Width="16" Height="16" Foreground="#9a9aa6" />
+                  <Button.Flyout>
+                    <Flyout Placement="TopEdgeAlignedLeft">
+                      <StackPanel Width="200" Spacing="2">
+                        <TextBlock Text="Add Context" FontSize="11" Foreground="#666672" Margin="10,4,10,4" />
+                        <Button Classes="ListRow" Padding="10,7" Click="OnAttachFilesClick">
+                          <StackPanel Orientation="Horizontal" Spacing="9">
+                            <controls:SvgIcon IconName="attachment" Width="14" Height="14" Foreground="#d4d4d8" />
+                            <TextBlock Text="Files" FontSize="12" Foreground="#f3f4f6" />
+                          </StackPanel>
+                        </Button>
+                        <Button Classes="ListRow" Padding="10,7" Click="OnAttachFolderClick">
+                          <StackPanel Orientation="Horizontal" Spacing="9">
+                            <controls:SvgIcon IconName="folder" Width="14" Height="14" Foreground="#d4d4d8" />
+                            <TextBlock Text="Folder" FontSize="12" Foreground="#f3f4f6" />
+                          </StackPanel>
+                        </Button>
+                        <Button Classes="ListRow" Padding="10,7" Click="OnInsertPrefixClick" Tag="@">
+                          <StackPanel Orientation="Horizontal" Spacing="9">
+                            <controls:SvgIcon IconName="at" Width="14" Height="14" Foreground="#d4d4d8" />
+                            <TextBlock Text="Mentions" FontSize="12" Foreground="#f3f4f6" />
+                          </StackPanel>
+                        </Button>
+                        <Button Classes="ListRow" Padding="10,7" Click="OnInsertPrefixClick" Tag="/">
+                          <StackPanel Orientation="Horizontal" Spacing="9">
+                            <controls:SvgIcon IconName="flash" Width="14" Height="14" Foreground="#d4d4d8" />
+                            <TextBlock Text="Actions" FontSize="12" Foreground="#f3f4f6" />
+                          </StackPanel>
+                        </Button>
+                        <Button Classes="ListRow" Padding="10,7" Click="OnAttachGitDiffClick">
+                          <StackPanel Orientation="Horizontal" Spacing="9">
+                            <controls:SvgIcon IconName="git-branch" Width="14" Height="14" Foreground="#34d399" />
+                            <TextBlock Text="Git Diff" FontSize="12" Foreground="#f3f4f6" />
+                          </StackPanel>
+                        </Button>
+                      </StackPanel>
+                    </Flyout>
+                  </Button.Flyout>
+                </Button>
+
+                <!-- 5. MODEL & PROVIDER SELECTOR POPOVER -->
+                <Button x:Name="ModelSelectorButton" Classes="ComposerPill">
+                  <StackPanel Orientation="Horizontal" Spacing="6">
+                    <controls:SvgIcon IconName="sparkles" Width="13" Height="13" Foreground="#a78bfa" />
+                    <TextBlock Text="{Binding ActiveModelLabel}" FontSize="12" Foreground="#e5e7eb" MaxWidth="320" TextTrimming="CharacterEllipsis" />
+                    <controls:SvgIcon IconName="chevron-down" Width="11" Height="11" Foreground="#666672" />
+                  </StackPanel>
+                  <Button.Flyout>
+                    <Flyout Placement="TopEdgeAlignedLeft" Opened="OnModelFlyoutOpened" Closed="OnModelFlyoutClosed">
+                      <StackPanel Width="390" Spacing="5">
+                        <DockPanel Margin="10,4,6,2">
+                          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding ModelFilterSummary}" FontSize="10.5" Foreground="#666672" VerticalAlignment="Center" Margin="0,0,6,0" />
+                            <Button Classes="IconBtn" ToolTip.Tip="Search models" Click="OnModelSearchToggleClick">
+                              <controls:SvgIcon IconName="search" Width="13" Height="13" Foreground="#9a9aa6" />
+                            </Button>
+                            <Button Classes="IconBtn" ToolTip.Tip="Configure providers" Click="OnOpenProvidersFromModelFlyoutClick">
+                              <controls:SvgIcon IconName="settings" Width="13" Height="13" Foreground="#9a9aa6" />
+                            </Button>
+                          </StackPanel>
+                          <TextBlock Text="Model" FontSize="11.5" FontWeight="SemiBold" Foreground="#9a9aa6" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <Border IsVisible="{Binding IsModelSearchOpen}"
+                                Background="#0f0f13"
+                                BorderBrush="#2a2a33"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Margin="6,0,6,2"
+                                Padding="8,5">
+                          <DockPanel LastChildFill="True">
+                            <Button DockPanel.Dock="Right" Classes="IconBtn" Padding="2" MinWidth="20" MinHeight="20"
+                                    ToolTip.Tip="Clear search"
+                                    IsVisible="{Binding HasModelSearchQuery}"
+                                    Command="{Binding ClearModelSearchCommand}">
+                              <controls:SvgIcon IconName="close" Width="11" Height="11" Foreground="#9a9aa6" />
+                            </Button>
+                            <controls:SvgIcon DockPanel.Dock="Left" IconName="search" Width="13" Height="13" Foreground="#666672" Margin="0,0,6,0" VerticalAlignment="Center" />
+                            <TextBox x:Name="ModelSearchBox"
+                                     Classes="BorderlessInput"
+                                     Text="{Binding ModelSearchQuery, Mode=TwoWay}"
+                                     PlaceholderText="Search model or provider..."
+                                     Padding="4,4"
+                                     VerticalContentAlignment="Center"
+                                     FontSize="12" />
+                          </DockPanel>
+                        </Border>
+                        <ScrollViewer x:Name="ModelListScrollViewer" MaxHeight="310" VerticalScrollBarVisibility="Auto">
+                          <ItemsControl ItemsSource="{Binding ModelGroups}">
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate DataType="vm:ProviderModelGroupViewModel">
+                                <StackPanel Spacing="2" Margin="0,0,0,4">
+                                  <!-- Provider Tree Group Header -->
+                                  <Button Classes="ListRow" Padding="8,6"
+                                          Command="{Binding $parent[UserControl].DataContext.ToggleModelGroupCommand}"
+                                          CommandParameter="{Binding}">
+                                    <DockPanel LastChildFill="True">
+                                      <Border DockPanel.Dock="Right" Background="#1c1c24" CornerRadius="5" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding HeaderCountText}" FontSize="10" Foreground="#9a9aa6" />
+                                      </Border>
+                                      <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                                        <controls:SvgIcon IconName="{Binding ChevronIcon}" Width="12" Height="12" Foreground="#71717a" />
+                                        <TextBlock Text="{Binding ProviderName}" FontSize="11.5" FontWeight="SemiBold" Foreground="#d4d4d8" />
+                                      </StackPanel>
+                                    </DockPanel>
+                                  </Button>
+
+                                  <!-- Indented Model Items with active effort label & hover submenu -->
+                                  <ItemsControl ItemsSource="{Binding Models}" IsVisible="{Binding IsExpanded}" Margin="16,0,0,0">
+                                    <ItemsControl.ItemTemplate>
+                                      <DataTemplate DataType="vm:ModelListItemViewModel">
+                                        <Button Classes="ListRow" Padding="9,6"
+                                                Click="OnModelItemSelectedClick"
+                                                PointerEntered="OnModelRowPointerEntered"
+                                                PointerExited="OnModelRowPointerExited"
+                                                Tag="{Binding}">
+                                          <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="7">
+                                            <controls:SvgIcon Grid.Column="0" IconName="sparkles" Width="12" Height="12" Foreground="#60a5fa" />
+                                            <TextBlock Grid.Column="1" Text="{Binding DisplayName}" FontSize="12" Foreground="#f3f4f6" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="2" Text="{Binding ActiveEffortLabel}" FontSize="11" Foreground="#71717a" VerticalAlignment="Center" />
+                                            <controls:SvgIcon Grid.Column="3" IconName="check" Width="12" Height="12" Foreground="#f3f4f6" IsVisible="{Binding IsSelected}" VerticalAlignment="Center" />
+                                            <controls:SvgIcon Grid.Column="4" IconName="chevron-right" Width="11" Height="11" Foreground="#666672" VerticalAlignment="Center" />
+                                          </Grid>
+                                        </Button>
+                                      </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                  </ItemsControl>
+                                </StackPanel>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                        </ScrollViewer>
+
+                        <!-- Hover Thinking Effort Submenu (Gambar 4) -->
+                        <Popup x:Name="EffortHoverPopup"
+                               PlacementTarget="{Binding #ModelListScrollViewer}"
+                               Placement="RightEdgeAlignedTop"
+                               HorizontalOffset="10"
+                               IsLightDismissEnabled="False">
+                          <Border Width="225"
+                                  Background="#16161a"
+                                  BorderBrush="#2f2f38"
+                                  BorderThickness="1"
+                                  CornerRadius="12"
+                                  Padding="8"
+                                  PointerEntered="OnEffortPopupPointerEntered"
+                                  PointerExited="OnEffortPopupPointerExited">
+                            <StackPanel Spacing="4">
+                              <DockPanel Margin="8,4,6,4" LastChildFill="True">
+                                <controls:SvgIcon DockPanel.Dock="Right"
+                                                  IconName="info"
+                                                  Width="13" Height="13"
+                                                  Foreground="#71717a"
+                                                  ToolTip.Tip="{Binding HoveredModelForEffort.EffortDetectionNote}"
+                                                  VerticalAlignment="Center" />
+                                <TextBlock Text="Thinking effort" FontSize="11.5" FontWeight="SemiBold" Foreground="#9a9aa6" VerticalAlignment="Center" />
+                              </DockPanel>
+                              <TextBlock Text="{Binding HoveredModelForEffort.DisplayName}"
+                                         FontSize="10.5"
+                                         Foreground="#666672"
+                                         TextTrimming="CharacterEllipsis"
+                                         Margin="8,0,8,2" />
+                              <ItemsControl ItemsSource="{Binding HoveredEffortOptions}">
+                                <ItemsControl.ItemTemplate>
+                                  <DataTemplate DataType="vm:EffortOptionViewModel">
+                                    <Button Classes="ListRow" Padding="10,7" Click="OnEffortOptionClick" Tag="{Binding}">
+                                      <DockPanel LastChildFill="True">
+                                        <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="13" Height="13" Foreground="#34d399" IsVisible="{Binding IsSelected}" VerticalAlignment="Center" Margin="8,0,0,0" />
+                                        <StackPanel Spacing="1">
+                                          <TextBlock Text="{Binding Label}" FontSize="12" FontWeight="Medium" Foreground="#f3f4f6" />
+                                          <TextBlock Text="{Binding Subtitle}" FontSize="10" Foreground="#666672" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                      </DockPanel>
+                                    </Button>
+                                  </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                              </ItemsControl>
+                            </StackPanel>
+                          </Border>
+                        </Popup>
+                        <Border Height="1" Background="#24242a" Margin="6,2" />
+
+                        <!-- Hover View Usage Row + Floating Usage Card (Gambar 3) -->
+                        <Grid>
+                          <Button x:Name="ViewUsageButton"
+                                  Classes="ListRow"
+                                  Padding="10,7"
+                                  PointerEntered="OnViewUsagePointerEntered"
+                                  PointerExited="OnViewUsagePointerExited"
+                                  Click="OnOpenUsageFromModelFlyoutClick">
+                            <DockPanel LastChildFill="True">
+                              <controls:SvgIcon DockPanel.Dock="Right" IconName="chevron-right" Width="12" Height="12" Foreground="#71717a" />
+                              <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <controls:SvgIcon IconName="cpu" Width="13" Height="13" Foreground="#9a9aa6" />
+                                <TextBlock Text="View Usage" FontSize="12" Foreground="#e5e7eb" />
+                              </StackPanel>
+                            </DockPanel>
+                          </Button>
+
+                          <Popup x:Name="UsageHoverPopup"
+                                 PlacementTarget="{Binding #ViewUsageButton}"
+                                 Placement="RightEdgeAlignedBottom"
+                                 HorizontalOffset="10"
+                                 IsLightDismissEnabled="False">
+                            <Border Width="290"
+                                    Background="#16161a"
+                                    BorderBrush="#2f2f38"
+                                    BorderThickness="1"
+                                    CornerRadius="12"
+                                    Padding="12"
+                                    PointerEntered="OnUsagePopupPointerEntered"
+                                    PointerExited="OnUsagePopupPointerExited">
+                              <StackPanel Spacing="9">
+                                <DockPanel LastChildFill="True">
+                                  <Button DockPanel.Dock="Right" Classes="IconBtn" Padding="2" MinWidth="20" MinHeight="20"
+                                          ToolTip.Tip="Refresh Copilot quota"
+                                          Command="{Binding RefreshCopilotQuotaCommand}">
+                                    <controls:SvgIcon IconName="refresh" Width="12" Height="12" Foreground="#9a9aa6" />
+                                  </Button>
+                                  <TextBlock Text="Usage" FontSize="11.5" FontWeight="SemiBold" Foreground="#9a9aa6" VerticalAlignment="Center" />
+                                </DockPanel>
+
+                                <!-- Live GitHub Copilot Quota (%) Block -->
+                                <Border IsVisible="{Binding HasCopilotQuota}"
+                                        Background="#101015"
+                                        BorderBrush="#24242f"
+                                        BorderThickness="1"
+                                        CornerRadius="9"
+                                        Padding="10,8">
+                                  <DockPanel LastChildFill="True">
+                                    <controls:ContextRingControl DockPanel.Dock="Right" Ratio="{Binding CopilotQuotaRatio}" VerticalAlignment="Center" Margin="8,0,0,0" />
+                                    <StackPanel Spacing="2">
+                                      <TextBlock Text="{Binding CopilotPlanLabel}" FontSize="11.5" FontWeight="SemiBold" Foreground="#f3f4f6" />
+                                      <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <TextBlock Text="{Binding CopilotCreditsSummary}" FontSize="11" Foreground="#60a5fa" />
+                                      </StackPanel>
+                                      <TextBlock Text="{Binding CopilotCreditsDetail}" FontSize="10" Foreground="#9a9aa6" TextWrapping="Wrap" />
+                                      <TextBlock Text="{Binding CopilotResetLabel}" FontSize="10" Foreground="#666672" />
+                                    </StackPanel>
+                                  </DockPanel>
+                                </Border>
+
+                                <ItemsControl ItemsSource="{Binding HoverUsageItems}">
+                                  <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="vm:ProviderUsageHoverItem">
+                                      <DockPanel Margin="0,0,0,7" LastChildFill="True">
+                                        <controls:ContextRingControl DockPanel.Dock="Right" Ratio="{Binding UsageRatio}" VerticalAlignment="Center" Margin="8,0,0,0" />
+                                        <StackPanel Spacing="1">
+                                          <TextBlock Text="{Binding ProviderName}" FontSize="11.5" FontWeight="Medium" Foreground="#f3f4f6" TextTrimming="CharacterEllipsis" />
+                                          <StackPanel Orientation="Horizontal" Spacing="7">
+                                            <TextBlock Text="{Binding RequestsText}" FontSize="10.5" Foreground="#9a9aa6" />
+                                            <TextBlock Text="{Binding TokensText}" FontSize="10.5" Foreground="#60a5fa" />
+                                            <TextBlock Text="{Binding CostText}" FontSize="10.5" Foreground="#34d399" />
+                                          </StackPanel>
+                                        </StackPanel>
+                                      </DockPanel>
+                                    </DataTemplate>
+                                  </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <Border Height="1" Background="#24242a" />
+                                <DockPanel LastChildFill="True">
+                                  <Button DockPanel.Dock="Right" Classes="OutlineBtn" Padding="8,3" Click="OnOpenUsageFromModelFlyoutClick">
+                                    <TextBlock Text="Details" FontSize="10.5" />
+                                  </Button>
+                                  <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="Total Spent" FontSize="10" Foreground="#666672" />
+                                    <TextBlock Text="{Binding TotalUsageCostText}" FontSize="12" FontWeight="SemiBold" Foreground="#34d399" />
+                                  </StackPanel>
+                                </DockPanel>
+                              </StackPanel>
+                            </Border>
+                          </Popup>
+                        </Grid>
+
+                        <Button Classes="ListRow" Padding="10,7" Click="OnOpenProvidersFromModelFlyoutClick">
+                          <StackPanel Orientation="Horizontal" Spacing="8">
+                            <controls:SvgIcon IconName="key" Width="13" Height="13" Foreground="#60a5fa" />
+                            <TextBlock Text="Manage Providers &amp; API Keys..." FontSize="12" Foreground="#60a5fa" />
+                          </StackPanel>
+                        </Button>
+                      </StackPanel>
+                    </Flyout>
+                  </Button.Flyout>
+                </Button>
+
+              </StackPanel>
+
+              <!-- Right: Mode (Agent / Chat-only) | Local Permissions | Context Ring | Send/Stop Button -->
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+
+                <!-- MODE SELECTOR: Agent / Chat-only -->
+                <Button x:Name="WorkspaceModeButton" Classes="ComposerPill">
+                  <StackPanel Orientation="Horizontal" Spacing="5">
+                    <controls:SvgIcon IconName="{Binding WorkspaceModeIconName}" Width="13" Height="13" Foreground="#a78bfa" />
+                    <TextBlock Text="{Binding WorkspaceModePillText}" FontSize="12" />
+                    <controls:SvgIcon IconName="chevron-down" Width="11" Height="11" Foreground="#666672" />
+                  </StackPanel>
+                  <Button.Flyout>
+                    <Flyout Placement="TopEdgeAlignedRight">
+                      <StackPanel Width="320" Spacing="4">
+                        <TextBlock Text="Mode" FontSize="11.5" Foreground="#9a9aa6" Margin="10,4,10,4" />
+                        <Button Classes="ListRow" Padding="10,8" Click="OnSelectWorkspaceModeClick" Tag="Agent">
+                          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                            <controls:SvgIcon Grid.Column="0" IconName="bot" Width="15" Height="15" Foreground="#60a5fa" VerticalAlignment="Top" Margin="0,2,0,0" />
+                            <StackPanel Grid.Column="1" Spacing="2">
+                              <TextBlock Text="Agent" FontSize="12" FontWeight="Medium" Foreground="#f3f4f6" />
+                              <TextBlock Text="Inspect/edit files, run commands &amp; MCP tools." FontSize="10.5" Foreground="#9a9aa6" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <controls:SvgIcon Grid.Column="2" IconName="check" Width="14" Height="14" Foreground="#34d399" VerticalAlignment="Center" IsVisible="{Binding IsAgentMode}" />
+                          </Grid>
+                        </Button>
+                        <Button Classes="ListRow" Padding="10,8" Click="OnSelectWorkspaceModeClick" Tag="ChatOnly">
+                          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                            <controls:SvgIcon Grid.Column="0" IconName="chat" Width="15" Height="15" Foreground="#a78bfa" VerticalAlignment="Top" Margin="0,2,0,0" />
+                            <StackPanel Grid.Column="1" Spacing="2">
+                              <TextBlock Text="Chat-only" FontSize="12" FontWeight="Medium" Foreground="#f3f4f6" />
+                              <TextBlock Text="Pure conversation without tools or edits." FontSize="10.5" Foreground="#9a9aa6" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <controls:SvgIcon Grid.Column="2" IconName="check" Width="14" Height="14" Foreground="#34d399" VerticalAlignment="Center" IsVisible="{Binding IsChatOnlyMode}" />
+                          </Grid>
+                        </Button>
+                      </StackPanel>
+                    </Flyout>
+                  </Button.Flyout>
+                </Button>
+
+                <!-- 6. LOCAL PERMISSIONS POPOVER (hanya saat mode Agent aktif) -->
+                <Button x:Name="PermissionSelectorButton" Classes="ComposerPill" IsVisible="{Binding IsAgentMode}">
+                  <StackPanel Orientation="Horizontal" Spacing="5">
+                    <controls:SvgIcon IconName="shield" Width="13" Height="13" Foreground="#9a9aa6" />
+                    <TextBlock Text="{Binding PermissionPillText}" FontSize="12" />
+                    <controls:SvgIcon IconName="chevron-down" Width="11" Height="11" Foreground="#666672" />
+                  </StackPanel>
+                  <Button.Flyout>
+                    <Flyout Placement="TopEdgeAlignedRight">
+                      <StackPanel Width="320" Spacing="4">
+                        <TextBlock Text="Local Permissions" FontSize="11.5" Foreground="#9a9aa6" Margin="10,4,10,4" />
+                        <Button Classes="ListRow" Padding="10,8" Click="OnSelectPermissionClick" Tag="RequestReview">
+                          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                            <controls:SvgIcon Grid.Column="0" IconName="lock" Width="15" Height="15" Foreground="#e5e7eb" VerticalAlignment="Top" Margin="0,2,0,0" />
+                            <StackPanel Grid.Column="1" Spacing="2">
+                              <TextBlock Text="Request Review" FontSize="12" FontWeight="Medium" Foreground="#f3f4f6" />
+                              <TextBlock Text="Ask before edits and shell commands." FontSize="10.5" Foreground="#9a9aa6" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <controls:SvgIcon Grid.Column="2" IconName="check" Width="14" Height="14" Foreground="#34d399" VerticalAlignment="Center" IsVisible="{Binding IsRequestReviewMode}" />
+                          </Grid>
+                        </Button>
+                        <Button Classes="ListRow" Padding="10,8" Click="OnSelectPermissionClick" Tag="Auto">
+                          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                            <controls:SvgIcon Grid.Column="0" IconName="shield" Width="15" Height="15" Foreground="#60a5fa" VerticalAlignment="Top" Margin="0,2,0,0" />
+                            <StackPanel Grid.Column="1" Spacing="2">
+                              <TextBlock Text="Auto" FontSize="12" FontWeight="Medium" Foreground="#f3f4f6" />
+                              <TextBlock Text="Approve safe ops; ask for destructive ones." FontSize="10.5" Foreground="#9a9aa6" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <controls:SvgIcon Grid.Column="2" IconName="check" Width="14" Height="14" Foreground="#34d399" VerticalAlignment="Center" IsVisible="{Binding IsAutoMode}" />
+                          </Grid>
+                        </Button>
+                        <Button Classes="ListRow" Padding="10,8" Click="OnSelectPermissionClick" Tag="Turbo">
+                          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                            <controls:SvgIcon Grid.Column="0" IconName="shield-energy" Width="15" Height="15" Foreground="#fbbf24" VerticalAlignment="Top" Margin="0,2,0,0" />
+                            <StackPanel Grid.Column="1" Spacing="2">
+                              <TextBlock Text="Turbo" FontSize="12" FontWeight="Medium" Foreground="#f3f4f6" />
+                              <TextBlock Text="Run all commands without restrictions." FontSize="10.5" Foreground="#9a9aa6" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <controls:SvgIcon Grid.Column="2" IconName="check" Width="14" Height="14" Foreground="#34d399" VerticalAlignment="Center" IsVisible="{Binding IsTurboMode}" />
+                          </Grid>
+                        </Button>
+                      </StackPanel>
+                    </Flyout>
+                  </Button.Flyout>
+                </Button>
+
+                <!-- Context Usage Ring -->
+                <controls:ContextRingControl Ratio="{Binding ContextUsageRatio}"
+                                             ToolTip.Tip="{Binding ContextUsageTooltip}"
+                                             VerticalAlignment="Center" />
+
+                <!-- Circular Blue Send Button (atau Red Stop saat streaming, tanpa tombol putih) -->
+                <Button Classes="SendBtn"
+                        IsVisible="{Binding !IsGenerating}"
+                        Width="32" Height="32"
+                        ToolTip.Tip="Send message (Enter)"
+                        Command="{Binding SendMessageCommand}">
+                  <controls:SvgIcon IconName="arrow-up" Width="16" Height="16" Foreground="#ffffff" StrokeThickness="2.2" />
+                </Button>
+
+                <Button IsVisible="{Binding IsGenerating}"
+                        Width="32" Height="32"
+                        Padding="0"
+                        CornerRadius="999"
+                        Background="#dc2626"
+                        BorderBrush="#f87171"
+                        BorderThickness="1"
+                        HorizontalContentAlignment="Center"
+                        VerticalContentAlignment="Center"
+                        ToolTip.Tip="Stop generation"
+                        Command="{Binding StopGenerationCommand}">
+                  <controls:SvgIcon IconName="stop" Width="15" Height="15" Foreground="#ffffff" StrokeThickness="2.2" />
+                </Button>
+
+              </StackPanel>
+            </DockPanel>
+
+          </StackPanel>
+        </Border>
+
+      </StackPanel>
+    </Grid>
+  </Grid>
+</UserControl>

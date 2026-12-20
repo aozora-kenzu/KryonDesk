@@ -1,0 +1,23 @@
+# Build & publish artifacts
+dist/
+bin/
+obj/
+.vs/
+*.user
+*.suo
+
+# Portable runtime data & secrets
+data/
+*.db
+.env
+settings.json
+providers.json
+
+# Working notes / release temp
+PLAN.md
+REVIEW.md
+RELEASE_NOTES.md
+
+# OS junk
+Thumbs.db
+.DS_Store

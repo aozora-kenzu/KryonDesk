@@ -1,0 +1,391 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+  <Styles.Resources>
+    <!-- Font tunggal sesuai standar global: IoskeleyMono -->
+    <FontFamily x:Key="AppMonoFont">avares://KryonDesk/Assets/Fonts#Ioskeley Mono</FontFamily>
+
+    <!-- Palet Antigravity Dark (OLED) -->
+    <Color x:Key="BgCanvasColor">#000000</Color>
+    <Color x:Key="BgSidebarColor">#0e0e10</Color>
+    <Color x:Key="BgCardColor">#141417</Color>
+    <Color x:Key="BgPopoverColor">#16161a</Color>
+    <Color x:Key="BgElevatedColor">#1c1c21</Color>
+    <Color x:Key="BgHoverColor">#1f1f26</Color>
+    <Color x:Key="BgSelectedColor">#24242d</Color>
+
+    <Color x:Key="BorderSubtleColor">#24242a</Color>
+    <Color x:Key="BorderMainColor">#2f2f38</Color>
+    <Color x:Key="BorderFocusColor">#4b5563</Color>
+
+    <Color x:Key="TextPrimaryColor">#f3f4f6</Color>
+    <Color x:Key="TextSecondaryColor">#9a9aa6</Color>
+    <Color x:Key="TextMutedColor">#666672</Color>
+
+    <Color x:Key="AccentBlueColor">#60a5fa</Color>
+    <Color x:Key="AccentBlueDarkColor">#3b82f6</Color>
+    <Color x:Key="AccentGreenColor">#34d399</Color>
+    <Color x:Key="AccentRedColor">#f87171</Color>
+    <Color x:Key="AccentAmberColor">#fbbf24</Color>
+    <Color x:Key="AccentPurpleColor">#a78bfa</Color>
+    <Color x:Key="CtaPrimaryColor">#2563eb</Color>
+
+    <SolidColorBrush x:Key="BgCanvasBrush" Color="{StaticResource BgCanvasColor}" />
+    <SolidColorBrush x:Key="BgSidebarBrush" Color="{StaticResource BgSidebarColor}" />
+    <SolidColorBrush x:Key="BgCardBrush" Color="{StaticResource BgCardColor}" />
+    <SolidColorBrush x:Key="BgPopoverBrush" Color="{StaticResource BgPopoverColor}" />
+    <SolidColorBrush x:Key="BgElevatedBrush" Color="{StaticResource BgElevatedColor}" />
+    <SolidColorBrush x:Key="BgHoverBrush" Color="{StaticResource BgHoverColor}" />
+    <SolidColorBrush x:Key="BgSelectedBrush" Color="{StaticResource BgSelectedColor}" />
+
+    <SolidColorBrush x:Key="BorderSubtleBrush" Color="{StaticResource BorderSubtleColor}" />
+    <SolidColorBrush x:Key="BorderMainBrush" Color="{StaticResource BorderMainColor}" />
+    <SolidColorBrush x:Key="BorderFocusBrush" Color="{StaticResource BorderFocusColor}" />
+
+    <SolidColorBrush x:Key="TextPrimaryBrush" Color="{StaticResource TextPrimaryColor}" />
+    <SolidColorBrush x:Key="TextSecondaryBrush" Color="{StaticResource TextSecondaryColor}" />
+    <SolidColorBrush x:Key="TextMutedBrush" Color="{StaticResource TextMutedColor}" />
+
+    <SolidColorBrush x:Key="AccentBlueBrush" Color="{StaticResource AccentBlueColor}" />
+    <SolidColorBrush x:Key="AccentBlueDarkBrush" Color="{StaticResource AccentBlueDarkColor}" />
+    <SolidColorBrush x:Key="AccentGreenBrush" Color="{StaticResource AccentGreenColor}" />
+    <SolidColorBrush x:Key="AccentRedBrush" Color="{StaticResource AccentRedColor}" />
+    <SolidColorBrush x:Key="AccentAmberBrush" Color="{StaticResource AccentAmberColor}" />
+    <SolidColorBrush x:Key="AccentPurpleBrush" Color="{StaticResource AccentPurpleColor}" />
+    <SolidColorBrush x:Key="CtaPrimaryBrush" Color="{StaticResource CtaPrimaryColor}" />
+
+    <!-- Override resource Fluent agar control bawaan selaras OLED dark -->
+    <SolidColorBrush x:Key="SystemControlBackgroundAltHighBrush" Color="#000000" />
+    <SolidColorBrush x:Key="TextControlBackground" Color="#141417" />
+    <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#1a1a1f" />
+    <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#16161a" />
+    <SolidColorBrush x:Key="TextControlBorderBrush" Color="#2a2a33" />
+    <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#3b3b47" />
+    <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#60a5fa" />
+    <SolidColorBrush x:Key="TextControlForeground" Color="#f3f4f6" />
+    <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="#666672" />
+    <SolidColorBrush x:Key="ComboBoxBackground" Color="#141417" />
+    <SolidColorBrush x:Key="ComboBoxBackgroundPointerOver" Color="#1c1c22" />
+    <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="#2a2a33" />
+    <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="#16161a" />
+    <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="#2f2f38" />
+  </Styles.Resources>
+
+  <Style Selector="Window">
+    <Setter Property="FontFamily" Value="{StaticResource AppMonoFont}" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+    <Setter Property="Background" Value="{StaticResource BgCanvasBrush}" />
+  </Style>
+
+  <Style Selector="TextBlock">
+    <Setter Property="FontFamily" Value="{StaticResource AppMonoFont}" />
+  </Style>
+
+  <Style Selector="SelectableTextBlock">
+    <Setter Property="FontFamily" Value="{StaticResource AppMonoFont}" />
+  </Style>
+
+  <Style Selector="TextBox">
+    <Setter Property="FontFamily" Value="{StaticResource AppMonoFont}" />
+    <Setter Property="Background" Value="{StaticResource BgCardBrush}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderMainBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="10,7" />
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="CaretBrush" Value="{StaticResource TextPrimaryBrush}" />
+  </Style>
+
+  <Style Selector="ComboBox">
+    <Setter Property="FontFamily" Value="{StaticResource AppMonoFont}" />
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderMainBrush}" />
+    <Setter Property="Background" Value="{StaticResource BgCardBrush}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+    <Setter Property="Padding" Value="10,6" />
+  </Style>
+
+  <Style Selector="Button">
+    <Setter Property="FontFamily" Value="{StaticResource AppMonoFont}" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="10,6" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="FontSize" Value="12.5" />
+  </Style>
+  <Style Selector="Button:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource BgHoverBrush}" />
+  </Style>
+  <Style Selector="Button:pressed /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource BgSelectedBrush}" />
+  </Style>
+
+  <!-- Ghost icon button untuk titlebar & toolbar -->
+  <Style Selector="Button.IconBtn">
+    <Setter Property="Padding" Value="6" />
+    <Setter Property="MinWidth" Value="28" />
+    <Setter Property="MinHeight" Value="28" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+  </Style>
+  <Style Selector="Button.IconBtn:pointerover">
+    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+  </Style>
+  <Style Selector="Button.IconBtn:disabled">
+    <Setter Property="Opacity" Value="0.32" />
+  </Style>
+  <Style Selector="Button.IconBtn:disabled /template/ ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+
+  <!-- Tombol close titlebar (merah saat hover) -->
+  <Style Selector="Button.CloseWinBtn">
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="Width" Value="38" />
+    <Setter Property="Height" Value="34" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+  </Style>
+  <Style Selector="Button.CloseWinBtn:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#e11d48" />
+  </Style>
+  <Style Selector="Button.CloseWinBtn:pointerover">
+    <Setter Property="Foreground" Value="#ffffff" />
+  </Style>
+
+  <Style Selector="Button.WinCtrlBtn">
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="Width" Value="38" />
+    <Setter Property="Height" Value="34" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+  </Style>
+
+  <!-- Outlined pill button (+ New Conversation, Review, dll) -->
+  <Style Selector="Button.OutlineBtn">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderMainBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="12,7" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+  </Style>
+  <Style Selector="Button.OutlineBtn:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource BgHoverBrush}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderFocusBrush}" />
+  </Style>
+
+  <!-- Solid primary button biru kontras tinggi (tanpa background putih agar teks selalu terbaca saat hover) -->
+  <Style Selector="Button.PrimaryBtn">
+    <Setter Property="Background" Value="#2563eb" />
+    <Setter Property="BorderBrush" Value="#3b82f6" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Foreground" Value="#f8fafc" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="14,7" />
+  </Style>
+  <Style Selector="Button.PrimaryBtn:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#3b82f6" />
+    <Setter Property="BorderBrush" Value="#60a5fa" />
+  </Style>
+  <Style Selector="Button.PrimaryBtn:pointerover">
+    <Setter Property="Foreground" Value="#ffffff" />
+  </Style>
+  <Style Selector="Button.PrimaryBtn:pressed /template/ ContentPresenter">
+    <Setter Property="Background" Value="#1d4ed8" />
+    <Setter Property="BorderBrush" Value="#3b82f6" />
+  </Style>
+  <Style Selector="Button.PrimaryBtn:pressed">
+    <Setter Property="Foreground" Value="#ffffff" />
+  </Style>
+
+  <!-- Tombol Send bundar biru aksen -->
+  <Style Selector="Button.SendBtn">
+    <Setter Property="Background" Value="#2563eb" />
+    <Setter Property="BorderBrush" Value="#3b82f6" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Foreground" Value="#ffffff" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="CornerRadius" Value="999" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Button.SendBtn:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#3b82f6" />
+    <Setter Property="BorderBrush" Value="#60a5fa" />
+  </Style>
+  <Style Selector="Button.SendBtn:pressed /template/ ContentPresenter">
+    <Setter Property="Background" Value="#1d4ed8" />
+    <Setter Property="BorderBrush" Value="#3b82f6" />
+  </Style>
+
+  <!-- Tombol destruktif merah -->
+  <Style Selector="Button.DangerBtn">
+    <Setter Property="Background" Value="#2a1215" />
+    <Setter Property="BorderBrush" Value="#7f1d1d" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Foreground" Value="{StaticResource AccentRedBrush}" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="12,7" />
+  </Style>
+  <Style Selector="Button.DangerBtn:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#3f171c" />
+  </Style>
+
+  <!-- Sidebar nav item (Stretch agar DockPanel kanan seperti badge angka tidak tabrakan dengan teks) -->
+  <Style Selector="Button.NavItem">
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Padding" Value="10,7" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+  </Style>
+  <Style Selector="Button.NavItem:pointerover">
+    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+  </Style>
+  <Style Selector="Button.NavItem.Active">
+    <Setter Property="Background" Value="{StaticResource BgElevatedBrush}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+  </Style>
+
+  <!-- Baris list penuh untuk sidebar chat, model tree, search results, dan permissions -->
+  <Style Selector="Button.ListRow">
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Padding" Value="9,6" />
+    <Setter Property="CornerRadius" Value="7" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+  </Style>
+
+  <!-- Input tanpa border ganda (untuk PromptBox & ModelSearchBox) -->
+  <Style Selector="TextBox.BorderlessInput">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="CornerRadius" Value="0" />
+  </Style>
+  <Style Selector="TextBox.BorderlessInput /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+  </Style>
+  <Style Selector="TextBox.BorderlessInput:pointerover /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+  </Style>
+  <Style Selector="TextBox.BorderlessInput:focus /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+  </Style>
+
+  <!-- Handle resize sidebar -->
+  <Style Selector="Border.ResizeHandle">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Border.ResizeHandle:pointerover">
+    <Setter Property="Background" Value="#3b82f6" />
+  </Style>
+
+  <!-- Composer pill selector (This computer, No Project, Local Checkout, Model, Turbo) -->
+  <Style Selector="Button.ComposerPill">
+    <Setter Property="Padding" Value="8,4" />
+    <Setter Property="CornerRadius" Value="7" />
+    <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+    <Setter Property="FontSize" Value="12" />
+  </Style>
+  <Style Selector="Button.ComposerPill:pointerover">
+    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+  </Style>
+
+  <!-- Popover / Flyout styling -->
+  <Style Selector="FlyoutPresenter">
+    <Setter Property="Background" Value="{StaticResource BgPopoverBrush}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderMainBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="Padding" Value="6" />
+  </Style>
+
+  <Style Selector="MenuFlyoutPresenter">
+    <Setter Property="Background" Value="{StaticResource BgPopoverBrush}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderMainBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Padding" Value="4" />
+  </Style>
+
+  <Style Selector="ToolTip">
+    <Setter Property="Background" Value="#1f1f27" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderMainBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+    <Setter Property="FontFamily" Value="{StaticResource AppMonoFont}" />
+    <Setter Property="FontSize" Value="11.5" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="8,4" />
+  </Style>
+
+  <!-- ToggleSwitch compact styling -->
+  <Style Selector="ToggleSwitch">
+    <Setter Property="FontFamily" Value="{StaticResource AppMonoFont}" />
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+  </Style>
+
+  <!-- Indikator titik berkedip saat AI sedang thinking/streaming -->
+  <Style Selector="Ellipse.BusyDot1">
+    <Setter Property="Opacity" Value="0.3" />
+    <Style.Animations>
+      <Animation Duration="0:0:1.1" IterationCount="INFINITE" Delay="0:0:0">
+        <KeyFrame Cue="0%"><Setter Property="Opacity" Value="0.25" /></KeyFrame>
+        <KeyFrame Cue="45%"><Setter Property="Opacity" Value="1.0" /></KeyFrame>
+        <KeyFrame Cue="100%"><Setter Property="Opacity" Value="0.25" /></KeyFrame>
+      </Animation>
+    </Style.Animations>
+  </Style>
+  <Style Selector="Ellipse.BusyDot2">
+    <Setter Property="Opacity" Value="0.3" />
+    <Style.Animations>
+      <Animation Duration="0:0:1.1" IterationCount="INFINITE" Delay="0:0:0.22">
+        <KeyFrame Cue="0%"><Setter Property="Opacity" Value="0.25" /></KeyFrame>
+        <KeyFrame Cue="45%"><Setter Property="Opacity" Value="1.0" /></KeyFrame>
+        <KeyFrame Cue="100%"><Setter Property="Opacity" Value="0.25" /></KeyFrame>
+      </Animation>
+    </Style.Animations>
+  </Style>
+  <Style Selector="Ellipse.BusyDot3">
+    <Setter Property="Opacity" Value="0.3" />
+    <Style.Animations>
+      <Animation Duration="0:0:1.1" IterationCount="INFINITE" Delay="0:0:0.44">
+        <KeyFrame Cue="0%"><Setter Property="Opacity" Value="0.25" /></KeyFrame>
+        <KeyFrame Cue="45%"><Setter Property="Opacity" Value="1.0" /></KeyFrame>
+        <KeyFrame Cue="100%"><Setter Property="Opacity" Value="0.25" /></KeyFrame>
+      </Animation>
+    </Style.Animations>
+  </Style>
+
+  <!-- Garis progres tipis indeterminate di atas composer saat AI sedang bekerja -->
+  <Style Selector="ProgressBar.BusyStreamBar">
+    <Setter Property="Height" Value="2" />
+    <Setter Property="MinHeight" Value="2" />
+    <Setter Property="CornerRadius" Value="2" />
+    <Setter Property="Background" Value="#1a1a22" />
+    <Setter Property="Foreground" Value="#3b82f6" />
+  </Style>
+
+</Styles>

@@ -1,0 +1,28 @@
+# Changelog
+
+All notable changes to **KryonDesk** will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [1.0.0] - 2026-12-21
+Initial portable release with multi-API AI workspace and Antigravity Dark UI.
+
+### Added
+- **Antigravity Dark (OLED) Desktop Shell:** Native `.NET 10` + `Avalonia UI 12.2.1` + `CommunityToolkit.Mvvm` interface with embedded `IoskeleyMono` typography, custom geometric `K` icon, Hugeicons SVGs, frameless titlebar, and in-app toast/modal dialogs.
+- **Multi-Provider Native Streaming:** Adapters for OpenAI, OpenRouter, Anthropic (native Messages API), Gemini (native `streamGenerateContent`), **GitHub Copilot CLI Portable (ACP via Fine-Grained PAT)**, and custom OpenAI-compatible endpoints.
+- **GitHub Copilot CLI Portable & Live Quota:** Downloads and manages `data/bin/copilot.exe` with `SHA256SUMS.txt` verification, defaults to **Auto** mode (compatible with Copilot Free), and detects active plan/quota (`Copilot Free`, `Pro`, `Pro+`, `Business`, `Enterprise`) via Fine-Grained PAT.
+- **Floating Composer & Model Picker:** Host (`This computer` / SSH), Project selector, Git branch & worktree creator, `+ Add Context`, searchable collapsed-by-default Provider/Model tree with automatic `Thinking effort` hover submenu and live `View Usage` card, `Agent` / `Chat-only` mode selector, Local Permissions (`Request Review`, `Auto`, `Turbo`), `Enter` to send, `Shift+Enter` auto-list continuation, and context usage ring.
+- **Interleaved Agentic Timeline:** Chronological message segments separating assistant commentary from collapsible `Worked for ...` blocks (collapsed by default with dynamic chevrons), smooth Gemini-style `OrbitingDotsLoader`, live action labels (`Finding`, `Viewing`, `Searching`, `Editing`, `Checking`, `Running`), human-readable step detail cards with live tool outputs, inline tool approval cards, and unified Diff Review drawer.
+- **Sidebar & Productivity UX:** Resizable auto-fit sidebar, collapsible & pinnable **Projects** and **Conversations** roots, right-click **Rename Conversation** modal, quick search (`Ctrl+K`), smart smooth Scroll Up/Down buttons, **Open IDE** targeting **Zed IDE**, instant provider `On/Off` switches, MCP plugin manager (Stdio & HTTP JSON-RPC 2.0), Automations scheduler, and native Windows toast notifications with custom sound.
+- **Portable Architecture & Updater:** Single-file self-contained `win-x64` executable storing all state in `data/` next to the binary, zero Registry / zero `%AppData%`, `asInvoker` manifest, single-instance named Mutex guard, window state persistence, `ForceSmoothAnimations` override, and GitHub Releases updater with atomic restart.
+
+### Security
+- Windows DPAPI (`CurrentUser`) encryption for stored API keys and GitHub PATs with automatic secret redaction in live logs and daily log files.
+- Strict workspace root containment (`TryResolveWithinWorkspace`) blocking path traversal (`..`), out-of-workspace absolute paths, and sibling prefix escapes across built-in file and diff tools.
+- Mandatory SHA-256 verification before staging or applying updates (releases missing `KryonDesk.exe.sha256` are rejected).
+- Safe SSH remote execution using `ProcessStartInfo.ArgumentList` and POSIX single-quote path escaping.
+- 1-second regex match timeout in `search_files` to prevent catastrophic backtracking stalls.
+- Asynchronous stderr draining for stdio MCP servers to prevent pipe deadlocks, plus quoted argument tokenization and environment variable forwarding for Copilot ACP MCP plugins.

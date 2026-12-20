@@ -1,0 +1,591 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using KryonDesk.Core.Models;
+using KryonDesk.Core.Providers;
+using KryonDesk.Core.Security;
+
+namespace KryonDesk.Core.Agent;
+
+public sealed class ToolExecutionOutcome
+{
+    public string Output { get; set; } = string.Empty;
+    public bool IsError { get; set; }
+    public FileDiffRecord? Diff { get; set; }
+    public AgentStepKind StepKind { get; set; } = AgentStepKind.Read;
+    public string Summary { get; set; } = string.Empty;
+    public string TargetPath { get; set; } = string.Empty;
+    public string LineRange { get; set; } = string.Empty;
+}
+
+// Kumpulan built-in agent tools lokal maupun remote via SSH
+public sealed class WorkspaceTools
+{
+    private static readonly HashSet<string> IgnoredDirs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".git", "bin", "obj", "node_modules", "dist", ".vs", "__pycache__"
+    };
+
+    private readonly SecretRedactor _redactor;
+
+    public WorkspaceTools(SecretRedactor redactor)
+    {
+        _redactor = redactor;
+    }
+
+    public static List<AiToolSpec> GetToolSpecs() =>
+    [
+        new()
+        {
+            Name = "read_file",
+            Description = "Read contents of a text file inside the workspace with optional line range.",
+            InputSchemaJson = """{"type":"object","properties":{"path":{"type":"string","description":"Relative or absolute file path"},"start_line":{"type":"integer","description":"1-based start line"},"end_line":{"type":"integer","description":"1-based inclusive end line"}},"required":["path"]}"""
+        },
+        new()
+        {
+            Name = "write_file",
+            Description = "Create a new file or overwrite an existing file with full content.",
+            InputSchemaJson = """{"type":"object","properties":{"path":{"type":"string","description":"Relative or absolute file path"},"content":{"type":"string","description":"Full file content"}},"required":["path","content"]}"""
+        },
+        new()
+        {
+            Name = "edit_file",
+            Description = "Replace exact target text in an existing file with replacement text.",
+            InputSchemaJson = """{"type":"object","properties":{"path":{"type":"string","description":"Relative or absolute file path"},"target":{"type":"string","description":"Exact text to find"},"replacement":{"type":"string","description":"Replacement text"}},"required":["path","target","replacement"]}"""
+        },
+        new()
+        {
+            Name = "list_directory",
+            Description = "List files and folders inside a directory.",
+            InputSchemaJson = """{"type":"object","properties":{"path":{"type":"string","description":"Directory path relative to project root (empty for root)"}}}"""
+        },
+        new()
+        {
+            Name = "search_files",
+            Description = "Search text or regex across files in the project directory.",
+            InputSchemaJson = """{"type":"object","properties":{"query":{"type":"string","description":"Search query (text or regex)"},"path":{"type":"string","description":"Optional subdirectory"},"is_regex":{"type":"boolean","description":"Interpret query as regex"}},"required":["query"]}"""
+        },
+        new()
+        {
+            Name = "run_command",
+            Description = "Execute a shell command in the workspace (PowerShell locally or SSH remotely).",
+            InputSchemaJson = """{"type":"object","properties":{"command":{"type":"string","description":"Command line to run"}},"required":["command"]}"""
+        },
+        new()
+        {
+            Name = "git_status",
+            Description = "Show short git status for the active workspace directory.",
+            InputSchemaJson = """{"type":"object","properties":{}}"""
+        },
+        new()
+        {
+            Name = "git_diff",
+            Description = "Show unstaged git diff for the workspace or a specific path.",
+            InputSchemaJson = """{"type":"object","properties":{"path":{"type":"string","description":"Optional relative path"}}}"""
+        }
+    ];
+
+    public async Task<ToolExecutionOutcome> ExecuteAsync(
+        string toolName,
+        string argumentsJson,
+        string workspaceRoot,
+        HostMode hostMode,
+        SshHostConfig? sshHost,
+        CancellationToken cancellationToken)
+    {
+        JsonObject args;
+        try { args = JsonNode.Parse(string.IsNullOrWhiteSpace(argumentsJson) ? "{}" : argumentsJson)?.AsObject() ?? new JsonObject(); }
+        catch { args = new JsonObject(); }
+
+        return toolName.ToLowerInvariant() switch
+        {
+            "read_file" => ExecuteReadFile(args, workspaceRoot),
+            "write_file" => ExecuteWriteFile(args, workspaceRoot),
+            "edit_file" => ExecuteEditFile(args, workspaceRoot),
+            "list_directory" => ExecuteListDirectory(args, workspaceRoot),
+            "search_files" => ExecuteSearchFiles(args, workspaceRoot),
+            "run_command" => await ExecuteCommandAsync(args, workspaceRoot, hostMode, sshHost, cancellationToken),
+            "git_status" => await ExecuteGitAsync("status --short --branch", workspaceRoot, AgentStepKind.Git, "Checked git status", cancellationToken),
+            "git_diff" => await ExecuteGitDiffAsync(args, workspaceRoot, cancellationToken),
+            _ => new ToolExecutionOutcome
+            {
+                IsError = true,
+                Output = $"Unknown built-in tool: {toolName}",
+                Summary = $"Unknown tool {toolName}"
+            }
+        };
+    }
+
+    private static ToolExecutionOutcome ExecuteReadFile(JsonObject args, string root)
+    {
+        var rawPath = GetString(args, "path");
+        if (!TryResolveWithinWorkspace(root, rawPath, out var full, out var err))
+        {
+            return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Read, Summary = "Access denied", Output = err };
+        }
+        var rel = MakeRelative(root, full);
+        if (!File.Exists(full))
+        {
+            return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Read, TargetPath = rel, Summary = $"Missing {rel}", Output = $"File not found: {full}" };
+        }
+
+        var lines = File.ReadAllLines(full, Encoding.UTF8);
+        var start = Math.Max(1, GetInt(args, "start_line", 1));
+        var end = GetInt(args, "end_line", lines.Length);
+        if (end <= 0 || end > lines.Length) end = lines.Length;
+        start = Math.Min(start, Math.Max(1, end));
+
+        var sb = new StringBuilder();
+        for (var i = start; i <= end; i++)
+        {
+            sb.AppendLine($"{i}: {lines[i - 1]}");
+        }
+        var output = sb.Length > 32_000 ? sb.ToString(0, 32_000) + "\n...[truncated]" : sb.ToString();
+        return new ToolExecutionOutcome
+        {
+            StepKind = AgentStepKind.Read,
+            TargetPath = rel,
+            LineRange = $"#L{start}-{end}",
+            Summary = $"Analyzed {Path.GetFileName(full)}",
+            Output = output
+        };
+    }
+
+    private static ToolExecutionOutcome ExecuteWriteFile(JsonObject args, string root)
+    {
+        var rawPath = GetString(args, "path");
+        var content = GetString(args, "content");
+        if (!TryResolveWithinWorkspace(root, rawPath, out var full, out var err))
+        {
+            return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Edit, Summary = "Access denied", Output = err };
+        }
+        var rel = MakeRelative(root, full);
+
+        var isNew = !File.Exists(full);
+        var before = isNew ? string.Empty : File.ReadAllText(full, Encoding.UTF8);
+
+        var dir = Path.GetDirectoryName(full);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        File.WriteAllText(full, content, new UTF8Encoding(false));
+
+        var diff = UnifiedDiffBuilder.Build(rel, full, before, content, isNew);
+        return new ToolExecutionOutcome
+        {
+            StepKind = AgentStepKind.Edit,
+            TargetPath = rel,
+            Diff = diff,
+            Summary = $"{(isNew ? "Created" : "Wrote")} {Path.GetFileName(full)}",
+            Output = $"Saved {rel} (+{diff.AddedLines} -{diff.RemovedLines})"
+        };
+    }
+
+    private static ToolExecutionOutcome ExecuteEditFile(JsonObject args, string root)
+    {
+        var rawPath = GetString(args, "path");
+        var target = GetString(args, "target");
+        var replacement = GetString(args, "replacement");
+        if (!TryResolveWithinWorkspace(root, rawPath, out var full, out var err))
+        {
+            return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Edit, Summary = "Access denied", Output = err };
+        }
+        var rel = MakeRelative(root, full);
+
+        if (!File.Exists(full))
+        {
+            return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Edit, TargetPath = rel, Summary = $"Missing {rel}", Output = $"File not found: {full}" };
+        }
+
+        var before = File.ReadAllText(full, Encoding.UTF8);
+        if (!before.Contains(target, StringComparison.Ordinal))
+        {
+            return new ToolExecutionOutcome
+            {
+                IsError = true,
+                StepKind = AgentStepKind.Edit,
+                TargetPath = rel,
+                Summary = $"Edit target not found in {Path.GetFileName(full)}",
+                Output = "Exact target string was not found in the file."
+            };
+        }
+
+        var after = before.Replace(target, replacement, StringComparison.Ordinal);
+        File.WriteAllText(full, after, new UTF8Encoding(false));
+        var diff = UnifiedDiffBuilder.Build(rel, full, before, after, isNewFile: false);
+
+        return new ToolExecutionOutcome
+        {
+            StepKind = AgentStepKind.Edit,
+            TargetPath = rel,
+            Diff = diff,
+            Summary = $"Edited {Path.GetFileName(full)}",
+            Output = $"Updated {rel} (+{diff.AddedLines} -{diff.RemovedLines})"
+        };
+    }
+
+    private static ToolExecutionOutcome ExecuteListDirectory(JsonObject args, string root)
+    {
+        var rawPath = GetString(args, "path");
+        if (!TryResolveWithinWorkspace(root, rawPath, out var full, out var err))
+        {
+            return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Search, Summary = "Access denied", Output = err };
+        }
+        var rel = MakeRelative(root, full);
+
+        if (!Directory.Exists(full))
+        {
+            return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Search, TargetPath = rel, Summary = "Directory not found", Output = $"Directory not found: {full}" };
+        }
+
+        var sb = new StringBuilder();
+        foreach (var dir in Directory.EnumerateDirectories(full).OrderBy(d => d, StringComparer.OrdinalIgnoreCase).Take(150))
+        {
+            var name = Path.GetFileName(dir);
+            if (IgnoredDirs.Contains(name)) continue;
+            sb.AppendLine($"[dir]  {name}/");
+        }
+        foreach (var file in Directory.EnumerateFiles(full).OrderBy(f => f, StringComparer.OrdinalIgnoreCase).Take(200))
+        {
+            var info = new FileInfo(file);
+            sb.AppendLine($"[file] {info.Name} ({info.Length} bytes)");
+        }
+
+        return new ToolExecutionOutcome
+        {
+            StepKind = AgentStepKind.Search,
+            TargetPath = string.IsNullOrEmpty(rel) ? "." : rel,
+            Summary = $"Listed {(string.IsNullOrEmpty(rel) ? "workspace root" : rel)}",
+            Output = sb.Length == 0 ? "(empty directory)" : sb.ToString().TrimEnd()
+        };
+    }
+
+    private static readonly TimeSpan RegexMatchTimeout = TimeSpan.FromSeconds(1);
+
+    private static ToolExecutionOutcome ExecuteSearchFiles(JsonObject args, string root)
+    {
+        var query = GetString(args, "query");
+        var subPath = GetString(args, "path");
+        var isRegex = args["is_regex"]?.GetValue<bool>() == true;
+        if (!TryResolveWithinWorkspace(root, subPath, out var baseDir, out var err))
+        {
+            return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Search, Summary = "Access denied", Output = err };
+        }
+
+        if (string.IsNullOrWhiteSpace(query) || !Directory.Exists(baseDir))
+        {
+            return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Search, Summary = "Invalid search query", Output = "Query or directory is invalid." };
+        }
+
+        Regex? regex = null;
+        if (isRegex)
+        {
+            try { regex = new Regex(query, RegexOptions.IgnoreCase | RegexOptions.Compiled, RegexMatchTimeout); }
+            catch (Exception ex) { return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Search, Summary = "Invalid regex", Output = ex.Message }; }
+        }
+
+        var hits = new List<string>();
+        foreach (var file in EnumerateWorkspaceFiles(baseDir))
+        {
+            if (hits.Count >= 100) break;
+            try
+            {
+                var info = new FileInfo(file);
+                if (info.Length > 1_048_576) continue;
+                var lines = File.ReadAllLines(file);
+                for (var i = 0; i < lines.Length; i++)
+                {
+                    bool match;
+                    if (regex is not null)
+                    {
+                        try { match = regex.IsMatch(lines[i]); }
+                        catch (RegexMatchTimeoutException) { continue; }
+                    }
+                    else
+                    {
+                        match = lines[i].Contains(query, StringComparison.OrdinalIgnoreCase);
+                    }
+                    if (match)
+                    {
+                        var rel = MakeRelative(root, file);
+                        var preview = lines[i].Trim();
+                        if (preview.Length > 140) preview = preview[..140] + "...";
+                        hits.Add($"{rel}:{i + 1}: {preview}");
+                        if (hits.Count >= 100) break;
+                    }
+                }
+            }
+            catch { /* abaikan file tidak terbaca/terkunci */ }
+        }
+
+        return new ToolExecutionOutcome
+        {
+            StepKind = AgentStepKind.Search,
+            TargetPath = MakeRelative(root, baseDir),
+            Summary = $"Searched \"{query}\" ({hits.Count} hits)",
+            Output = hits.Count == 0 ? "No matches found." : string.Join(Environment.NewLine, hits)
+        };
+    }
+
+    private async Task<ToolExecutionOutcome> ExecuteGitDiffAsync(JsonObject args, string root, CancellationToken cancellationToken)
+    {
+        var rawPath = GetString(args, "path");
+        if (string.IsNullOrWhiteSpace(rawPath))
+        {
+            return await ExecuteGitAsync("diff --stat", root, AgentStepKind.Git, "Inspected git diff", cancellationToken);
+        }
+
+        if (!TryResolveWithinWorkspace(root, rawPath, out var full, out var err))
+        {
+            return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Git, Summary = "Access denied", Output = err };
+        }
+
+        var rel = MakeRelative(root, full);
+        return await ExecuteGitAsync($"diff -- \"{rel}\"", root, AgentStepKind.Git, "Inspected git diff", cancellationToken);
+    }
+
+    private async Task<ToolExecutionOutcome> ExecuteCommandAsync(
+        JsonObject args,
+        string root,
+        HostMode hostMode,
+        SshHostConfig? sshHost,
+        CancellationToken cancellationToken)
+    {
+        var command = GetString(args, "command");
+        if (string.IsNullOrWhiteSpace(command))
+        {
+            return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Command, Summary = "Empty command", Output = "No command provided." };
+        }
+
+        ProcessStartInfo psi;
+        if (hostMode == HostMode.Ssh && sshHost is not null && !string.IsNullOrWhiteSpace(sshHost.Host))
+        {
+            psi = BuildSshStartInfo(sshHost, command);
+        }
+        else
+        {
+            psi = new ProcessStartInfo("powershell.exe")
+            {
+                WorkingDirectory = Directory.Exists(root) ? root : AppContext.BaseDirectory,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8
+            };
+            psi.ArgumentList.Add("-NoProfile");
+            psi.ArgumentList.Add("-NonInteractive");
+            psi.ArgumentList.Add("-Command");
+            psi.ArgumentList.Add(command);
+        }
+
+        var shortCmd = command.Length > 48 ? command[..48] + "..." : command;
+        using var proc = new Process { StartInfo = psi };
+        try
+        {
+            proc.Start();
+            var stdoutTask = proc.StandardOutput.ReadToEndAsync(cancellationToken);
+            var stderrTask = proc.StandardError.ReadToEndAsync(cancellationToken);
+
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(120));
+            await proc.WaitForExitAsync(timeoutCts.Token);
+
+            var stdout = await stdoutTask;
+            var stderr = await stderrTask;
+            var combined = _redactor.Redact(string.IsNullOrWhiteSpace(stderr) ? stdout : $"{stdout}\n[stderr]\n{stderr}".Trim());
+            if (combined.Length > 24_000) combined = combined[..24_000] + "\n...[truncated]";
+
+            return new ToolExecutionOutcome
+            {
+                IsError = proc.ExitCode != 0,
+                StepKind = AgentStepKind.Command,
+                Summary = $"Ran {shortCmd}",
+                Output = $"Exit code: {proc.ExitCode}\n{combined}".Trim()
+            };
+        }
+        catch (OperationCanceledException)
+        {
+            try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+            return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Command, Summary = $"Cancelled {shortCmd}", Output = "Command cancelled or timed out." };
+        }
+        catch (Exception ex)
+        {
+            return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Command, Summary = $"Failed {shortCmd}", Output = _redactor.Redact(ex.Message) };
+        }
+    }
+
+    private async Task<ToolExecutionOutcome> ExecuteGitAsync(
+        string gitArgs,
+        string root,
+        AgentStepKind kind,
+        string summary,
+        CancellationToken cancellationToken)
+    {
+        var psi = new ProcessStartInfo("git", gitArgs)
+        {
+            WorkingDirectory = Directory.Exists(root) ? root : AppContext.BaseDirectory,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
+        };
+
+        try
+        {
+            using var proc = Process.Start(psi);
+            if (proc is null)
+            {
+                return new ToolExecutionOutcome { IsError = true, StepKind = kind, Summary = summary, Output = "Failed to start git." };
+            }
+            var stdout = await proc.StandardOutput.ReadToEndAsync(cancellationToken);
+            var stderr = await proc.StandardError.ReadToEndAsync(cancellationToken);
+            await proc.WaitForExitAsync(cancellationToken);
+            return new ToolExecutionOutcome
+            {
+                IsError = proc.ExitCode != 0,
+                StepKind = kind,
+                Summary = summary,
+                Output = string.IsNullOrWhiteSpace(stderr) ? stdout.Trim() : $"{stdout}\n{stderr}".Trim()
+            };
+        }
+        catch (Exception ex)
+        {
+            return new ToolExecutionOutcome { IsError = true, StepKind = kind, Summary = summary, Output = ex.Message };
+        }
+    }
+
+    public static IEnumerable<string> EnumerateWorkspaceFiles(string root)
+    {
+        if (!Directory.Exists(root)) yield break;
+        var stack = new Stack<string>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            string[] dirs;
+            try { dirs = Directory.GetDirectories(current); }
+            catch { continue; }
+
+            foreach (var dir in dirs)
+            {
+                var name = Path.GetFileName(dir);
+                if (!IgnoredDirs.Contains(name))
+                {
+                    stack.Push(dir);
+                }
+            }
+
+            string[] files;
+            try { files = Directory.GetFiles(current); }
+            catch { continue; }
+
+            foreach (var f in files)
+            {
+                yield return f;
+            }
+        }
+    }
+
+    internal static ProcessStartInfo BuildSshStartInfo(SshHostConfig sshHost, string command)
+    {
+        var psi = new ProcessStartInfo("ssh")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+
+        var port = Math.Clamp(sshHost.Port, 1, 65535);
+        psi.ArgumentList.Add("-p");
+        psi.ArgumentList.Add(port.ToString());
+        psi.ArgumentList.Add("-o");
+        psi.ArgumentList.Add("BatchMode=yes");
+        psi.ArgumentList.Add("-o");
+        psi.ArgumentList.Add("ConnectTimeout=10");
+
+        if (!string.IsNullOrWhiteSpace(sshHost.IdentityFile))
+        {
+            psi.ArgumentList.Add("-i");
+            psi.ArgumentList.Add(sshHost.IdentityFile.Trim());
+        }
+
+        var target = string.IsNullOrWhiteSpace(sshHost.Username)
+            ? sshHost.Host.Trim()
+            : $"{sshHost.Username.Trim()}@{sshHost.Host.Trim()}";
+        psi.ArgumentList.Add(target);
+
+        var quotedDir = QuotePosixRemotePath(sshHost.DefaultRemotePath);
+        psi.ArgumentList.Add($"cd {quotedDir} && {command}");
+        return psi;
+    }
+
+    internal static string QuotePosixRemotePath(string? remotePath)
+    {
+        var trimmed = (remotePath ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(trimmed) || trimmed == "~")
+        {
+            return "~";
+        }
+
+        if (trimmed.StartsWith("~/", StringComparison.Ordinal))
+        {
+            return "~/" + QuotePosixSingle(trimmed[2..]);
+        }
+
+        return QuotePosixSingle(trimmed);
+    }
+
+    private static string QuotePosixSingle(string value)
+        => "'" + value.Replace("'", "'\"'\"'") + "'";
+
+    internal static bool TryResolveWithinWorkspace(string root, string rawPath, out string fullPath, out string errorMessage)
+    {
+        fullPath = string.Empty;
+        errorMessage = string.Empty;
+
+        if (string.IsNullOrWhiteSpace(root))
+        {
+            errorMessage = "Access denied: no active workspace root is selected.";
+            return false;
+        }
+
+        var fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (string.IsNullOrWhiteSpace(rawPath))
+        {
+            fullPath = fullRoot;
+            return true;
+        }
+
+        var candidate = Path.IsPathRooted(rawPath)
+            ? Path.GetFullPath(rawPath)
+            : Path.GetFullPath(Path.Combine(fullRoot, rawPath));
+
+        var rootPrefix = fullRoot + Path.DirectorySeparatorChar;
+        if (candidate.Equals(fullRoot, StringComparison.OrdinalIgnoreCase) ||
+            candidate.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            fullPath = candidate;
+            return true;
+        }
+
+        errorMessage = $"Access denied: path '{rawPath}' is outside the active workspace.";
+        return false;
+    }
+
+    private static string MakeRelative(string root, string fullPath)
+    {
+        if (string.IsNullOrWhiteSpace(root)) return fullPath;
+        try { return Path.GetRelativePath(root, fullPath).Replace('\\', '/'); }
+        catch { return fullPath; }
+    }
+
+    private static string GetString(JsonObject obj, string key)
+        => obj[key]?.ToString() ?? string.Empty;
+
+    private static int GetInt(JsonObject obj, string key, int fallback)
+        => int.TryParse(obj[key]?.ToString(), out var v) ? v : fallback;
+}

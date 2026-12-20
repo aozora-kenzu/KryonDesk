@@ -1,0 +1,104 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="using:KryonDesk.App.Controls"
+             xmlns:models="using:KryonDesk.Core.Models"
+             x:Class="KryonDesk.App.Views.AutomationsView">
+
+  <Grid Background="#000000" Margin="28,22">
+    <Grid RowDefinitions="Auto,*" MaxWidth="980" HorizontalAlignment="Stretch">
+
+      <StackPanel Grid.Row="0" Spacing="4" Margin="0,0,0,18">
+        <StackPanel Orientation="Horizontal" Spacing="10">
+          <controls:SvgIcon IconName="clock" Width="20" Height="20" Foreground="#60a5fa" />
+          <TextBlock Text="Automations" FontSize="20" FontWeight="SemiBold" Foreground="#f3f4f6" />
+        </StackPanel>
+        <TextBlock Text="Schedule recurring AI prompts across your local projects using your configured API providers."
+                   FontSize="12" Foreground="#9a9aa6" />
+      </StackPanel>
+
+      <Grid Grid.Row="1" ColumnDefinitions="340,*" ColumnSpacing="18">
+
+        <!-- Form Create Automation -->
+        <Border Grid.Column="0" Background="#121216" BorderBrush="#24242a" BorderThickness="1" CornerRadius="12" Padding="16" VerticalAlignment="Top">
+          <StackPanel Spacing="12">
+            <TextBlock Text="New Automation" FontSize="13.5" FontWeight="SemiBold" Foreground="#f3f4f6" />
+
+            <StackPanel Spacing="4">
+              <TextBlock Text="Name" FontSize="11.5" Foreground="#9a9aa6" />
+              <TextBox Text="{Binding AutoName, Mode=TwoWay}" PlaceholderText="e.g. Daily Code Audit" />
+            </StackPanel>
+
+            <StackPanel Spacing="4">
+              <TextBlock Text="Interval (minutes)" FontSize="11.5" Foreground="#9a9aa6" />
+              <NumericUpDown Value="{Binding AutoIntervalMinutes, Mode=TwoWay}" Minimum="1" Maximum="10080" Increment="15" />
+            </StackPanel>
+
+            <StackPanel Spacing="4">
+              <TextBlock Text="Prompt" FontSize="11.5" Foreground="#9a9aa6" />
+              <TextBox Text="{Binding AutoPrompt, Mode=TwoWay}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="110"
+                       PlaceholderText="Describe the task KryonDesk should execute..." />
+            </StackPanel>
+
+            <Button Classes="PrimaryBtn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                    Command="{Binding AddAutomationCommand}">
+              <StackPanel Orientation="Horizontal" Spacing="7">
+                <controls:SvgIcon IconName="plus" Width="14" Height="14" Foreground="#ffffff" />
+                <TextBlock Text="Create Automation" FontSize="12.5" />
+              </StackPanel>
+            </Button>
+          </StackPanel>
+        </Border>
+
+        <!-- Daftar Automations -->
+        <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
+          <StackPanel Spacing="10">
+            <ItemsControl ItemsSource="{Binding AutomationsList}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate DataType="models:AutomationTask">
+                  <Border Background="#121216" BorderBrush="#24242a" BorderThickness="1" CornerRadius="12" Padding="15" Margin="0,0,0,10">
+                    <StackPanel Spacing="8">
+                      <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6">
+                          <Button Classes="OutlineBtn" Padding="9,4"
+                                  Command="{Binding $parent[UserControl].DataContext.RunAutomationNowCommand}"
+                                  CommandParameter="{Binding}">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                              <controls:SvgIcon IconName="play" Width="12" Height="12" Foreground="#34d399" />
+                              <TextBlock Text="Run" FontSize="11.5" />
+                            </StackPanel>
+                          </Button>
+                          <Button Classes="OutlineBtn" Padding="9,4"
+                                  Command="{Binding $parent[UserControl].DataContext.ToggleAutomationCommand}"
+                                  CommandParameter="{Binding}">
+                            <TextBlock Text="{Binding Enabled, StringFormat='On: {0}'}" FontSize="11.5" />
+                          </Button>
+                          <Button Classes="IconBtn" ToolTip.Tip="Delete automation"
+                                  Command="{Binding $parent[UserControl].DataContext.DeleteAutomationCommand}"
+                                  CommandParameter="{Binding}">
+                            <controls:SvgIcon IconName="trash" Width="14" Height="14" Foreground="#f87171" />
+                          </Button>
+                        </StackPanel>
+
+                        <StackPanel Spacing="2">
+                          <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold" Foreground="#f3f4f6" />
+                          <TextBlock Text="{Binding ScheduleExpression}" FontSize="11" Foreground="#60a5fa" />
+                        </StackPanel>
+                      </DockPanel>
+
+                      <TextBlock Text="{Binding Prompt}" FontSize="12" Foreground="#d4d4d8" TextWrapping="Wrap" MaxLines="3" />
+
+                      <StackPanel Orientation="Horizontal" Spacing="12">
+                        <TextBlock Text="{Binding LastStatus, StringFormat='Status: {0}'}" FontSize="11" Foreground="#9a9aa6" />
+                      </StackPanel>
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </ScrollViewer>
+
+      </Grid>
+    </Grid>
+  </Grid>
+</UserControl>

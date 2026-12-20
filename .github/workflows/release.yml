@@ -1,0 +1,86 @@
+name: Release Portable
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Extract and validate release notes from CHANGELOG.md
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $ver = $tag.TrimStart('v')
+          $lines = Get-Content -Path 'CHANGELOG.md' -Encoding UTF8
+          $startIdx = -1
+          for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match "^## \[$([Regex]::Escape($ver))\]") {
+              $startIdx = $i
+              break
+            }
+          }
+          if ($startIdx -lt 0) {
+            throw "Version section '## [$ver]' was not found in CHANGELOG.md."
+          }
+
+          $section = New-Object System.Collections.Generic.List[string]
+          for ($j = $startIdx + 1; $j -lt $lines.Count; $j++) {
+            if ($lines[$j] -match '^## \[') { break }
+            $section.Add($lines[$j])
+          }
+
+          $headline = ($section | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1)
+          if ([string]::IsNullOrWhiteSpace($headline)) {
+            throw "Release section for $ver is missing a summary headline."
+          }
+          if ($headline.Trim().Length -gt 80) {
+            throw "Release headline exceeds 80 characters ($($headline.Trim().Length) chars): $headline"
+          }
+
+          $notes = ($section -join "`n").Trim()
+          [System.IO.File]::WriteAllText('RELEASE_NOTES.md', $notes, [System.Text.UTF8Encoding]::new($false))
+
+      - name: Build, test, and publish portable win-x64 executable
+        shell: pwsh
+        run: |
+          .\scripts\publish.ps1 -Configuration Release -Runtime win-x64
+
+      - name: Package portable ZIP archive and checksum
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $distDir = "dist\win-x64"
+          $zipName = "KryonDesk-$tag-win-x64-portable.zip"
+          $zipPath = Join-Path $distDir $zipName
+          $zipShaPath = "$zipPath.sha256"
+
+          Compress-Archive -Path (Join-Path $distDir 'KryonDesk.exe') -DestinationPath $zipPath -Force
+          $zipHash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          [System.IO.File]::WriteAllText($zipShaPath, "$zipHash  $zipName`r`n", [System.Text.Encoding]::ASCII)
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "KryonDesk - ${{ github.ref_name }}"
+          body_path: RELEASE_NOTES.md
+          generate_release_notes: false
+          files: |
+            dist/win-x64/KryonDesk.exe
+            dist/win-x64/KryonDesk.exe.sha256
+            dist/win-x64/KryonDesk-*-win-x64-portable.zip
+            dist/win-x64/KryonDesk-*-win-x64-portable.zip.sha256
