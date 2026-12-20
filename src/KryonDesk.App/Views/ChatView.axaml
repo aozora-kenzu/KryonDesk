@@ -103,18 +103,14 @@
                   <StackPanel IsVisible="{Binding IsAssistant}" Spacing="10">
 
                     <!-- Initial Thinking placeholder before any segment arrives -->
-                    <Border IsVisible="{Binding ShowThinkingPlaceholder}"
-                            HorizontalAlignment="Left"
-                            Background="#0e0e13"
-                            BorderBrush="#242430"
-                            BorderThickness="1"
-                            CornerRadius="10"
-                            Padding="12,8">
-                      <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                        <controls:OrbitingDotsLoader Width="26" Height="15" VerticalAlignment="Center" />
-                        <TextBlock Text="{Binding StreamingStatusText}" FontSize="12" Foreground="#d4d4d8" VerticalAlignment="Center" />
-                      </StackPanel>
-                    </Border>
+                    <StackPanel IsVisible="{Binding ShowThinkingPlaceholder}"
+                                Orientation="Horizontal"
+                                Spacing="6"
+                                Margin="4,2,0,0"
+                                VerticalAlignment="Center">
+                      <controls:OrbitingDotsLoader Width="22" Height="13" VerticalAlignment="Center" />
+                      <TextBlock Text="{Binding StreamingStatusText}" FontSize="12" Foreground="#9a9aa6" VerticalAlignment="Center" />
+                    </StackPanel>
 
                     <!-- Chronological Segments (Worked/Activity blocks cleanly separated between comments) -->
                     <ItemsControl ItemsSource="{Binding Segments}">

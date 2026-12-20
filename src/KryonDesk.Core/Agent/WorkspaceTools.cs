@@ -420,7 +420,8 @@ public sealed class WorkspaceTools
         string root,
         AgentStepKind kind,
         string summary,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TimeSpan? timeout = null)
     {
         var psi = new ProcessStartInfo("git", gitArgs)
         {
@@ -433,27 +434,59 @@ public sealed class WorkspaceTools
             StandardErrorEncoding = Encoding.UTF8
         };
 
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(timeout ?? TimeSpan.FromSeconds(30));
+
+        Process? proc = null;
         try
         {
-            using var proc = Process.Start(psi);
+            proc = Process.Start(psi);
             if (proc is null)
             {
                 return new ToolExecutionOutcome { IsError = true, StepKind = kind, Summary = summary, Output = "Failed to start git." };
             }
-            var stdout = await proc.StandardOutput.ReadToEndAsync(cancellationToken);
-            var stderr = await proc.StandardError.ReadToEndAsync(cancellationToken);
-            await proc.WaitForExitAsync(cancellationToken);
+
+            var stdoutTask = proc.StandardOutput.ReadToEndAsync(timeoutCts.Token);
+            var stderrTask = proc.StandardError.ReadToEndAsync(timeoutCts.Token);
+            await Task.WhenAll(stdoutTask, stderrTask);
+            await proc.WaitForExitAsync(timeoutCts.Token);
+
+            var stdout = await stdoutTask;
+            var stderr = await stderrTask;
+            var combined = _redactor.Redact(string.IsNullOrWhiteSpace(stderr) ? stdout.Trim() : $"{stdout}\n{stderr}".Trim());
             return new ToolExecutionOutcome
             {
                 IsError = proc.ExitCode != 0,
                 StepKind = kind,
                 Summary = summary,
-                Output = string.IsNullOrWhiteSpace(stderr) ? stdout.Trim() : $"{stdout}\n{stderr}".Trim()
+                Output = combined
+            };
+        }
+        catch (OperationCanceledException)
+        {
+            if (proc is not null)
+            {
+                try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+            }
+            return new ToolExecutionOutcome
+            {
+                IsError = true,
+                StepKind = kind,
+                Summary = $"Cancelled {summary}",
+                Output = "Git operation cancelled or timed out."
             };
         }
         catch (Exception ex)
         {
-            return new ToolExecutionOutcome { IsError = true, StepKind = kind, Summary = summary, Output = ex.Message };
+            return new ToolExecutionOutcome { IsError = true, StepKind = kind, Summary = summary, Output = _redactor.Redact(ex.Message) };
+        }
+        finally
+        {
+            if (proc is not null)
+            {
+                try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+                proc.Dispose();
+            }
         }
     }
 

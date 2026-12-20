@@ -56,8 +56,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private string _activeView = "Chat"; // Chat | Automations | Plugins
     [ObservableProperty] private bool _isSidebarVisible = true;
     [ObservableProperty] private double _sidebarWidth = 260;
-    [ObservableProperty] private bool _isProjectsSectionExpanded = true;
-    [ObservableProperty] private bool _isConversationsSectionExpanded = true;
+    [ObservableProperty] private bool _isProjectsSectionExpanded;
+    [ObservableProperty] private bool _isConversationsSectionExpanded;
     [ObservableProperty] private bool _isRightPanelVisible;
     [ObservableProperty] private string _rightPanelTab = "Diff"; // Diff | Logs
     [ObservableProperty] private bool _isSettingsOpen;
@@ -711,7 +711,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             var group = new ProjectGroupViewModel(proj)
             {
-                IsExpanded = expandedState.TryGetValue(proj.Id, out var isExp) ? isExp : true
+                IsExpanded = expandedState.TryGetValue(proj.Id, out var isExp) && isExp
             };
             foreach (var conv in _conversations
                          .Where(c => c.ProjectId == proj.Id)
@@ -1568,16 +1568,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
         PromptText = string.Empty;
         IsAutocompleteOpen = false;
 
-        if (_activeConversation.Messages.Count == 0)
+        var targetConversation = _activeConversation;
+        var targetProvider = SelectedProvider;
+        var targetModel = SelectedModel;
+
+        if (targetConversation.Messages.Count == 0)
         {
-            _activeConversation.Title = input.Length > 42 ? input[..42] + "..." : input;
-            if (!_conversations.Any(c => c.Id == _activeConversation.Id))
+            targetConversation.Title = input.Length > 42 ? input[..42] + "..." : input;
+            if (!_conversations.Any(c => c.Id == targetConversation.Id))
             {
-                _conversations.Insert(0, _activeConversation);
+                _conversations.Insert(0, targetConversation);
             }
         }
 
-        _activeConversation.Messages.Add(userMsg);
+        targetConversation.Messages.Add(userMsg);
         Messages.Add(new ChatMessageViewModel(userMsg));
         OnPropertyChanged(nameof(ShowEmptyState));
         OnPropertyChanged(nameof(BreadcrumbText));
@@ -1586,8 +1590,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var assistantPlaceholder = new ChatMessage
         {
             Role = "assistant",
-            ModelDisplay = SelectedModel.DisplayName,
-            ProviderName = SelectedProvider.Name,
+            ModelDisplay = targetModel.DisplayName,
+            ProviderName = targetProvider.Name,
             Timestamp = DateTimeOffset.UtcNow
         };
         var assistantVm = new ChatMessageViewModel(assistantPlaceholder)
@@ -1598,7 +1602,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Messages.Add(assistantVm);
 
         IsGenerating = true;
-        _generationCts = new CancellationTokenSource();
+        using var turnCts = new CancellationTokenSource();
+        _generationCts = turnCts;
 
         var liveSw = Stopwatch.StartNew();
         var liveTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -1611,18 +1616,18 @@ public sealed partial class MainWindowViewModel : ObservableObject
         };
         liveTimer.Start();
 
-        var workspaceRoot = _activeConversation.WorktreePath ?? SelectedProject?.LocalPath ?? string.Empty;
+        var workspaceRoot = targetConversation.WorktreePath ?? SelectedProject?.LocalPath ?? string.Empty;
 
         try
         {
             var runCtx = new AgentRunContext
             {
-                Provider = SelectedProvider,
-                ModelId = SelectedModel.Id,
-                ModelDescriptor = SelectedModel,
+                Provider = targetProvider,
+                ModelId = targetModel.Id,
+                ModelDescriptor = targetModel,
                 ThinkingEffort = SelectedThinkingEffort,
                 WorkspaceMode = SelectedWorkspaceMode,
-                History = [.. _activeConversation.Messages],
+                History = [.. targetConversation.Messages],
                 WorkspaceRoot = workspaceRoot,
                 HostMode = SelectedHostMode,
                 SshHost = SelectedSshHost,
@@ -1646,14 +1651,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 OnDiffRecorded = diff => Dispatcher.UIThread.Post(() =>
                 {
                     assistantVm.FileDiffs.Add(diff);
-                    SessionDiffFiles.Add(diff);
-                    SelectedDiffFile = diff;
+                    if (ReferenceEquals(_activeConversation, targetConversation))
+                    {
+                        SessionDiffFiles.Add(diff);
+                        SelectedDiffFile = diff;
+                    }
                     assistantVm.RefreshComputed();
                 }),
                 OnApprovalRequested = (req, _) => RequestUserApprovalAsync(req)
             };
 
-            var completed = await _orchestrator.RunTurnAsync(runCtx, _generationCts.Token);
+            var completed = await _orchestrator.RunTurnAsync(runCtx, turnCts.Token);
             assistantPlaceholder.Content = completed.Content;
             assistantPlaceholder.ReasoningContent = completed.ReasoningContent;
             assistantPlaceholder.Steps = completed.Steps;
@@ -1677,7 +1685,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 ? $"Completed in {completed.DurationSeconds:0.#}s."
                 : completed.Content.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "Task completed.";
             DesktopNotificationRequested?.Invoke(
-                $"Agent Finished ({SelectedModel.DisplayName})",
+                $"Agent Finished ({targetModel.DisplayName})",
                 summary,
                 DesktopNotificationKind.AgentCompleted,
                 false);
@@ -1707,14 +1715,22 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             liveTimer.Stop();
             liveSw.Stop();
-            IsGenerating = false;
-            PendingApproval = null;
-            _activeConversation.Messages.Add(assistantPlaceholder);
-            _store.SaveConversation(_activeConversation);
+            if (ReferenceEquals(_generationCts, turnCts))
+            {
+                _generationCts = null;
+                IsGenerating = false;
+                PendingApproval = null;
+            }
+            // Simpan selalu ke percakapan asal turn ini agar respons lama tidak bocor ke percakapan baru
+            targetConversation.Messages.Add(assistantPlaceholder);
+            _store.SaveConversation(targetConversation);
             RebuildSidebarCollections();
-            UpdateContextRing();
+            if (ReferenceEquals(_activeConversation, targetConversation))
+            {
+                UpdateContextRing();
+            }
             RefreshUsageSummary();
-            if (SelectedProvider?.Kind == ProviderKind.GitHubModels)
+            if (targetProvider.Kind == ProviderKind.GitHubModels)
             {
                 _ = RefreshCopilotQuotaAsync(force: true);
             }
@@ -1724,7 +1740,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private void StopGeneration()
     {
-        _generationCts?.Cancel();
+        var cts = _generationCts;
+        try { cts?.Cancel(); }
+        catch (ObjectDisposedException) { }
+
         if (PendingApproval is not null)
         {
             PendingApproval.Tcs.TrySetResult(ToolApprovalDecision.Deny);

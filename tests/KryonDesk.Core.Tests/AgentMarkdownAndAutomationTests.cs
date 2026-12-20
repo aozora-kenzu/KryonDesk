@@ -135,6 +135,94 @@ public sealed class AgentMarkdownAndAutomationTests
     }
 
     [Fact]
+    public void MarkdownParser_HandlesNestedInlinesGlobAndStrikethrough()
+    {
+        var nestedBoldCode = MarkdownParser.ParseInlines("**`MainWindow.axaml`** and **Fix `App.cs`:**");
+        Assert.Contains(nestedBoldCode, i => i.IsCode && i.IsBold && i.Text == "MainWindow.axaml");
+        Assert.Contains(nestedBoldCode, i => i.IsCode && i.IsBold && i.Text == "App.cs");
+        Assert.DoesNotContain(nestedBoldCode, i => i.Text.Contains("**", StringComparison.Ordinal));
+
+        var boldItalicStrike = MarkdownParser.ParseInlines("**bold *italic*** and ~~removed~~");
+        Assert.Contains(boldItalicStrike, i => i.IsBold && i.IsItalic && i.Text == "italic");
+        Assert.Contains(boldItalicStrike, i => i.IsStrikethrough && i.Text == "removed");
+
+        var glob = MarkdownParser.ParseInlines("Match *.cs and *.axaml");
+        Assert.DoesNotContain(glob, i => i.IsItalic);
+        Assert.Contains(glob, i => i.Text.Contains("*.cs", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void MarkdownParser_HandlesTablesWithPipesInCodeAndBrAndNoBlankLine()
+    {
+        const string md = """
+            Summary right before table:
+            | Col A | Col B |
+            | --- | --- |
+            | `a | b` | Line1<br>Line2 |
+            """;
+
+        var blocks = MarkdownParser.ParseBlocks(md);
+        Assert.Equal(2, blocks.Count);
+        Assert.Equal(MdBlockKind.Paragraph, blocks[0].Kind);
+        Assert.Equal(MdBlockKind.Table, blocks[1].Kind);
+        Assert.Equal(2, blocks[1].TableRows.Count);
+        Assert.Equal(2, blocks[1].TableRows[1].Count);
+        Assert.Contains(blocks[1].TableCellInlines[1][0], i => i.IsCode && i.Text == "a | b");
+        Assert.Contains(blocks[1].TableCellInlines[1][1], i => i.Kind == MdInlineKind.LineBreak);
+    }
+
+    [Fact]
+    public void MarkdownParser_HandlesNestedListsOrderedNumbersTaskListsAndNestedFences()
+    {
+        const string md = """
+            1. First step
+
+               ```cs
+               var x = 1;
+               ```
+
+            2. Second step
+               - [x] Done item
+               - [ ] Pending item
+
+            ````markdown
+            Example:
+            ```csharp
+            Console.WriteLine("nested");
+            ```
+            ````
+
+            ~~~json
+            {"ok":true}
+            ~~~
+            """;
+
+        var blocks = MarkdownParser.ParseBlocks(md);
+        var ordered = Assert.Single(blocks, b => b.Kind == MdBlockKind.OrderedList);
+        Assert.Equal(2, ordered.ListItems.Count);
+        Assert.Equal("1.", ordered.ListItems[0].Marker);
+        Assert.Equal("2.", ordered.ListItems[1].Marker);
+        Assert.Contains(ordered.ListItems[0].Children, c => c.Kind == MdBlockKind.CodeBlock && c.Language == "cs");
+
+        var subList = Assert.Single(ordered.ListItems[1].Children, c => c.Kind == MdBlockKind.BulletList);
+        Assert.True(subList.ListItems[0].IsTaskChecked);
+        Assert.False(subList.ListItems[1].IsTaskChecked);
+
+        var codeBlocks = blocks.Where(b => b.Kind == MdBlockKind.CodeBlock).ToList();
+        Assert.Equal(2, codeBlocks.Count);
+        Assert.Equal("markdown", codeBlocks[0].Language);
+        Assert.Contains("```csharp", codeBlocks[0].Text);
+        Assert.Equal("json", codeBlocks[1].Language);
+    }
+
+    [Fact]
+    public void MarkdownParser_PreservesSingleNewlineAsLineBreak()
+    {
+        var inlines = MarkdownParser.ParseInlines("**File:** A\n**Status:** OK");
+        Assert.Contains(inlines, i => i.Kind == MdInlineKind.LineBreak);
+    }
+
+    [Fact]
     public void AutomationScheduler_IsDue_EvaluatesEnabledAndInterval()
     {
         var now = DateTimeOffset.UtcNow;

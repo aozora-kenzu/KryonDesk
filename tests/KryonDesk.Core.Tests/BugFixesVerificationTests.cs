@@ -213,4 +213,45 @@ public sealed class BugFixesVerificationTests
         Assert.Contains(envArr, e => e["name"]!.GetValue<string>() == "API_TOKEN" && e["value"]!.GetValue<string>() == "secret-val");
         Assert.Contains(envArr, e => e["name"]!.GetValue<string>() == "LOG_LEVEL" && e["value"]!.GetValue<string>() == "debug");
     }
+
+    [Fact]
+    public async Task GitService_RunGitAsync_KillsProcessAndReturnsCleanlyOnCancellation()
+    {
+        var temp = Path.Combine(Path.GetTempPath(), "kryon_gitcancel_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temp);
+        try
+        {
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+
+            var (code, _, stderr) = await KryonDesk.Core.Git.GitService.RunGitAsync(temp, "status", cts.Token);
+            Assert.Equal(-1, code);
+            Assert.Contains("cancelled", stderr, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task WorkspaceTools_ExecuteGitAsync_ReturnsCleanErrorOnCancellation()
+    {
+        var temp = Path.Combine(Path.GetTempPath(), "kryon_wsgitcancel_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temp);
+        try
+        {
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+
+            var tools = new WorkspaceTools(new SecretRedactor());
+            var outcome = await tools.ExecuteAsync("git_status", "{}", temp, HostMode.Local, null, cts.Token);
+            Assert.True(outcome.IsError);
+            Assert.Contains("cancelled", outcome.Output, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+        }
+    }
 }

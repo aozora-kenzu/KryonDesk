@@ -107,7 +107,11 @@ public sealed class GitService
         return code == 0 ? (true, $"Reverted {relativePath}") : (false, string.IsNullOrWhiteSpace(stderr) ? stdout : stderr.Trim());
     }
 
-    private static async Task<(int ExitCode, string StdOut, string StdErr)> RunGitAsync(string workDir, string args, CancellationToken ct)
+    internal static async Task<(int ExitCode, string StdOut, string StdErr)> RunGitAsync(
+        string workDir,
+        string args,
+        CancellationToken ct,
+        TimeSpan? timeout = null)
     {
         if (!Directory.Exists(workDir))
         {
@@ -125,18 +129,41 @@ public sealed class GitService
             StandardErrorEncoding = Encoding.UTF8
         };
 
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(timeout ?? TimeSpan.FromSeconds(30));
+
+        Process? proc = null;
         try
         {
-            using var proc = Process.Start(psi);
+            proc = Process.Start(psi);
             if (proc is null) return (-1, string.Empty, "Failed to start git.");
-            var stdout = await proc.StandardOutput.ReadToEndAsync(ct);
-            var stderr = await proc.StandardError.ReadToEndAsync(ct);
-            await proc.WaitForExitAsync(ct);
-            return (proc.ExitCode, stdout, stderr);
+
+            var stdoutTask = proc.StandardOutput.ReadToEndAsync(timeoutCts.Token);
+            var stderrTask = proc.StandardError.ReadToEndAsync(timeoutCts.Token);
+            await Task.WhenAll(stdoutTask, stderrTask);
+            await proc.WaitForExitAsync(timeoutCts.Token);
+
+            return (proc.ExitCode, await stdoutTask, await stderrTask);
+        }
+        catch (OperationCanceledException)
+        {
+            if (proc is not null)
+            {
+                try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+            }
+            return (-1, string.Empty, "Git operation cancelled or timed out.");
         }
         catch (Exception ex)
         {
             return (-1, string.Empty, ex.Message);
+        }
+        finally
+        {
+            if (proc is not null)
+            {
+                try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+                proc.Dispose();
+            }
         }
     }
 }

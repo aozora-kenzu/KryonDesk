@@ -624,7 +624,7 @@ public sealed partial class ProjectGroupViewModel : ObservableObject
 {
     public ProjectItem Project { get; }
 
-    [ObservableProperty] private bool _isExpanded = true;
+    [ObservableProperty] private bool _isExpanded;
     [ObservableProperty] private bool _isPinned;
     public System.Collections.ObjectModel.ObservableCollection<ConversationListItemViewModel> Conversations { get; } = [];
 

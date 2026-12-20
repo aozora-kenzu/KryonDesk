@@ -2,14 +2,14 @@
   <img src="src/KryonDesk.App/Assets/appicon.png" width="96" alt="KryonDesk Icon" />
 </p>
 
-<h1 align="center">KryonDesk v1 (v1.0.0)</h1>
+<h1 align="center">KryonDesk v1 (v1.0.1)</h1>
 
 <p align="center">
   Portable Windows desktop multi-provider AI agentic workspace built with .NET 10, Avalonia UI 12, and CommunityToolkit.Mvvm.
 </p>
 
 <p align="center">
-  <img src="https://badges.botsec.dev/badge/Version/v1.0.0/blue" alt="Version" />
+  <img src="https://badges.botsec.dev/badge/Version/v1.0.1/blue" alt="Version" />
   <img src="https://badges.botsec.dev/badge/Platform/Windows_x64/60a5fa" alt="Platform" />
   <img src="https://badges.botsec.dev/badge/Stack/.NET_10_+_Avalonia_12/a78bfa" alt="Stack" />
 </p>
@@ -43,7 +43,7 @@
 - **Multi-Provider Native Streaming:** OpenAI, OpenRouter, Anthropic Messages API, Google Gemini API, **GitHub Copilot CLI Portable (ACP via Fine-Grained PAT + Auto mode + live quota %)**, and unlimited custom OpenAI-compatible endpoints.
 - **Floating Composer & Context Controls:** Host (`This computer` / SSH), Project selector, Git branch & isolated worktree creator, `+ Add Context`, searchable collapsible Model Tree with automatic `Thinking effort` hover submenu, `Agent` / `Chat-only` mode toggle, Local Permissions (`Request Review`, `Auto`, `Turbo`), auto-list continuation (`Shift+Enter`), and context usage ring.
 - **Interleaved Agentic Timeline:** Chronological segments separating narration from collapsible `Worked for ...` blocks (collapsed by default with dynamic chevrons), calm Gemini-style orbiting dots loader, live action labels (`Finding`, `Viewing`, `Searching`, `Editing`, `Checking`, `Running`), human-readable step details with live tool outputs, inline tool approval cards, and unified Diff Review drawer.
-- **Organized Sidebar & Productivity:** Resizable auto-fit sidebar, collapsible & pinnable **Projects** and **Conversations** roots, right-click **Rename Conversation**, quick search (`Ctrl+K`), **Open IDE** targeting **Zed IDE**, MCP plugin manager (Stdio & HTTP JSON-RPC), background Automations scheduler, and native Windows toast notifications with custom sound.
+- **Organized Sidebar & Productivity:** Resizable auto-fit sidebar, collapsible & pinnable **Projects** and **Conversations** roots (collapsed by default on startup), right-click **Rename Conversation**, quick search (`Ctrl+K`), **Open IDE** targeting **Zed IDE**, MCP plugin manager (Stdio & HTTP JSON-RPC), background Automations scheduler, and native Windows toast notifications with custom sound.
 - **Hardened Security & Portability:** API keys & PATs encrypted with Windows DPAPI (`CurrentUser`), automatic secret redaction in live/file logs, strict workspace path containment for built-in tools, regex backtracking timeouts, quoted SSH `ArgumentList` execution, single-instance named Mutex guard, `ForceSmoothAnimations` override, and GitHub Releases auto-updater requiring verified `.sha256` checksums.
 
 ## Supported Capabilities
@@ -56,10 +56,11 @@
 - Local or SSH built-in tools (`read_file`, `write_file`, `edit_file`, `list_directory`, `search_files`, `run_command`, `git_status`, `git_diff`) constrained to the active workspace root
 - MCP plugin support (Stdio with async stderr draining + quoted args/env forwarding to Copilot ACP, and HTTP JSON-RPC 2.0)
 - `@` file mentions and `/` slash commands (`/clear`, `/diff`, `/git`, `/usage`, `/settings`, `/review`, `/help`)
+- Native CommonMark & GFM Markdown rendering powered by Markdig (nested inline formatting, GFM tables with horizontal scrolling, task lists, and fenced code blocks)
 
 ## Portable Setup & Directory Layout
 
-Download `KryonDesk.exe` (or extract `KryonDesk-v1.0.0-win-x64-portable.zip`) into any writable folder and run it directly:
+Download `KryonDesk.exe` (or extract `KryonDesk-v1.0.1-win-x64-portable.zip`) into any writable folder and run it directly:
 
 ```text
 KryonDesk/
