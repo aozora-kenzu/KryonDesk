@@ -129,6 +129,11 @@ public sealed class GitService
             StandardErrorEncoding = Encoding.UTF8
         };
 
+        if (ct.IsCancellationRequested)
+        {
+            return (-1, string.Empty, "Git operation cancelled or timed out.");
+        }
+
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(timeout ?? TimeSpan.FromSeconds(30));
 
@@ -149,7 +154,15 @@ public sealed class GitService
         {
             if (proc is not null)
             {
-                try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+                try
+                {
+                    if (!proc.HasExited)
+                    {
+                        proc.Kill(entireProcessTree: true);
+                        proc.WaitForExit(1500);
+                    }
+                }
+                catch { }
             }
             return (-1, string.Empty, "Git operation cancelled or timed out.");
         }
@@ -161,7 +174,15 @@ public sealed class GitService
         {
             if (proc is not null)
             {
-                try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+                try
+                {
+                    if (!proc.HasExited)
+                    {
+                        proc.Kill(entireProcessTree: true);
+                        proc.WaitForExit(1500);
+                    }
+                }
+                catch { }
                 proc.Dispose();
             }
         }

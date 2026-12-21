@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ## [1.0.4] - 2026-12-21
-Smooth 60 FPS streaming pacer, AvaloniaEdit code blocks, virtualization & zero UI freeze.
+Smooth 60 FPS streaming, AvaloniaEdit code blocks & virtualization.
 
 ### Added
 - **`Avalonia.AvaloniaEdit 12.0.0` Code Block Viewer (`CodeBlockEditorControl`):** Read-only OLED dark code blocks (`#0d0d10`, `IoskeleyMono`, line numbers, smart `640px` height cap for `>42` lines) with `O(1)` incremental `Document.Insert` appends during streaming and viewport-virtualized syntax coloring driven by background `TextMateSharp 3.0.2`.

@@ -680,6 +680,17 @@ public sealed class WorkspaceTools : IDisposable
             StandardErrorEncoding = Encoding.UTF8
         };
 
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return new ToolExecutionOutcome
+            {
+                IsError = true,
+                StepKind = kind,
+                Summary = $"Cancelled {summary}",
+                Output = "Git operation cancelled or timed out."
+            };
+        }
+
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(timeout ?? TimeSpan.FromSeconds(30));
 
@@ -712,7 +723,15 @@ public sealed class WorkspaceTools : IDisposable
         {
             if (proc is not null)
             {
-                try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+                try
+                {
+                    if (!proc.HasExited)
+                    {
+                        proc.Kill(entireProcessTree: true);
+                        proc.WaitForExit(1500);
+                    }
+                }
+                catch { }
             }
             return new ToolExecutionOutcome
             {
@@ -730,7 +749,15 @@ public sealed class WorkspaceTools : IDisposable
         {
             if (proc is not null)
             {
-                try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+                try
+                {
+                    if (!proc.HasExited)
+                    {
+                        proc.Kill(entireProcessTree: true);
+                        proc.WaitForExit(1500);
+                    }
+                }
+                catch { }
                 proc.Dispose();
             }
         }

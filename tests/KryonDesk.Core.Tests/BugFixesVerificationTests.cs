@@ -214,6 +214,24 @@ public sealed class BugFixesVerificationTests
         Assert.Contains(envArr, e => e["name"]!.GetValue<string>() == "LOG_LEVEL" && e["value"]!.GetValue<string>() == "debug");
     }
 
+    private static void TryDeleteDirectory(string path)
+    {
+        for (var i = 0; i < 5; i++)
+        {
+            if (!Directory.Exists(path)) return;
+            try
+            {
+                Directory.Delete(path, recursive: true);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (i == 4) return;
+                Thread.Sleep(40);
+            }
+        }
+    }
+
     [Fact]
     public async Task GitService_RunGitAsync_KillsProcessAndReturnsCleanlyOnCancellation()
     {
@@ -230,7 +248,7 @@ public sealed class BugFixesVerificationTests
         }
         finally
         {
-            if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+            TryDeleteDirectory(temp);
         }
     }
 
@@ -251,7 +269,7 @@ public sealed class BugFixesVerificationTests
         }
         finally
         {
-            if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+            TryDeleteDirectory(temp);
         }
     }
 
