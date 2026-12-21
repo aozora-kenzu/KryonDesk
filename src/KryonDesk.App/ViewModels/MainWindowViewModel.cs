@@ -125,6 +125,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private bool _isModelSearchOpen = true;
 
     // Diff Review state
+    private int _diffHighlightVersion;
     [ObservableProperty] private FileDiffRecord? _selectedDiffFile;
     public ObservableCollection<FileDiffRecord> SessionDiffFiles { get; } = [];
     public ObservableCollection<DiffLineViewModel> SelectedDiffLines { get; } = [];
@@ -470,28 +471,87 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     partial void OnSelectedDiffFileChanged(FileDiffRecord? value)
     {
+        var version = ++_diffHighlightVersion;
         SelectedDiffLines.Clear();
         if (value is null) return;
+
         var richLines = UnifiedDiffBuilder.BuildRichDiffLines(value);
-        foreach (var line in richLines)
+        var contextLines = new List<(int Index, string Text)>();
+        var items = new List<DiffLineViewModel>(richLines.Count);
+
+        for (var i = 0; i < richLines.Count; i++)
         {
-            List<KryonDesk.App.Controls.HighlightToken>? syntax = null;
+            var line = richLines[i];
             if (line.IsContextCodeLine && !string.IsNullOrEmpty(line.Text))
             {
-                syntax = KryonDesk.App.Controls.CodeSyntaxHighlighter.HighlightSingleLine(line.Text, value.RelativePath);
+                contextLines.Add((i, line.Text));
             }
 
-            SelectedDiffLines.Add(new DiffLineViewModel
+            items.Add(new DiffLineViewModel
             {
                 Prefix = line.Prefix,
                 Text = line.Text,
                 BackgroundHex = line.BackgroundHex,
                 ForegroundHex = line.ForegroundHex,
                 EmphasisBackgroundHex = line.EmphasisBackgroundHex,
-                Spans = line.Spans,
-                SyntaxTokens = syntax
+                Spans = line.Spans
             });
         }
+
+        foreach (var item in items)
+        {
+            SelectedDiffLines.Add(item);
+        }
+
+        if (contextLines.Count == 0) return;
+
+        var relativePath = value.RelativePath;
+        _ = Task.Run(() =>
+        {
+            var highlighted = new List<(int Index, List<KryonDesk.App.Controls.HighlightToken> Tokens)>(contextLines.Count);
+            foreach (var (idx, text) in contextLines)
+            {
+                if (Volatile.Read(ref _diffHighlightVersion) != version)
+                {
+                    return;
+                }
+
+                var tokens = KryonDesk.App.Controls.CodeSyntaxHighlighter.HighlightSingleLine(text, relativePath);
+                if (tokens is { Count: > 0 })
+                {
+                    highlighted.Add((idx, tokens));
+                }
+            }
+
+            if (highlighted.Count == 0 || Volatile.Read(ref _diffHighlightVersion) != version)
+            {
+                return;
+            }
+
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_diffHighlightVersion != version || !ReferenceEquals(SelectedDiffFile, value))
+                {
+                    return;
+                }
+
+                foreach (var (idx, tokens) in highlighted)
+                {
+                    if (idx < 0 || idx >= SelectedDiffLines.Count) continue;
+                    var existing = SelectedDiffLines[idx];
+                    SelectedDiffLines[idx] = new DiffLineViewModel
+                    {
+                        Prefix = existing.Prefix,
+                        Text = existing.Text,
+                        BackgroundHex = existing.BackgroundHex,
+                        ForegroundHex = existing.ForegroundHex,
+                        EmphasisBackgroundHex = existing.EmphasisBackgroundHex,
+                        Spans = existing.Spans,
+                        SyntaxTokens = tokens
+                    };
+                }
+            }, DispatcherPriority.Background);
+        });
     }
 
     partial void OnForceSmoothAnimationsChanged(bool value)
@@ -1889,6 +1949,44 @@ public sealed partial class MainWindowViewModel : ObservableObject
         liveTimer.Start();
 
         var workspaceRoot = targetConversation.WorktreePath ?? SelectedProject?.LocalPath ?? string.Empty;
+        var deltaBuffer = new StreamingDeltaBuffer();
+
+        void ApplyChunksOnUi(IReadOnlyList<(bool IsReasoning, string Delta)> chunks)
+        {
+            if (chunks.Count == 0) return;
+
+            foreach (var (isReasoning, chunkText) in chunks)
+            {
+                if (isReasoning)
+                {
+                    assistantVm.AppendStreamingReasoning(chunkText);
+                }
+                else
+                {
+                    assistantVm.AppendStreamingText(chunkText);
+                }
+            }
+
+            if (ReferenceEquals(_activeConversation, targetConversation))
+            {
+                ScrollToBottomRequested?.Invoke(false);
+            }
+        }
+
+        void DrainSmoothFrameOnUi()
+        {
+            if (!deltaBuffer.HasPending) return;
+            ApplyChunksOnUi(deltaBuffer.TakeAdaptiveFrame());
+        }
+
+        void FlushBufferedDeltasOnUi() => ApplyChunksOnUi(deltaBuffer.Drain());
+
+        // Pacer adaptif 60 FPS agar token streaming yang tiba terputus-putus tetap mengalir halus
+        var streamPacerTimer = new DispatcherTimer(
+            TimeSpan.FromMilliseconds(16),
+            DispatcherPriority.Render,
+            (_, _) => DrainSmoothFrameOnUi());
+        streamPacerTimer.Start();
 
         try
         {
@@ -1909,23 +2007,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 SystemPromptOverride = SystemPromptOverride,
                 MaxSteps = MaxAgentSteps,
                 SessionApprovedTools = _sessionApprovedTools,
-                OnTextDelta = delta => Dispatcher.UIThread.Post(() =>
-                {
-                    assistantVm.AppendStreamingText(delta);
-                    if (ReferenceEquals(_activeConversation, targetConversation)) ScrollToBottomRequested?.Invoke(false);
-                }),
-                OnReasoningDelta = delta => Dispatcher.UIThread.Post(() =>
-                {
-                    assistantVm.AppendStreamingReasoning(delta);
-                    if (ReferenceEquals(_activeConversation, targetConversation)) ScrollToBottomRequested?.Invoke(false);
-                }),
+                OnTextDelta = delta => deltaBuffer.AppendText(delta),
+                OnReasoningDelta = delta => deltaBuffer.AppendReasoning(delta),
                 OnStepUpdated = step => Dispatcher.UIThread.Post(() =>
                 {
+                    FlushBufferedDeltasOnUi();
                     assistantVm.UpsertStreamingStep(step);
                     if (ReferenceEquals(_activeConversation, targetConversation)) ScrollToBottomRequested?.Invoke(false);
                 }),
                 OnDiffRecorded = diff => Dispatcher.UIThread.Post(() =>
                 {
+                    FlushBufferedDeltasOnUi();
                     assistantVm.UpsertFileDiff(diff);
                     if (ReferenceEquals(_activeConversation, targetConversation))
                     {
@@ -1948,6 +2040,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
+                streamPacerTimer.Stop();
+                FlushBufferedDeltasOnUi();
                 assistantVm.DurationSeconds = completed.DurationSeconds;
                 assistantVm.FinishStreaming(assistantPlaceholder);
                 if (completed.Usage is not null && completed.Usage.TotalTokens > 0)
@@ -1972,6 +2066,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
+                streamPacerTimer.Stop();
+                FlushBufferedDeltasOnUi();
                 if (string.IsNullOrWhiteSpace(assistantVm.Content))
                 {
                     assistantVm.AppendStreamingText("_Generation cancelled._");
@@ -1984,6 +2080,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             _log.Error("Chat", "Turn execution failed", ex);
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
+                streamPacerTimer.Stop();
+                FlushBufferedDeltasOnUi();
                 assistantVm.AppendStreamingText($"\n\n> **Error:** {ex.Message}");
                 assistantVm.FinishStreaming(assistantPlaceholder);
                 ShowToast($"Error: {ex.Message}", "error");
@@ -1991,6 +2089,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         finally
         {
+            streamPacerTimer.Stop();
             liveTimer.Stop();
             liveSw.Stop();
             if (ReferenceEquals(_generationCts, turnCts))

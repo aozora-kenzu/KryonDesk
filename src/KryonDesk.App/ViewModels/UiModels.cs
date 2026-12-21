@@ -209,6 +209,7 @@ public sealed partial class AssistantSegmentViewModel : ObservableObject
     [ObservableProperty] private bool _isExpanded;
     [ObservableProperty] private bool _isReasoningExpanded;
     [ObservableProperty] private bool _isWorking;
+    [ObservableProperty] private bool _isStreaming;
     [ObservableProperty] private double _durationSeconds;
     [ObservableProperty] private string _liveActionText = "Working...";
 
@@ -619,10 +620,14 @@ public sealed partial class ChatMessageViewModel : ObservableObject
             Segments.Add(new AssistantSegmentViewModel(new AssistantSegment
             {
                 Kind = AssistantSegmentKind.Text
-            }));
+            })
+            {
+                IsStreaming = true
+            });
         }
 
         var textSeg = Segments[^1];
+        textSeg.IsStreaming = true;
         textSeg.Text += delta;
         textSeg.Model.Text = textSeg.Text;
         Content = string.Join("\n\n", Segments.Where(s => s.IsText && !string.IsNullOrWhiteSpace(s.Text)).Select(s => s.Text.Trim()));
@@ -697,6 +702,7 @@ public sealed partial class ChatMessageViewModel : ObservableObject
     {
         foreach (var seg in Segments)
         {
+            seg.IsStreaming = false;
             if (seg.IsWorking)
             {
                 if (seg.ActivityStopwatch is { } sw)
@@ -736,6 +742,15 @@ public sealed partial class ChatMessageViewModel : ObservableObject
 
     private AssistantSegmentViewModel EnsureActiveActivitySegment(string initialAction)
     {
+        // Tandai segmen teks sebelumnya selesai streaming agar syntax highlighting async segera berjalan
+        foreach (var s in Segments)
+        {
+            if (s.IsText && s.IsStreaming)
+            {
+                s.IsStreaming = false;
+            }
+        }
+
         if (Segments.LastOrDefault() is { IsActivity: true } lastAct)
         {
             if (!lastAct.IsWorking)

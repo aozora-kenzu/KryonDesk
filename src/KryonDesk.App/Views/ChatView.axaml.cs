@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
@@ -26,6 +27,9 @@ public sealed partial class ChatView : UserControl
     private bool _isAutoScrollPinned = true;
     private bool _isProgrammaticScroll;
     private bool _scrollToBottomQueued;
+    private double _lastProgrammaticTargetY;
+    private long _lastProgrammaticScrollTickMs;
+    private ScrollViewer? _chatScrollViewer;
     private MainWindowViewModel? _subscribedVm;
 
     public ChatView()
@@ -36,9 +40,27 @@ public sealed partial class ChatView : UserControl
         AddHandler(InputElement.KeyDownEvent, OnChatViewKeyDown, RoutingStrategies.Bubble);
         ComposerCard.AddHandler(DragDrop.DragOverEvent, OnComposerDragOver);
         ComposerCard.AddHandler(DragDrop.DropEvent, OnComposerDrop);
-        ChatScrollViewer.ScrollChanged += OnChatScrollChanged;
+        MessagesItemsControl.TemplateApplied += OnMessagesTemplateApplied;
         DataContextChanged += OnChatDataContextChanged;
         AttachVmSubscription();
+    }
+
+    private void OnMessagesTemplateApplied(object? sender, TemplateAppliedEventArgs e)
+    {
+        if (_chatScrollViewer is not null)
+        {
+            _chatScrollViewer.ScrollChanged -= OnChatScrollChanged;
+        }
+
+        _chatScrollViewer = e.NameScope.Find<ScrollViewer>("PART_ScrollViewer");
+        if (_chatScrollViewer is not null)
+        {
+            _chatScrollViewer.ScrollChanged += OnChatScrollChanged;
+            if (_isAutoScrollPinned)
+            {
+                OnScrollToBottomRequested(false);
+            }
+        }
     }
 
     private MainWindowViewModel? Vm => DataContext as MainWindowViewModel;
@@ -81,18 +103,24 @@ public sealed partial class ChatView : UserControl
             {
                 ScrollToBottomCore();
             }
-        }, DispatcherPriority.Background);
+        }, DispatcherPriority.Render);
     }
 
     private void ScrollToBottomCore()
     {
-        if (_isProgrammaticScroll) return;
+        if (_isProgrammaticScroll || _chatScrollViewer is not { } sv) return;
+        var targetY = Math.Max(0.0, sv.Extent.Height - sv.Viewport.Height);
+        if (Math.Abs(sv.Offset.Y - targetY) <= 0.5)
+        {
+            return;
+        }
+
         _isProgrammaticScroll = true;
         try
         {
-            var targetY = Math.Max(0.0, ChatScrollViewer.Extent.Height - ChatScrollViewer.Viewport.Height);
-            ChatScrollViewer.Offset = new Vector(ChatScrollViewer.Offset.X, targetY);
-            ChatScrollViewer.ScrollToEnd();
+            _lastProgrammaticTargetY = targetY;
+            _lastProgrammaticScrollTickMs = Environment.TickCount64;
+            sv.Offset = new Vector(sv.Offset.X, targetY);
         }
         finally
         {
@@ -532,7 +560,7 @@ public sealed partial class ChatView : UserControl
     private void OnScrollTopClick(object? sender, RoutedEventArgs e)
     {
         _isAutoScrollPinned = false;
-        ChatScrollViewer.ScrollToHome();
+        _chatScrollViewer?.ScrollToHome();
         UpdateScrollButtonsVisibility();
     }
 
@@ -545,12 +573,12 @@ public sealed partial class ChatView : UserControl
 
     private void OnChatScrollChanged(object? sender, ScrollChangedEventArgs e)
     {
-        if (_isProgrammaticScroll)
+        if (_isProgrammaticScroll || _chatScrollViewer is not { } sv)
         {
             return;
         }
 
-        var maxOffset = ChatScrollViewer.Extent.Height - ChatScrollViewer.Viewport.Height;
+        var maxOffset = sv.Extent.Height - sv.Viewport.Height;
         if (maxOffset <= 48.0)
         {
             _isAutoScrollPinned = true;
@@ -560,25 +588,34 @@ public sealed partial class ChatView : UserControl
             return;
         }
 
+        if (Math.Abs(e.ExtentDelta.Y) > 0.5 || Math.Abs(e.ViewportDelta.Y) > 0.5)
+        {
+            if (_isAutoScrollPinned)
+            {
+                // Sinkronkan offset langsung di siklus layout agar frame berikutnya tidak memantul 1 frame terlambat
+                ScrollToBottomCore();
+            }
+            return;
+        }
+
+        // Abaikan notifikasi scroll-down tertunda yang berasal dari auto-scroll programatik
+        if (e.OffsetDelta.Y > 0 &&
+            Environment.TickCount64 - _lastProgrammaticScrollTickMs <= 200 &&
+            Math.Abs(sv.Offset.Y - _lastProgrammaticTargetY) <= 4.0)
+        {
+            return;
+        }
+
         var (nextPinned, isManualScroll) = ChatScrollVisibilityHelper.UpdateAutoScrollPin(
             _isAutoScrollPinned,
-            ChatScrollViewer.Offset.Y,
-            ChatScrollViewer.Extent.Height,
-            ChatScrollViewer.Viewport.Height,
+            sv.Offset.Y,
+            sv.Extent.Height,
+            sv.Viewport.Height,
             e.OffsetDelta.Y,
             e.ExtentDelta.Y,
             e.ViewportDelta.Y);
 
         _isAutoScrollPinned = nextPinned;
-
-        if (Math.Abs(e.ExtentDelta.Y) > 0.5 || Math.Abs(e.ViewportDelta.Y) > 0.5)
-        {
-            if (_isAutoScrollPinned)
-            {
-                OnScrollToBottomRequested(force: false);
-            }
-            return;
-        }
 
         // Hanya tampilkan tombol saat user benar-benar melakukan scroll manual
         if (isManualScroll)
@@ -607,10 +644,11 @@ public sealed partial class ChatView : UserControl
 
     private void UpdateScrollButtonsVisibility()
     {
+        if (_chatScrollViewer is not { } sv) return;
         var (showUp, showDown) = ChatScrollVisibilityHelper.Compute(
-            ChatScrollViewer.Offset.Y,
-            ChatScrollViewer.Extent.Height,
-            ChatScrollViewer.Viewport.Height,
+            sv.Offset.Y,
+            sv.Extent.Height,
+            sv.Viewport.Height,
             _isScrollNavActive || _isPointerInScrollNav);
 
         ApplyScrollButtonState(ScrollUpButton, showUp, -6);

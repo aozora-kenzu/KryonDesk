@@ -562,20 +562,31 @@
                 </StackPanel>
               </DockPanel>
 
-              <ScrollViewer Grid.Row="2"
+              <ItemsControl Grid.Row="2"
                             IsVisible="{Binding HasSessionDiffs}"
-                            HorizontalScrollBarVisibility="Auto"
-                            VerticalScrollBarVisibility="Auto">
-                <ItemsControl ItemsSource="{Binding SelectedDiffLines}">
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate DataType="vm:DiffLineViewModel">
-                      <Border Background="{Binding BackgroundBrush}" Padding="8,1">
-                        <controls:DiffLineTextControl Line="{Binding}" FontSize="11.2" />
-                      </Border>
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-              </ScrollViewer>
+                            ItemsSource="{Binding SelectedDiffLines}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <VirtualizingStackPanel />
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.Template>
+                  <ControlTemplate>
+                    <ScrollViewer HorizontalScrollBarVisibility="Auto"
+                                  VerticalScrollBarVisibility="Auto">
+                      <ItemsPresenter Name="PART_ItemsPresenter"
+                                      ItemsPanel="{TemplateBinding ItemsPanel}" />
+                    </ScrollViewer>
+                  </ControlTemplate>
+                </ItemsControl.Template>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="vm:DiffLineViewModel">
+                    <Border Background="{Binding BackgroundBrush}" Padding="8,1">
+                      <controls:DiffLineTextControl Line="{Binding}" FontSize="11.2" />
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
             </Grid>
 
             <!-- LIVE LOGS TAB -->
@@ -586,16 +597,28 @@
                 </Button>
                 <TextBlock Text="Redacted Runtime Logs" FontSize="11.5" Foreground="#9a9aa6" VerticalAlignment="Center" />
               </DockPanel>
-              <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
-                <ItemsControl ItemsSource="{Binding LiveLogs}">
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate DataType="models:AppLogEntry">
-                      <SelectableTextBlock FontSize="10.8" Foreground="#a1a1aa" TextWrapping="Wrap" Margin="0,0,0,3"
-                                           Text="{Binding Message, StringFormat='• {0}'}" />
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-              </ScrollViewer>
+              <ItemsControl Grid.Row="1" ItemsSource="{Binding LiveLogs}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <VirtualizingStackPanel />
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.Template>
+                  <ControlTemplate>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled">
+                      <ItemsPresenter Name="PART_ItemsPresenter"
+                                      ItemsPanel="{TemplateBinding ItemsPanel}" />
+                    </ScrollViewer>
+                  </ControlTemplate>
+                </ItemsControl.Template>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="models:AppLogEntry">
+                    <SelectableTextBlock FontSize="10.8" Foreground="#a1a1aa" TextWrapping="Wrap" Margin="0,0,0,3"
+                                         Text="{Binding Message, StringFormat='• {0}'}" />
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
             </Grid>
           </Grid>
         </Border>

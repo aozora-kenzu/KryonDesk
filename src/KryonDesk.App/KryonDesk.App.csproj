@@ -13,9 +13,9 @@
     <AssemblyName>KryonDesk</AssemblyName>
     <RootNamespace>KryonDesk.App</RootNamespace>
     <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
-    <Version>1.0.3</Version>
-    <AssemblyVersion>1.0.3.0</AssemblyVersion>
-    <FileVersion>1.0.3.0</FileVersion>
+    <Version>1.0.4</Version>
+    <AssemblyVersion>1.0.4.0</AssemblyVersion>
+    <FileVersion>1.0.4.0</FileVersion>
     <Authors>Aozora Kenzu</Authors>
     <Company>AKZ Team</Company>
     <Product>KryonDesk</Product>
@@ -30,6 +30,7 @@
 
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.2.1" />
+    <PackageReference Include="Avalonia.AvaloniaEdit" Version="12.0.0" />
     <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.1" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />

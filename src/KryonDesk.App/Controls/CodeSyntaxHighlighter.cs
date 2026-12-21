@@ -1,3 +1,6 @@
+using System.Collections.Concurrent;
+using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using TextMateSharp.Grammars;
 using TextMateSharp.Registry;
 using TextMateSharp.Themes;
@@ -10,7 +13,19 @@ public sealed record HighlightToken(string Text, string? ColorHex, bool IsBold, 
 public static class CodeSyntaxHighlighter
 {
     private const int MaxHighlightChars = 60_000;
+    private const int MaxCacheEntries = 128;
+    private const int MaxTokenizedLineLength = 4_000;
+    private static readonly TimeSpan LineTokenizeTimeout = TimeSpan.FromMilliseconds(35);
+
+    private readonly record struct HighlightCacheKey(string Extension, string Code);
+
     private static readonly object SyncLock = new();
+    private static readonly object CacheLock = new();
+    private static readonly ConcurrentDictionary<string, IBrush> BrushCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, IGrammar?> GrammarCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<HighlightCacheKey, LinkedListNode<(HighlightCacheKey Key, List<List<HighlightToken>> Value)>> HighlightCache = new();
+    private static readonly LinkedList<(HighlightCacheKey Key, List<List<HighlightToken>> Value)> HighlightLru = new();
+
     private static RegistryOptions? _options;
     private static Registry? _registry;
     private static Theme? _theme;
@@ -82,6 +97,86 @@ public static class CodeSyntaxHighlighter
         ["patch"] = ".diff"
     };
 
+    public static IBrush GetCachedBrush(string? hex, IBrush fallback)
+    {
+        if (string.IsNullOrWhiteSpace(hex))
+        {
+            return fallback;
+        }
+
+        if (BrushCache.TryGetValue(hex, out var cached))
+        {
+            return cached;
+        }
+
+        try
+        {
+            var brush = new ImmutableSolidColorBrush(Color.Parse(hex));
+            BrushCache.TryAdd(hex, brush);
+            return brush;
+        }
+        catch
+        {
+            return fallback;
+        }
+    }
+
+    public static bool TryGetCachedHighlight(
+        string? code,
+        string? languageOrPath,
+        out List<List<HighlightToken>>? result)
+    {
+        result = null;
+        if (string.IsNullOrEmpty(code) || code.Length > MaxHighlightChars || string.IsNullOrWhiteSpace(languageOrPath))
+        {
+            return false;
+        }
+
+        var ext = NormalizeExtension(languageOrPath);
+        if (string.IsNullOrEmpty(ext))
+        {
+            return false;
+        }
+
+        var key = new HighlightCacheKey(ext, code);
+        lock (CacheLock)
+        {
+            if (HighlightCache.TryGetValue(key, out var node))
+            {
+                HighlightLru.Remove(node);
+                HighlightLru.AddFirst(node);
+                result = node.Value.Value;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static void StoreCachedHighlight(HighlightCacheKey key, List<List<HighlightToken>> value)
+    {
+        lock (CacheLock)
+        {
+            if (HighlightCache.TryGetValue(key, out var existing))
+            {
+                HighlightLru.Remove(existing);
+                existing.Value = (key, value);
+                HighlightLru.AddFirst(existing);
+                return;
+            }
+
+            var node = new LinkedListNode<(HighlightCacheKey Key, List<List<HighlightToken>> Value)>((key, value));
+            HighlightLru.AddFirst(node);
+            HighlightCache[key] = node;
+
+            while (HighlightCache.Count > MaxCacheEntries && HighlightLru.Last is { } oldest)
+            {
+                HighlightLru.RemoveLast();
+                HighlightCache.Remove(oldest.Value.Key);
+            }
+        }
+    }
+
     public static List<List<HighlightToken>>? HighlightCode(string? code, string? languageOrPath)
     {
         if (string.IsNullOrEmpty(code) || code.Length > MaxHighlightChars || string.IsNullOrWhiteSpace(languageOrPath))
@@ -95,6 +190,19 @@ public static class CodeSyntaxHighlighter
             return null;
         }
 
+        // Cek cache LRU tanpa mengunci SyncLock agar UI thread tidak pernah tertahan oleh tokenisasi background
+        var cacheKey = new HighlightCacheKey(ext, code);
+        lock (CacheLock)
+        {
+            if (HighlightCache.TryGetValue(cacheKey, out var cachedNode))
+            {
+                HighlightLru.Remove(cachedNode);
+                HighlightLru.AddFirst(cachedNode);
+                return cachedNode.Value.Value;
+            }
+        }
+
+        List<List<HighlightToken>>? result;
         lock (SyncLock)
         {
             if (!EnsureInitialized())
@@ -110,19 +218,31 @@ public static class CodeSyntaxHighlighter
                     return null;
                 }
 
-                var grammar = _registry!.LoadGrammar(scope);
+                if (!GrammarCache.TryGetValue(scope, out var grammar))
+                {
+                    grammar = _registry!.LoadGrammar(scope);
+                    GrammarCache[scope] = grammar;
+                }
+
                 if (grammar is null)
                 {
                     return null;
                 }
 
                 var lines = code.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
-                var result = new List<List<HighlightToken>>(lines.Length);
+                result = new List<List<HighlightToken>>(lines.Length);
                 IStateStack? ruleStack = null;
 
                 foreach (var line in lines)
                 {
-                    var tokenized = grammar.TokenizeLine(line, ruleStack, TimeSpan.FromMilliseconds(200));
+                    // Guard baris minified yang sangat panjang agar regex TextMate tidak memicu timeout/stutter
+                    if (line.Length > MaxTokenizedLineLength)
+                    {
+                        result.Add([new HighlightToken(line, null, false, false)]);
+                        continue;
+                    }
+
+                    var tokenized = grammar.TokenizeLine(line, ruleStack, LineTokenizeTimeout);
                     ruleStack = tokenized.RuleStack;
                     var row = new List<HighlightToken>(tokenized.Tokens.Length);
 
@@ -143,8 +263,8 @@ public static class CodeSyntaxHighlighter
                             {
                                 hex = _theme.GetColor(rule.foreground);
                             }
-                            if ((rule.fontStyle & FontStyle.Bold) != 0) isBold = true;
-                            if ((rule.fontStyle & FontStyle.Italic) != 0) isItalic = true;
+                            if ((rule.fontStyle & TextMateSharp.Themes.FontStyle.Bold) != 0) isBold = true;
+                            if ((rule.fontStyle & TextMateSharp.Themes.FontStyle.Italic) != 0) isItalic = true;
                         }
 
                         if (row.Count > 0 &&
@@ -162,14 +282,19 @@ public static class CodeSyntaxHighlighter
 
                     result.Add(row);
                 }
-
-                return result;
             }
             catch
             {
                 return null;
             }
         }
+
+        if (result.Count > 0)
+        {
+            StoreCachedHighlight(cacheKey, result);
+        }
+
+        return result;
     }
 
     public static List<HighlightToken>? HighlightSingleLine(string? line, string? languageOrPath)

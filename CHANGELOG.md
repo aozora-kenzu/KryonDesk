@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.4] - 2026-12-21
+Smooth 60 FPS streaming pacer, AvaloniaEdit code blocks, virtualization & zero UI freeze.
+
+### Added
+- **`Avalonia.AvaloniaEdit 12.0.0` Code Block Viewer (`CodeBlockEditorControl`):** Read-only OLED dark code blocks (`#0d0d10`, `IoskeleyMono`, line numbers, smart `640px` height cap for `>42` lines) with `O(1)` incremental `Document.Insert` appends during streaming and viewport-virtualized syntax coloring driven by background `TextMateSharp 3.0.2`.
+- **60 FPS Adaptive Smooth Stream Pacer (`StreamingDeltaBuffer.TakeAdaptiveFrame`):** Thread-safe delta coalescing and frame-paced draining (`16ms` render-aligned timer) with UTF-16 surrogate pair safety to eliminate choppy stop-and-go token pauses while catching up instantly on large bursts and turn barriers.
+- **`VirtualizingStackPanel` Virtualization:** Enabled true viewport virtualization (with internal `ScrollViewer` templates) for Chat Messages (`ChatView`), Review Diff lines (`SelectedDiffLines`), and Live Logs (`LiveLogs`).
+
+### Changed
+- **Incremental In-Place Markdown Updates:** `MarkdownView` now diffs root blocks structurally (`BlocksEqual`) and updates growing code blocks, paragraphs, and headings in-place instead of clearing `_root.Children`, preserving layout stability and horizontal scroll positions during streaming.
+- **Non-Blocking Syntax Highlighting & Caching:** `CodeSyntaxHighlighter` caches loaded `IGrammar` instances, frozen `ImmutableSolidColorBrush` instances, and bounded LRU highlight results (`128` entries under a separate `CacheLock`), enforces a `35ms` per-line timeout and `4,000`-char minified-line guard, and runs highlighting asynchronously off the UI thread for both Markdown code blocks and `Review Diff` context lines.
+
+### Fixed
+- **Eliminated UI Thread Freeze on Heavy Code Blocks:** Streaming long PHP/HTML/TypeScript code blocks no longer freezes or triggers Windows "Not Responding".
+- **Eliminated Streaming Scroll Jitter & Spurious Scroll-Up Button:** Synchronized sticky auto-scroll in `ChatView` (`DispatcherPriority.Render` and immediate layout-cycle offset sync, removed duplicate `ScrollToEnd()`) and filtered delayed programmatic scroll-down notifications so the floating `↑` button only appears on manual scrolling.
+
 ## [1.0.3] - 2026-12-21
 7 core libraries, 3-level Projects tree, slim scrollbars & timeline polish.
 

@@ -34,10 +34,10 @@ public sealed class DiffLineTextControl : SelectableTextBlock
         }
 
         var inlines = Inlines ??= [];
-        var baseFg = SolidColorBrush.Parse(line.ForegroundHex);
+        var baseFg = CodeSyntaxHighlighter.GetCachedBrush(line.ForegroundHex, Brushes.LightGray);
         var emphBg = line.EmphasisBackgroundHex == "Transparent"
             ? null
-            : SolidColorBrush.Parse(line.EmphasisBackgroundHex);
+            : CodeSyntaxHighlighter.GetCachedBrush(line.EmphasisBackgroundHex, Brushes.Transparent);
 
         if (!string.IsNullOrEmpty(line.Prefix))
         {
@@ -48,7 +48,7 @@ public sealed class DiffLineTextControl : SelectableTextBlock
         {
             foreach (var tok in line.SyntaxTokens)
             {
-                var fg = !string.IsNullOrWhiteSpace(tok.ColorHex) ? TryParseBrush(tok.ColorHex, baseFg) : baseFg;
+                var fg = CodeSyntaxHighlighter.GetCachedBrush(tok.ColorHex, baseFg);
                 inlines.Add(new Run(tok.Text)
                 {
                     Foreground = fg,
@@ -73,11 +73,5 @@ public sealed class DiffLineTextControl : SelectableTextBlock
         }
 
         inlines.Add(new Run(line.Text) { Foreground = baseFg });
-    }
-
-    private static IBrush TryParseBrush(string hex, IBrush fallback)
-    {
-        try { return SolidColorBrush.Parse(hex); }
-        catch { return fallback; }
     }
 }

@@ -149,8 +149,8 @@ public sealed class SecurityAndStorageTests
     [Fact]
     public void GitHubUpdateService_CurrentVersion_MatchesAssemblyVersionAndStripsMetadata()
     {
-        Assert.Equal("1.0.3", GitHubUpdateService.CurrentVersion);
-        Assert.Equal("1.0.3", GitHubUpdateService.ExtractCleanVersion("v1.0.3+abc1234"));
+        Assert.Equal("1.0.4", GitHubUpdateService.CurrentVersion);
+        Assert.Equal("1.0.4", GitHubUpdateService.ExtractCleanVersion("v1.0.4+abc1234"));
     }
 
     [Fact]

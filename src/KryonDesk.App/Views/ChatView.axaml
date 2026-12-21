@@ -54,14 +54,28 @@
         </StackPanel>
       </Grid>
 
-      <!-- ACTIVE CONVERSATION (Identik dengan screenshot 7-8) -->
+      <!-- ACTIVE CONVERSATION (Tervirtualisasi via VirtualizingStackPanel) -->
       <Grid Grid.Row="0" IsVisible="{Binding !ShowEmptyState}" ClipToBounds="True">
-        <ScrollViewer x:Name="ChatScrollViewer"
-                      VerticalScrollBarVisibility="Auto"
-                      HorizontalScrollBarVisibility="Disabled"
-                      Padding="0,18,0,28">
-          <ItemsControl ItemsSource="{Binding Messages}" MaxWidth="820" Margin="32,0">
-            <ItemsControl.ItemTemplate>
+        <ItemsControl x:Name="MessagesItemsControl" ItemsSource="{Binding Messages}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <VirtualizingStackPanel />
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.Template>
+            <ControlTemplate>
+              <ScrollViewer x:Name="PART_ScrollViewer"
+                            VerticalScrollBarVisibility="Auto"
+                            HorizontalScrollBarVisibility="Disabled"
+                            Padding="0,18,0,28">
+                <ItemsPresenter Name="PART_ItemsPresenter"
+                                ItemsPanel="{TemplateBinding ItemsPanel}"
+                                MaxWidth="820"
+                                Margin="32,0" />
+              </ScrollViewer>
+            </ControlTemplate>
+          </ItemsControl.Template>
+          <ItemsControl.ItemTemplate>
               <DataTemplate DataType="vm:ChatMessageViewModel">
                 <Grid Margin="0,0,0,22">
 
@@ -253,7 +267,7 @@
                             </StackPanel>
 
                             <!-- TEXT SEGMENT: Rich Markdown narration/reply -->
-                            <controls:MarkdownView IsVisible="{Binding IsText}" Source="{Binding Text}" Margin="2,2,0,0" />
+                            <controls:MarkdownView IsVisible="{Binding IsText}" Source="{Binding Text}" IsStreaming="{Binding IsStreaming}" Margin="2,2,0,0" />
 
                           </StackPanel>
                         </DataTemplate>
@@ -366,8 +380,7 @@
                 </Grid>
               </DataTemplate>
             </ItemsControl.ItemTemplate>
-          </ItemsControl>
-        </ScrollViewer>
+        </ItemsControl>
 
         <!-- Floating Scroll-to-Top button (di atas, fade & slide halus) -->
         <Button x:Name="ScrollUpButton"
