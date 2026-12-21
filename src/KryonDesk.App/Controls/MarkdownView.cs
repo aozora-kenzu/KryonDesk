@@ -21,7 +21,7 @@ public sealed class MarkdownView : UserControl
         set => SetValue(SourceProperty, value);
     }
 
-    private readonly StackPanel _root = new() { Spacing = 8 };
+    private readonly StackPanel _root = new() { Spacing = 10 };
 
     static MarkdownView()
     {
@@ -189,10 +189,10 @@ public sealed class MarkdownView : UserControl
         var inlines = tb.Inlines!;
         var baseColor = new SolidColorBrush(Color.Parse(baseColorHex));
         var boldColor = new SolidColorBrush(Color.Parse("#f3f4f6"));
-        var codeBg = new SolidColorBrush(Color.Parse("#1b1b22"));
+        var codeBg = new SolidColorBrush(Color.Parse("#16161e"));
         var codeFg = new SolidColorBrush(Color.Parse("#93c5fd"));
-        var fileBg = new SolidColorBrush(Color.Parse("#181822"));
-        var fileFg = new SolidColorBrush(Color.Parse("#60a5fa"));
+        var fileBg = new SolidColorBrush(Color.Parse("#15151e"));
+        var fileFg = new SolidColorBrush(Color.Parse("#7dd3fc"));
         var linkFg = new SolidColorBrush(Color.Parse("#60a5fa"));
 
         foreach (var part in parts)
@@ -289,22 +289,61 @@ public sealed class MarkdownView : UserControl
             VerticalAlignment = VerticalAlignment.Center
         });
 
+        var defaultCodeFg = new SolidColorBrush(Color.Parse("#e5e7eb"));
+        var codeBlockText = new SelectableTextBlock
+        {
+            FontFamily = mono,
+            FontSize = 12,
+            Foreground = defaultCodeFg
+        };
+
+        var highlighted = CodeSyntaxHighlighter.HighlightCode(block.Text, block.Language);
+        if (highlighted is not null && highlighted.Count > 0)
+        {
+            var inlines = codeBlockText.Inlines ??= [];
+            for (var rowIdx = 0; rowIdx < highlighted.Count; rowIdx++)
+            {
+                if (rowIdx > 0)
+                {
+                    inlines.Add(new LineBreak());
+                }
+
+                var row = highlighted[rowIdx];
+                foreach (var tok in row)
+                {
+                    IBrush fg = defaultCodeFg;
+                    if (!string.IsNullOrWhiteSpace(tok.ColorHex))
+                    {
+                        try { fg = SolidColorBrush.Parse(tok.ColorHex); }
+                        catch { fg = defaultCodeFg; }
+                    }
+
+                    inlines.Add(new Run(tok.Text)
+                    {
+                        Foreground = fg,
+                        FontWeight = tok.IsBold ? FontWeight.SemiBold : FontWeight.Normal,
+                        FontStyle = tok.IsItalic ? FontStyle.Italic : FontStyle.Normal
+                    });
+                }
+            }
+        }
+        else
+        {
+            codeBlockText.Text = block.Text;
+        }
+
         var body = new ScrollViewer
         {
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Padding = new Thickness(12, 10),
-            Content = new SelectableTextBlock
-            {
-                Text = block.Text,
-                FontFamily = mono,
-                FontSize = 12,
-                Foreground = new SolidColorBrush(Color.Parse("#e5e7eb"))
-            }
+            AllowAutoHide = false,
+            Padding = new Thickness(12, 10, 12, 10),
+            Content = codeBlockText
         };
 
         return new Border
         {
+            Margin = new Thickness(0, 2, 0, 2),
             Background = new SolidColorBrush(Color.Parse("#0d0d10")),
             BorderBrush = new SolidColorBrush(Color.Parse("#24242a")),
             BorderThickness = new Thickness(1),
@@ -374,6 +413,7 @@ public sealed class MarkdownView : UserControl
         {
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            AllowAutoHide = false,
             Content = grid
         };
 

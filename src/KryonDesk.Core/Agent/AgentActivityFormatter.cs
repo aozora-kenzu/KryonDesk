@@ -120,9 +120,146 @@ public static partial class AgentActivityFormatter
         return normalized;
     }
 
-    public static string CleanStepSummary(string rawTitle, AgentStepKind kind)
+    // Format durasi manusiawi (contoh: 5.9s, 1m, 4m 5s)
+    public static string FormatDuration(double seconds)
+    {
+        if (seconds < 60.0)
+        {
+            return $"{(seconds <= 0 ? 0.1 : seconds):0.#}s";
+        }
+
+        var total = (int)Math.Round(seconds);
+        var mins = total / 60;
+        var secs = total % 60;
+        return secs == 0 ? $"{mins}m" : $"{mins}m {secs}s";
+    }
+
+    public static string ExtractPathFromInput(string? rawInputJson)
+    {
+        if (string.IsNullOrWhiteSpace(rawInputJson))
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(rawInputJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return string.Empty;
+            }
+
+            foreach (var propName in new[] { "path", "file_path", "filePath", "target_path", "file" })
+            {
+                if (doc.RootElement.TryGetProperty(propName, out var el) && el.ValueKind == JsonValueKind.String)
+                {
+                    var val = el.GetString()?.Trim();
+                    if (!string.IsNullOrWhiteSpace(val))
+                    {
+                        return val.Replace('\\', '/');
+                    }
+                }
+            }
+        }
+        catch
+        {
+        }
+
+        return string.Empty;
+    }
+
+    public static string SummarizeCommand(string rawCommand)
+    {
+        var cmd = (rawCommand ?? string.Empty).Replace('\r', ' ').Replace('\n', ' ').Trim();
+        while (cmd.Contains("  ", StringComparison.Ordinal))
+        {
+            cmd = cmd.Replace("  ", " ", StringComparison.Ordinal);
+        }
+
+        if (string.IsNullOrWhiteSpace(cmd))
+        {
+            return "Ran command";
+        }
+
+        // Hapus prefix Set-Location agar ringkasan fokus ke perintah utama
+        var semiIdx = cmd.IndexOf(';');
+        if (cmd.StartsWith("Set-Location ", StringComparison.OrdinalIgnoreCase) && semiIdx >= 0 && semiIdx + 1 < cmd.Length)
+        {
+            cmd = cmd[(semiIdx + 1)..].Trim();
+        }
+
+        var lower = cmd.ToLowerInvariant();
+        if (lower.Contains("git ") && lower.Contains(" diff")) return "Checked git diff";
+        if (lower.Contains("git ") && lower.Contains(" status")) return "Checked git status";
+        if (lower.Contains("git ") && lower.Contains(" log")) return "Checked git log";
+        if (lower.Contains("git ") && lower.Contains(" branch")) return "Checked git branches";
+        if (lower.StartsWith("dotnet test", StringComparison.Ordinal)) return "Ran dotnet test";
+        if (lower.StartsWith("dotnet build", StringComparison.Ordinal)) return "Ran dotnet build";
+        if (lower.StartsWith("dotnet restore", StringComparison.Ordinal)) return "Ran dotnet restore";
+        if (lower.StartsWith("dotnet publish", StringComparison.Ordinal)) return "Ran dotnet publish";
+        if (lower.StartsWith("get-content", StringComparison.Ordinal)) return "Read file via PowerShell";
+        if (lower.StartsWith("get-childitem", StringComparison.Ordinal)) return "Listed workspace files";
+        if (lower.StartsWith("select-string", StringComparison.Ordinal)) return "Searched text via PowerShell";
+        if (lower.StartsWith("go test", StringComparison.Ordinal)) return "Ran go test";
+        if (lower.StartsWith("npm test", StringComparison.Ordinal)) return "Ran npm test";
+        if (lower.StartsWith("npm run build", StringComparison.Ordinal)) return "Ran npm run build";
+
+        return cmd.Length > 64 ? cmd[..61].TrimEnd() + "..." : cmd;
+    }
+
+    public static string CleanStepSummary(string rawTitle, AgentStepKind kind, string? rawInputJson = null)
     {
         var trimmed = (rawTitle ?? string.Empty).Trim();
+        var inputPath = ExtractPathFromInput(rawInputJson);
+
+        if (kind is AgentStepKind.Read or AgentStepKind.Edit)
+        {
+            var verb = kind == AgentStepKind.Edit
+                ? (trimmed.StartsWith("Created", StringComparison.OrdinalIgnoreCase) ? "Created" : "Edited")
+                : (trimmed.StartsWith("Analyzed", StringComparison.OrdinalIgnoreCase) ? "Analyzed" : "Viewing");
+
+            if (!string.IsNullOrWhiteSpace(inputPath))
+            {
+                var inputFileName = Path.GetFileName(inputPath.TrimEnd('/'));
+                if (!string.IsNullOrWhiteSpace(inputFileName))
+                {
+                    return $"{verb} {inputFileName}";
+                }
+            }
+
+            foreach (var knownVerb in new[] { "Viewing ", "Reading ", "Analyzed ", "Editing ", "Edited ", "Writing ", "Created ", "Inspecting " })
+            {
+                if (trimmed.StartsWith(knownVerb, StringComparison.OrdinalIgnoreCase))
+                {
+                    var rest = trimmed[knownVerb.Length..].Trim().Trim('"', '\'');
+                    if (rest.Contains('\\') || rest.Contains('/'))
+                    {
+                        var normRest = rest.Replace('\\', '/');
+                        var fileName = Path.GetFileName(normRest.TrimEnd('/'));
+                        if (!string.IsNullOrWhiteSpace(fileName))
+                        {
+                            return $"{verb} {fileName}";
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+
+        if (kind is AgentStepKind.Git or AgentStepKind.Command && !string.IsNullOrWhiteSpace(trimmed))
+        {
+            if (trimmed.Contains("git ", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.StartsWith("Get-Content", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.StartsWith("Get-ChildItem", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.StartsWith("Select-String", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.StartsWith("Set-Location", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.StartsWith("dotnet ", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.Length > 72)
+            {
+                return SummarizeCommand(trimmed);
+            }
+        }
+
         if (string.IsNullOrWhiteSpace(trimmed))
         {
             return kind switch
@@ -136,20 +273,7 @@ public static partial class AgentActivityFormatter
             };
         }
 
-        // Bersihkan prefix path panjang/terpotong seperti "Viewing ...ckUI\www\apps_build\MeNote\frontend\src\App.tsx"
-        foreach (var verb in new[] { "Viewing ", "Reading ", "Editing ", "Writing ", "Inspecting " })
-        {
-            if (trimmed.StartsWith(verb, StringComparison.OrdinalIgnoreCase))
-            {
-                var rest = trimmed[verb.Length..].Trim();
-                if (rest.Contains('\\') || rest.Contains('/'))
-                {
-                    return verb + ShortenPathForDisplay(rest);
-                }
-            }
-        }
-
-        return trimmed.Length > 92 ? trimmed[..89].TrimEnd() + "..." : trimmed;
+        return trimmed.Length > 72 ? trimmed[..69].TrimEnd() + "..." : trimmed;
     }
 
     public static (string FormattedDetails, string LineRange) FormatToolDetails(

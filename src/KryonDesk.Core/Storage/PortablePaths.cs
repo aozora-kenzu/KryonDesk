@@ -21,6 +21,7 @@ public sealed class PortablePaths
     public string PluginsFile => Path.Combine(DataDirectory, "plugins.json");
     public string UsageFile => Path.Combine(DataDirectory, "usage.json");
     public string WindowStateFile => Path.Combine(DataDirectory, "window-state.json");
+    public string SearchIndexFile => Path.Combine(DataDirectory, "search-index.db");
 
     public PortablePaths(string? baseDirectoryOverride = null)
     {

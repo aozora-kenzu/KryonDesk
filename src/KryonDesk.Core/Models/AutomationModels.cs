@@ -6,6 +6,7 @@ public sealed class AutomationTask
     public string Id { get; set; } = Guid.NewGuid().ToString("N")[..10];
     public string Name { get; set; } = string.Empty;
     public string ScheduleExpression { get; set; } = "Every 60 min";
+    public string CronExpression { get; set; } = string.Empty;
     public int IntervalMinutes { get; set; } = 60;
     public string? ProjectId { get; set; }
     public string? ProviderId { get; set; }

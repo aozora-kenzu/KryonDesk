@@ -19,8 +19,8 @@ public sealed class ToolExecutionOutcome
     public string LineRange { get; set; } = string.Empty;
 }
 
-// Kumpulan built-in agent tools lokal maupun remote via SSH
-public sealed class WorkspaceTools
+// Kumpulan built-in agent tools lokal maupun remote via SSH.NET (SFTP + pool persisten) / fallback ssh.exe
+public sealed class WorkspaceTools : IDisposable
 {
     private static readonly HashSet<string> IgnoredDirs = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -28,10 +28,35 @@ public sealed class WorkspaceTools
     };
 
     private readonly SecretRedactor _redactor;
+    private readonly ISshSessionClient _sshPool;
+    private readonly bool _ownsPool;
 
-    public WorkspaceTools(SecretRedactor redactor)
+    public WorkspaceTools(SecretRedactor redactor, SshSessionPool? sshPool = null)
+        : this(redactor, (ISshSessionClient?)sshPool)
+    {
+    }
+
+    internal WorkspaceTools(SecretRedactor redactor, ISshSessionClient? sshPool)
     {
         _redactor = redactor;
+        if (sshPool is null)
+        {
+            _sshPool = new SshSessionPool();
+            _ownsPool = true;
+        }
+        else
+        {
+            _sshPool = sshPool;
+            _ownsPool = false;
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_ownsPool)
+        {
+            _sshPool.Dispose();
+        }
     }
 
     public static List<AiToolSpec> GetToolSpecs() =>
@@ -97,6 +122,61 @@ public sealed class WorkspaceTools
         JsonObject args;
         try { args = JsonNode.Parse(string.IsNullOrWhiteSpace(argumentsJson) ? "{}" : argumentsJson)?.AsObject() ?? new JsonObject(); }
         catch { args = new JsonObject(); }
+
+        if (hostMode == HostMode.Ssh)
+        {
+            if (sshHost is null || string.IsNullOrWhiteSpace(sshHost.Host))
+            {
+                return new ToolExecutionOutcome
+                {
+                    IsError = true,
+                    Summary = "No SSH host configured",
+                    Output = "SSH host mode is active, but no SSH host is configured."
+                };
+            }
+
+            var hostLabel = string.IsNullOrWhiteSpace(sshHost.Name) ? sshHost.Host : sshHost.Name;
+            switch (toolName.ToLowerInvariant())
+            {
+                case "read_file":
+                    return await ExecuteRemoteReadFileAsync(args, sshHost, cancellationToken)
+                           ?? RemoteSftpUnavailableOutcome(AgentStepKind.Read, hostLabel);
+                case "write_file":
+                    return await ExecuteRemoteWriteFileAsync(args, sshHost, cancellationToken)
+                           ?? RemoteSftpUnavailableOutcome(AgentStepKind.Edit, hostLabel);
+                case "edit_file":
+                    return await ExecuteRemoteEditFileAsync(args, sshHost, cancellationToken)
+                           ?? RemoteSftpUnavailableOutcome(AgentStepKind.Edit, hostLabel);
+                case "list_directory":
+                    return await ExecuteRemoteListDirectoryAsync(args, sshHost, cancellationToken)
+                           ?? RemoteSftpUnavailableOutcome(AgentStepKind.Search, hostLabel);
+                case "search_files":
+                    return new ToolExecutionOutcome
+                    {
+                        IsError = true,
+                        StepKind = AgentStepKind.Search,
+                        Summary = "search_files unavailable on SSH",
+                        Output = "Built-in search_files is only available on local workspaces. Use run_command (e.g. grep/rg) on SSH hosts."
+                    };
+                case "git_status":
+                    return await ExecuteRemoteGitCommandAsync(sshHost, "git status --short --branch", "Checked remote git status", cancellationToken);
+                case "git_diff":
+                    var rawDiffPath = GetString(args, "path");
+                    var diffCmd = string.IsNullOrWhiteSpace(rawDiffPath)
+                        ? "git diff --stat"
+                        : $"git diff -- {QuotePosixSingle(rawDiffPath.Trim())}";
+                    return await ExecuteRemoteGitCommandAsync(sshHost, diffCmd, "Inspected remote git diff", cancellationToken);
+                case "run_command":
+                    return await ExecuteCommandAsync(args, workspaceRoot, hostMode, sshHost, cancellationToken);
+                default:
+                    return new ToolExecutionOutcome
+                    {
+                        IsError = true,
+                        Output = $"Unknown built-in tool: {toolName}",
+                        Summary = $"Unknown tool {toolName}"
+                    };
+            }
+        }
 
         return toolName.ToLowerInvariant() switch
         {
@@ -343,6 +423,156 @@ public sealed class WorkspaceTools
         return await ExecuteGitAsync($"diff -- \"{rel}\"", root, AgentStepKind.Git, "Inspected git diff", cancellationToken);
     }
 
+    private static ToolExecutionOutcome RemoteSftpUnavailableOutcome(AgentStepKind kind, string hostLabel)
+        => new()
+        {
+            IsError = true,
+            StepKind = kind,
+            Summary = "SFTP unavailable",
+            Output = $"SFTP connection to SSH host '{hostLabel}' failed (unable to authenticate or connect). Check SSH key settings or use run_command."
+        };
+
+    private async Task<ToolExecutionOutcome> ExecuteRemoteGitCommandAsync(
+        SshHostConfig host,
+        string command,
+        string summary,
+        CancellationToken ct)
+    {
+        var gitArgs = new JsonObject { ["command"] = command };
+        var res = await ExecuteCommandAsync(gitArgs, string.Empty, HostMode.Ssh, host, ct);
+        res.StepKind = AgentStepKind.Git;
+        if (!res.IsError)
+        {
+            res.Summary = summary;
+        }
+        return res;
+    }
+
+    private async Task<ToolExecutionOutcome?> ExecuteRemoteReadFileAsync(JsonObject args, SshHostConfig host, CancellationToken ct)
+    {
+        var rawPath = GetString(args, "path");
+        var (handled, exists, content, err) = await _sshPool.TryReadFileAsync(host, rawPath, ct);
+        if (!handled) return null;
+        if (!string.IsNullOrEmpty(err))
+        {
+            return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Read, TargetPath = rawPath, Summary = $"Read failed {rawPath}", Output = _redactor.Redact(err) };
+        }
+        if (!exists)
+        {
+            return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Read, TargetPath = rawPath, Summary = $"Missing {rawPath}", Output = $"Remote file not found: {rawPath}" };
+        }
+
+        var lines = content.Replace("\r\n", "\n").Split('\n');
+        var start = Math.Max(1, GetInt(args, "start_line", 1));
+        var end = GetInt(args, "end_line", lines.Length);
+        if (end <= 0 || end > lines.Length) end = lines.Length;
+        start = Math.Min(start, Math.Max(1, end));
+
+        var sb = new StringBuilder();
+        for (var i = start; i <= end; i++) sb.AppendLine($"{i}: {lines[i - 1]}");
+        var output = sb.Length > 32_000 ? sb.ToString(0, 32_000) + "\n...[truncated]" : sb.ToString();
+        return new ToolExecutionOutcome
+        {
+            StepKind = AgentStepKind.Read,
+            TargetPath = rawPath,
+            LineRange = $"#L{start}-{end}",
+            Summary = $"Analyzed {Path.GetFileName(rawPath)} (SFTP)",
+            Output = output
+        };
+    }
+
+    private async Task<ToolExecutionOutcome?> ExecuteRemoteWriteFileAsync(JsonObject args, SshHostConfig host, CancellationToken ct)
+    {
+        var rawPath = GetString(args, "path");
+        var content = GetString(args, "content");
+        var (readHandled, exists, before, readErr) = await _sshPool.TryReadFileAsync(host, rawPath, ct);
+        if (!readHandled) return null;
+        if (!string.IsNullOrEmpty(readErr))
+        {
+            // Batalkan write bila gagal membaca file remote agar tidak menimpa file yang sudah ada
+            return new ToolExecutionOutcome
+            {
+                IsError = true,
+                StepKind = AgentStepKind.Edit,
+                TargetPath = rawPath,
+                Summary = $"Read failed before write {Path.GetFileName(rawPath)}",
+                Output = $"Aborted write to avoid overwriting remote file after read error: {_redactor.Redact(readErr)}"
+            };
+        }
+
+        var isNew = !exists;
+        var (writeHandled, writeErr) = await _sshPool.TryWriteFileAsync(host, rawPath, content, ct);
+        if (!writeHandled) return null;
+        if (!string.IsNullOrEmpty(writeErr))
+        {
+            return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Edit, TargetPath = rawPath, Summary = $"Write failed {rawPath}", Output = _redactor.Redact(writeErr) };
+        }
+        var diff = UnifiedDiffBuilder.Build(rawPath, rawPath, isNew ? string.Empty : before, content, isNew);
+        return new ToolExecutionOutcome
+        {
+            StepKind = AgentStepKind.Edit,
+            TargetPath = rawPath,
+            Summary = $"{(isNew ? "Created" : "Edited")} {Path.GetFileName(rawPath)} (SFTP)",
+            Output = $"Wrote {content.Length} chars to remote {rawPath} (+{diff.AddedLines} -{diff.RemovedLines}).",
+            Diff = diff
+        };
+    }
+
+    private async Task<ToolExecutionOutcome?> ExecuteRemoteEditFileAsync(JsonObject args, SshHostConfig host, CancellationToken ct)
+    {
+        var rawPath = GetString(args, "path");
+        var target = GetString(args, "target");
+        var replacement = GetString(args, "replacement");
+        var (readHandled, exists, before, readErr) = await _sshPool.TryReadFileAsync(host, rawPath, ct);
+        if (!readHandled) return null;
+        if (!string.IsNullOrEmpty(readErr))
+        {
+            return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Edit, TargetPath = rawPath, Summary = $"Read failed {rawPath}", Output = _redactor.Redact(readErr) };
+        }
+        if (!exists)
+        {
+            return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Edit, TargetPath = rawPath, Summary = $"Missing {rawPath}", Output = $"Remote file not found: {rawPath}" };
+        }
+        if (string.IsNullOrEmpty(target) || !before.Contains(target, StringComparison.Ordinal))
+        {
+            return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Edit, TargetPath = rawPath, Summary = "Edit target not found", Output = $"Target text not found in remote {rawPath}." };
+        }
+        var after = before.Replace(target, replacement, StringComparison.Ordinal);
+        var (writeHandled, writeErr) = await _sshPool.TryWriteFileAsync(host, rawPath, after, ct);
+        if (!writeHandled) return null;
+        if (!string.IsNullOrEmpty(writeErr))
+        {
+            return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Edit, TargetPath = rawPath, Summary = $"Edit failed {rawPath}", Output = _redactor.Redact(writeErr) };
+        }
+        var diff = UnifiedDiffBuilder.Build(rawPath, rawPath, before, after, isNewFile: false);
+        return new ToolExecutionOutcome
+        {
+            StepKind = AgentStepKind.Edit,
+            TargetPath = rawPath,
+            Summary = $"Edited {Path.GetFileName(rawPath)} (SFTP)",
+            Output = $"Updated remote {rawPath} (+{diff.AddedLines} -{diff.RemovedLines}).",
+            Diff = diff
+        };
+    }
+
+    private async Task<ToolExecutionOutcome?> ExecuteRemoteListDirectoryAsync(JsonObject args, SshHostConfig host, CancellationToken ct)
+    {
+        var rawPath = GetString(args, "path");
+        var (handled, items, err) = await _sshPool.TryListDirectoryAsync(host, rawPath, ct);
+        if (!handled) return null;
+        if (!string.IsNullOrEmpty(err))
+        {
+            return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Search, TargetPath = rawPath, Summary = "List failed", Output = _redactor.Redact(err) };
+        }
+        return new ToolExecutionOutcome
+        {
+            StepKind = AgentStepKind.Search,
+            TargetPath = rawPath,
+            Summary = $"Listed {items.Count} remote items (SFTP)",
+            Output = items.Count == 0 ? "(empty directory)" : string.Join(Environment.NewLine, items)
+        };
+    }
+
     private async Task<ToolExecutionOutcome> ExecuteCommandAsync(
         JsonObject args,
         string root,
@@ -356,9 +586,26 @@ public sealed class WorkspaceTools
             return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Command, Summary = "Empty command", Output = "No command provided." };
         }
 
+        var shortCmd = command.Length > 48 ? command[..48] + "..." : command;
+
         ProcessStartInfo psi;
         if (hostMode == HostMode.Ssh && sshHost is not null && !string.IsNullOrWhiteSpace(sshHost.Host))
         {
+            // Prioritaskan pool SSH.NET persisten; fallback ke ssh.exe bila key tidak didukung atau gagal
+            var (handled, exitCode, sshOut, sshErr) = await _sshPool.TryRunCommandAsync(sshHost, command, cancellationToken);
+            if (handled)
+            {
+                var combinedSsh = _redactor.Redact(string.IsNullOrWhiteSpace(sshErr) ? sshOut : $"{sshOut}\n[stderr]\n{sshErr}".Trim());
+                if (combinedSsh.Length > 24_000) combinedSsh = combinedSsh[..24_000] + "\n...[truncated]";
+                return new ToolExecutionOutcome
+                {
+                    IsError = exitCode != 0,
+                    StepKind = AgentStepKind.Command,
+                    Summary = $"Ran {shortCmd} (SSH)",
+                    Output = $"Exit code: {exitCode}\n{combinedSsh}".Trim()
+                };
+            }
+
             psi = BuildSshStartInfo(sshHost, command);
         }
         else
@@ -379,7 +626,6 @@ public sealed class WorkspaceTools
             psi.ArgumentList.Add(command);
         }
 
-        var shortCmd = command.Length > 48 ? command[..48] + "..." : command;
         using var proc = new Process { StartInfo = psi };
         try
         {

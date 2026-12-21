@@ -60,6 +60,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private bool _isSidebarVisible = true;
     [ObservableProperty] private double _sidebarWidth = 260;
     [ObservableProperty] private bool _isProjectsSectionExpanded;
+    [ObservableProperty] private bool _isLocalProjectsExpanded;
+    [ObservableProperty] private bool _isSshProjectsExpanded;
     [ObservableProperty] private bool _isConversationsSectionExpanded;
     [ObservableProperty] private bool _isRightPanelVisible;
     [ObservableProperty] private double _rightPanelWidth = 420;
@@ -167,6 +169,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     // Automation editor form
     [ObservableProperty] private string _autoName = string.Empty;
     [ObservableProperty] private int _autoIntervalMinutes = 60;
+    [ObservableProperty] private string _autoCronExpression = string.Empty;
     [ObservableProperty] private string _autoPrompt = string.Empty;
     [ObservableProperty] private AutomationTask? _selectedAutomation;
 
@@ -181,6 +184,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     // Observable collections
     public ObservableCollection<ProjectGroupViewModel> ProjectGroups { get; } = [];
+    public ObservableCollection<ProjectGroupViewModel> LocalProjectGroups { get; } = [];
+    public ObservableCollection<ProjectGroupViewModel> SshProjectGroups { get; } = [];
     public ObservableCollection<ConversationListItemViewModel> UnassignedConversations { get; } = [];
     public ObservableCollection<ConversationListItemViewModel> SearchResults { get; } = [];
     public ObservableCollection<ChatMessageViewModel> Messages { get; } = [];
@@ -205,12 +210,26 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public bool IsAutomationsView => ActiveView == "Automations";
     public bool IsPluginsView => ActiveView == "Plugins";
     public bool HasProjects => ProjectGroups.Count > 0;
+    public bool HasLocalProjects => LocalProjectGroups.Count > 0;
+    public bool HasSshProjects => SshProjectGroups.Count > 0;
+    public int LocalProjectsCount => LocalProjectGroups.Count;
+    public int SshProjectsCount => SshProjectGroups.Count;
     public bool HasUnassignedConversations => UnassignedConversations.Count > 0;
     public string ProjectsChevronIcon => IsProjectsSectionExpanded ? "chevron-down" : "chevron-right";
+    public string LocalProjectsChevronIcon => IsLocalProjectsExpanded ? "chevron-down" : "chevron-right";
+    public string SshProjectsChevronIcon => IsSshProjectsExpanded ? "chevron-down" : "chevron-right";
     public string ConversationsChevronIcon => IsConversationsSectionExpanded ? "chevron-down" : "chevron-right";
 
     partial void OnIsProjectsSectionExpandedChanged(bool value) => OnPropertyChanged(nameof(ProjectsChevronIcon));
+    partial void OnIsLocalProjectsExpandedChanged(bool value) => OnPropertyChanged(nameof(LocalProjectsChevronIcon));
+    partial void OnIsSshProjectsExpandedChanged(bool value) => OnPropertyChanged(nameof(SshProjectsChevronIcon));
     partial void OnIsConversationsSectionExpandedChanged(bool value) => OnPropertyChanged(nameof(ConversationsChevronIcon));
+
+    [RelayCommand]
+    private void ToggleLocalProjectsSection() => IsLocalProjectsExpanded = !IsLocalProjectsExpanded;
+
+    [RelayCommand]
+    private void ToggleSshProjectsSection() => IsSshProjectsExpanded = !IsSshProjectsExpanded;
     public bool IsDiffTab => RightPanelTab == "Diff";
     public bool IsLogsTab => RightPanelTab == "Logs";
     public bool HasSessionDiffs => SessionDiffFiles.Count > 0;
@@ -453,17 +472,25 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         SelectedDiffLines.Clear();
         if (value is null) return;
-        foreach (var raw in value.UnifiedDiff.Replace("\r\n", "\n").Split('\n'))
+        var richLines = UnifiedDiffBuilder.BuildRichDiffLines(value);
+        foreach (var line in richLines)
         {
-            var (bg, fg) = raw switch
+            List<KryonDesk.App.Controls.HighlightToken>? syntax = null;
+            if (line.IsContextCodeLine && !string.IsNullOrEmpty(line.Text))
             {
-                _ when raw.StartsWith("+++") || raw.StartsWith("---") => ("#18181f", "#9a9aa6"),
-                _ when raw.StartsWith("@@") => ("#161b2e", "#93c5fd"),
-                _ when raw.StartsWith('+') => ("#0f241c", "#6ee7b7"),
-                _ when raw.StartsWith('-') => ("#2a1215", "#fca5a5"),
-                _ => ("Transparent", "#d4d4d8")
-            };
-            SelectedDiffLines.Add(new DiffLineViewModel { Text = raw, BackgroundHex = bg, ForegroundHex = fg });
+                syntax = KryonDesk.App.Controls.CodeSyntaxHighlighter.HighlightSingleLine(line.Text, value.RelativePath);
+            }
+
+            SelectedDiffLines.Add(new DiffLineViewModel
+            {
+                Prefix = line.Prefix,
+                Text = line.Text,
+                BackgroundHex = line.BackgroundHex,
+                ForegroundHex = line.ForegroundHex,
+                EmphasisBackgroundHex = line.EmphasisBackgroundHex,
+                Spans = line.Spans,
+                SyntaxTokens = syntax
+            });
         }
     }
 
@@ -725,6 +752,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         var expandedState = ProjectGroups.ToDictionary(g => g.Project.Id, g => g.IsExpanded, StringComparer.Ordinal);
         ProjectGroups.Clear();
+        LocalProjectGroups.Clear();
+        SshProjectGroups.Clear();
         UnassignedConversations.Clear();
 
         foreach (var proj in _projects.OrderByDescending(p => p.IsPinned).ThenByDescending(p => p.LastOpenedAt))
@@ -742,6 +771,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 group.Conversations.Add(item);
             }
             ProjectGroups.Add(group);
+            if (proj.HostMode == HostMode.Ssh)
+            {
+                SshProjectGroups.Add(group);
+            }
+            else
+            {
+                LocalProjectGroups.Add(group);
+            }
         }
 
         foreach (var conv in _conversations
@@ -753,6 +790,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         OnPropertyChanged(nameof(HasProjects));
+        OnPropertyChanged(nameof(HasLocalProjects));
+        OnPropertyChanged(nameof(HasSshProjects));
+        OnPropertyChanged(nameof(LocalProjectsCount));
+        OnPropertyChanged(nameof(SshProjectsCount));
         OnPropertyChanged(nameof(HasUnassignedConversations));
 
         ProjectsList.Clear();
@@ -805,11 +846,27 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         SearchResults.Clear();
         var q = SearchQuery.Trim();
-        var matches = string.IsNullOrEmpty(q)
-            ? _conversations.Take(15)
-            : _conversations.Where(c =>
-                c.Title.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-                c.Messages.Any(m => m.Content.Contains(q, StringComparison.OrdinalIgnoreCase))).Take(25);
+        IEnumerable<ConversationRecord> matches;
+        if (string.IsNullOrEmpty(q))
+        {
+            matches = _conversations.Take(15);
+        }
+        else
+        {
+            // Prioritaskan indeks SQLite FTS5 untuk pencarian cepat; fallback in-memory bila indeks kosong/gagal
+            var ftsIds = _store.SearchConversationIds(q, 25);
+            if (ftsIds.Count > 0)
+            {
+                var lookup = _conversations.ToDictionary(c => c.Id, StringComparer.OrdinalIgnoreCase);
+                matches = ftsIds.Where(lookup.ContainsKey).Select(id => lookup[id]).ToList();
+            }
+            else
+            {
+                matches = _conversations.Where(c =>
+                    c.Title.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                    c.Messages.Any(m => m.Content.Contains(q, StringComparison.OrdinalIgnoreCase))).Take(25);
+            }
+        }
 
         foreach (var c in matches)
         {
@@ -939,7 +996,23 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         _sessionApprovedTools.Clear();
         _activeConversation = CreateFreshConversation(project ?? SelectedProject);
-        if (project is not null) SelectedProject = project;
+        if (project is not null)
+        {
+            SelectedProject = project;
+            if (project.HostMode == HostMode.Ssh)
+            {
+                SelectedHostMode = HostMode.Ssh;
+                SelectedSshHost = _sshHosts.FirstOrDefault(h => h.Id == project.SshHostId);
+                _activeConversation.HostMode = HostMode.Ssh;
+                _activeConversation.SshHostId = project.SshHostId;
+            }
+            else
+            {
+                SelectedHostMode = HostMode.Local;
+                _activeConversation.HostMode = HostMode.Local;
+                _activeConversation.SshHostId = null;
+            }
+        }
         Messages.Clear();
         SessionDiffFiles.Clear();
         SelectedDiffFile = null;
@@ -2130,12 +2203,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private void UpdateContextRing()
     {
-        var estTokens = _activeConversation is null
-            ? 0
-            : _activeConversation.Messages.Sum(m => (m.Content.Length + m.ReasoningContent.Length) / 4);
+        var estTokens = TokenCounterService.CountConversationTokens(_activeConversation, PromptText);
         var window = SelectedModel?.ContextWindow > 0 ? SelectedModel.ContextWindow : 128_000;
         ContextUsageRatio = Math.Clamp((double)estTokens / window, 0, 1);
-        ContextUsageTooltip = $"Context: ~{estTokens:N0} / {window:N0} tokens";
+        var prefix = TokenCounterService.IsUsingAccurateTokenizer ? "" : "~";
+        ContextUsageTooltip = $"Context: {prefix}{estTokens:N0} / {window:N0} tokens";
     }
 
     // ==================== Providers Settings Commands ====================
@@ -2358,10 +2430,23 @@ public sealed partial class MainWindowViewModel : ObservableObject
         };
         _sshHosts.Add(cfg);
         _store.SaveSshHosts(_sshHosts);
+        if (!_projects.Any(p => p.HostMode == HostMode.Ssh && p.SshHostId == cfg.Id))
+        {
+            _projects.Add(new ProjectItem
+            {
+                Name = cfg.Name,
+                LocalPath = cfg.DefaultRemotePath,
+                HostMode = HostMode.Ssh,
+                SshHostId = cfg.Id,
+                LastOpenedAt = DateTimeOffset.UtcNow
+            });
+            _store.SaveProjects(_projects);
+        }
         NewSshName = NewSshHost = NewSshUser = NewSshKeyFile = string.Empty;
         NewSshPort = 22;
         NewSshRemotePath = "~";
         ReloadAuxCollections();
+        RebuildSidebarCollections();
         ShowToast($"Added SSH host '{cfg.Name}'.", "success");
     }
 
@@ -2370,8 +2455,18 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         _sshHosts.Remove(host);
         _store.SaveSshHosts(_sshHosts);
+        var removedProjects = _projects.RemoveAll(p => p.HostMode == HostMode.Ssh && p.SshHostId == host.Id);
+        if (removedProjects > 0)
+        {
+            _store.SaveProjects(_projects);
+            if (SelectedProject is not null && SelectedProject.SshHostId == host.Id)
+            {
+                SelectedProject = null;
+            }
+        }
         if (SelectedSshHost?.Id == host.Id) SelectLocalHost();
         ReloadAuxCollections();
+        RebuildSidebarCollections();
         ShowToast($"Removed SSH host '{host.Name}'.", "info");
     }
 
@@ -2387,11 +2482,22 @@ public sealed partial class MainWindowViewModel : ObservableObject
             ShowToast("Automation name and prompt are required.", "warn");
             return;
         }
+        var cron = AutoCronExpression.Trim();
+        if (!string.IsNullOrEmpty(cron) &&
+            !KryonDesk.Core.Automations.AutomationSchedulerService.TryParseCron(cron, out _, out var cronErr))
+        {
+            ShowToast($"Invalid cron expression: {cronErr}", "warn");
+            return;
+        }
+
         var task = new AutomationTask
         {
             Name = AutoName.Trim(),
             IntervalMinutes = Math.Max(1, AutoIntervalMinutes),
-            ScheduleExpression = $"Every {Math.Max(1, AutoIntervalMinutes)} min",
+            CronExpression = cron,
+            ScheduleExpression = !string.IsNullOrEmpty(cron)
+                ? $"Cron: {cron}"
+                : $"Every {Math.Max(1, AutoIntervalMinutes)} min",
             Prompt = AutoPrompt.Trim(),
             ProjectId = SelectedProject?.Id,
             ProviderId = SelectedProvider?.Id,
@@ -2401,7 +2507,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         };
         _automations.Add(task);
         _store.SaveAutomations(_automations);
-        AutoName = AutoPrompt = string.Empty;
+        AutoName = AutoPrompt = AutoCronExpression = string.Empty;
         AutoIntervalMinutes = 60;
         ReloadAuxCollections();
         SelectedAutomation = task;

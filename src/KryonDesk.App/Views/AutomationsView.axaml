@@ -34,6 +34,11 @@
             </StackPanel>
 
             <StackPanel Spacing="4">
+              <TextBlock Text="Cron Expression (optional)" FontSize="11.5" Foreground="#9a9aa6" />
+              <TextBox Text="{Binding AutoCronExpression, Mode=TwoWay}" PlaceholderText="e.g. 0 9 * * 1-5 (Mon-Fri 09:00)" />
+            </StackPanel>
+
+            <StackPanel Spacing="4">
               <TextBlock Text="Prompt" FontSize="11.5" Foreground="#9a9aa6" />
               <TextBox Text="{Binding AutoPrompt, Mode=TwoWay}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="110"
                        PlaceholderText="Describe the task KryonDesk should execute..." />

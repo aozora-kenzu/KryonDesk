@@ -2,7 +2,7 @@
   <img src="src/KryonDesk.App/Assets/appicon.png" width="96" alt="KryonDesk Icon" />
 </p>
 
-<h1 align="center">KryonDesk v1 (v1.0.2)</h1>
+<h1 align="center">KryonDesk v1 (v1.0.3)</h1>
 
 <p align="center">
   Portable Windows desktop multi-provider AI agentic workspace built with .NET 10, Avalonia UI 12, and CommunityToolkit.Mvvm.
@@ -46,10 +46,10 @@
 ## Highlights
 
 - **Multi-Provider Native Streaming:** OpenAI, OpenRouter, Anthropic Messages API, Google Gemini API, **GitHub Copilot CLI Portable (ACP via Fine-Grained PAT + Auto mode + live quota %)**, and unlimited custom OpenAI-compatible endpoints.
-- **Floating Composer & Multimodal Vision:** Host (`This computer` / SSH), Project selector, Git branch & isolated worktree creator, `+ Add Context`, clipboard screenshot paste (`Ctrl+V`), drag-and-drop & picker image attachments (PNG/JPG/WebP/GIF/BMP) with thumbnails and lightbox preview, searchable collapsible Model Tree with automatic `Thinking effort` hover submenu, `Agent` / `Chat-only` mode toggle, Local Permissions (`Request Review`, `Auto`, `Turbo`), auto-list continuation (`Shift+Enter`), sticky auto-scroll during streaming, and context usage ring.
-- **Interleaved Agentic Timeline & Diff Side Panel:** Chronological segments separating narration from collapsible `Worked for ...` blocks (collapsed by default with dynamic chevrons), calm Gemini-style orbiting dots loader, live action labels (`Finding`, `Viewing`, `Searching`, `Editing`, `Checking`, `Running`), human-readable step details with live tool outputs, inline tool approval cards, and a collapsible `N files changed +N -M` summary card (across all providers including GitHub Copilot CLI) opening diffs in the resizable Side Panel (`Review Diff` / `Live Logs`).
-- **Organized Sidebar & Productivity:** Resizable auto-fit sidebar, collapsible & pinnable **Projects** and **Conversations** roots (collapsed by default on startup), right-click **Rename Conversation**, quick search (`Ctrl+K`), **Open IDE** targeting **Zed IDE**, MCP plugin manager (Stdio & HTTP JSON-RPC), background Automations scheduler, and native Windows toast notifications with custom sound.
-- **Hardened Security & Portability:** API keys & PATs encrypted with Windows DPAPI (`CurrentUser`), automatic secret redaction in live/file logs, strict workspace path containment for built-in tools, regex backtracking timeouts, quoted SSH `ArgumentList` execution, single-instance named Mutex guard, `ForceSmoothAnimations` override, and GitHub Releases auto-updater requiring verified `.sha256` checksums.
+- **Floating Composer & Multimodal Vision:** Host (`This computer` / SSH), Project selector, Git branch & isolated worktree creator, `+ Add Context`, clipboard screenshot paste (`Ctrl+V`), drag-and-drop & picker image attachments (PNG/JPG/WebP/GIF/BMP) with thumbnails and lightbox preview, searchable collapsible Model Tree with automatic `Thinking effort` hover submenu, `Agent` / `Chat-only` mode toggle, Local Permissions (`Request Review`, `Auto`, `Turbo`), auto-list continuation (`Shift+Enter`), sticky auto-scroll during streaming, and accurate **Tiktoken (`o200k_base`)** context usage ring.
+- **Interleaved Agentic Timeline & Diff Side Panel:** Chronological segments separating narration from collapsible `Worked for ...` blocks (`4m 5s` humanized durations, collapsed by default with dynamic chevrons), Antigravity-style file-type badges on step rows, minimalist `Thought process` toggle, calm Gemini-style orbiting dots loader, live action labels, inline tool approval cards, and a collapsible `N files changed +N -M` summary card (across all providers including GitHub Copilot CLI) opening **DiffPlex** word-level diffs + **TextMateSharp** syntax highlighting in the resizable Side Panel (`Review Diff` / `Live Logs`).
+- **Organized Sidebar & Productivity:** Resizable auto-fit sidebar, 3-level collapsible **Projects** tree (`Projects` → `This Computer` / `Clouds/SSH` → project folders → conversations) and pinnable **Conversations** root (all collapsed by default on startup), right-click **Rename Conversation**, instant **SQLite FTS5** search (`Ctrl+K`), **Open IDE** targeting **Zed IDE**, MCP plugin manager (Stdio & HTTP JSON-RPC), background Automations scheduler with **Cronos** 5-field cron expressions, slim 6px non-overlapping dark scrollbars, and native Windows toast notifications with custom sound.
+- **Hardened Security, Resilience & Portability:** API keys & PATs encrypted with Windows DPAPI (`CurrentUser`), automatic secret redaction in live/file logs, **Polly** HTTP auto-retry (`408/429/5xx` + `Retry-After`), persistent **SSH.NET** SFTP/SSH sessions with strict host isolation (zero silent fallback to local disk), strict workspace path containment, regex backtracking timeouts, single-instance named Mutex guard, `ForceSmoothAnimations` override, and GitHub Releases auto-updater with `.sha256` verification and automatic `.bak` cleanup.
 
 ## Supported Capabilities
 
@@ -61,13 +61,14 @@
 - Local or SSH built-in tools (`read_file`, `write_file`, `edit_file`, `list_directory`, `search_files`, `run_command`, `git_status`, `git_diff`) constrained to the active workspace root
 - MCP plugin support (Stdio with async stderr draining + quoted args/env forwarding to Copilot ACP, and HTTP JSON-RPC 2.0)
 - `@` file mentions and `/` slash commands (`/clear`, `/diff`, `/git`, `/usage`, `/settings`, `/review`, `/help`)
-- Native CommonMark & GFM Markdown rendering powered by Markdig (nested inline formatting, GFM tables with horizontal scrolling, task lists, and fenced code blocks)
+- Native CommonMark & GFM Markdown rendering powered by **Markdig** with **TextMateSharp** syntax highlighting (60+ languages), slim 6px non-overlapping horizontal scrollbars, GFM tables, task lists, and fenced code blocks
 - Multimodal vision & screenshot paste (`Ctrl+V` / `Shift+Insert`, drag-and-drop, PNG/JPG/WebP/GIF/BMP with auto BMP-to-PNG conversion) stored portably in `data/attachments/` and sent via OpenAI `image_url`, Anthropic `image`, Gemini `inlineData`, and Copilot ACP `image` content blocks
-- Turn-scoped workspace diff tracking (Git repos and non-Git folders) with collapsible per-turn file change cards and a resizable `Review Diff` / `Live Logs` Side Panel
+- Turn-scoped workspace diff tracking (Git repos and non-Git folders) powered by **DiffPlex** with inline word-level emphasis and collapsible per-turn file change cards opening in a resizable `Review Diff` / `Live Logs` Side Panel
+- **Polly** HTTP auto-retry with `Retry-After` handling, **Microsoft.ML.Tokenizers** (`o200k_base`) token counting, **Cronos** 5-field cron scheduling, persistent **SSH.NET** SFTP/SSH sessions, and **SQLite FTS5** instant conversation search (`data/search-index.db`)
 
 ## Portable Setup & Directory Layout
 
-Download `KryonDesk.exe` (or extract `KryonDesk-v1.0.2-win-x64-portable.zip`) into any writable folder and run it directly:
+Download `KryonDesk.exe` (or extract `KryonDesk-v1.0.3-win-x64-portable.zip`) into any writable folder and run it directly:
 
 ```text
 KryonDesk/
@@ -81,6 +82,7 @@ KryonDesk/
     |-- plugins.json
     |-- usage.json
     |-- window-state.json
+    |-- search-index.db      (SQLite FTS5 full-text search index)
     |-- attachments/         (portable pasted screenshots & attached images)
     |-- bin/                 (optional portable GitHub Copilot CLI binary)
     |-- copilot-home/        (isolated portable Copilot CLI home)

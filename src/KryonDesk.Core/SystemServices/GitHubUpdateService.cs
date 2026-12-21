@@ -184,20 +184,60 @@ public sealed class GitHubUpdateService
             Start-Sleep -Milliseconds 600
 
             try {
-                if (Test-Path $backupExe) { Remove-Item $backupExe -Force }
+                if (Test-Path $backupExe) { Remove-Item $backupExe -Force -ErrorAction SilentlyContinue }
                 Move-Item -Path $currentExe -Destination $backupExe -Force
                 Move-Item -Path $stagedExe -Destination $currentExe -Force
                 Start-Process -FilePath $currentExe
+                Start-Sleep -Milliseconds 1500
+                if (Test-Path $backupExe) { Remove-Item $backupExe -Force -ErrorAction SilentlyContinue }
             } catch {
                 if ((Test-Path $backupExe) -and -not (Test-Path $currentExe)) {
                     Move-Item -Path $backupExe -Destination $currentExe -Force
                 }
                 Start-Process -FilePath $currentExe
+            } finally {
+                if ($PSCommandPath -and (Test-Path $PSCommandPath)) {
+                    Remove-Item $PSCommandPath -Force -ErrorAction SilentlyContinue
+                }
             }
             """;
 
         await File.WriteAllTextAsync(scriptPath, script, Encoding.ASCII, ct);
         return (true, "Update staged and verified. Ready to restart.", scriptPath);
+    }
+
+    // Bersihkan file cadangan .bak dan installer sementara sisa update sebelumnya agar folder portable tetap bersih
+    public static void CleanupLeftoverBackups(string? processPath = null, string? updatesDirectory = null)
+    {
+        var exePath = string.IsNullOrWhiteSpace(processPath) ? Environment.ProcessPath : processPath;
+        if (!string.IsNullOrWhiteSpace(exePath))
+        {
+            var backupPath = exePath + ".bak";
+            if (File.Exists(backupPath))
+            {
+                try { File.Delete(backupPath); } catch { }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(updatesDirectory) && Directory.Exists(updatesDirectory))
+        {
+            var cutoffUtc = DateTime.UtcNow.AddMinutes(-2);
+            try
+            {
+                foreach (var file in Directory.EnumerateFiles(updatesDirectory))
+                {
+                    var name = Path.GetFileName(file);
+                    var isTempUpdaterArtifact = name.Equals("apply-update.ps1", StringComparison.OrdinalIgnoreCase)
+                                                || (name.StartsWith("KryonDesk-update-", StringComparison.OrdinalIgnoreCase)
+                                                    && name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
+                    if (isTempUpdaterArtifact && File.GetLastWriteTimeUtc(file) < cutoffUtc)
+                    {
+                        try { File.Delete(file); } catch { }
+                    }
+                }
+            }
+            catch { }
+        }
     }
 
     public static void LaunchUpdaterScript(string scriptPath)

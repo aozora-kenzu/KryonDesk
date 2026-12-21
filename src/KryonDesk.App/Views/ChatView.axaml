@@ -151,30 +151,29 @@
 
                               <!-- Collapsed by default body -->
                               <StackPanel IsVisible="{Binding IsExpanded}" Spacing="6" Margin="6,0,0,0">
-                                <Border IsVisible="{Binding HasReasoning}"
-                                        Background="#0e0e12"
-                                        BorderBrush="#22222a"
-                                        BorderThickness="1"
-                                        CornerRadius="9"
-                                        Padding="10,7">
-                                  <StackPanel Spacing="6">
-                                    <Button HorizontalAlignment="Left" Padding="2,1"
-                                            Command="{Binding $parent[UserControl].DataContext.ToggleSegmentReasoningCommand}"
-                                            CommandParameter="{Binding}">
-                                      <StackPanel Orientation="Horizontal" Spacing="6">
-                                        <controls:SvgIcon IconName="sparkles" Width="13" Height="13" Foreground="#a78bfa" />
-                                        <TextBlock Text="Thought process" FontSize="11.5" Foreground="#a78bfa" />
-                                        <controls:SvgIcon IconName="{Binding ReasoningChevronIcon}" Width="11" Height="11" Foreground="#666672" />
-                                      </StackPanel>
-                                    </Button>
-                                    <SelectableTextBlock IsVisible="{Binding IsReasoningExpanded}"
-                                                         Text="{Binding Reasoning}"
+                                <!-- Minimalist Thought process toggle -->
+                                <StackPanel IsVisible="{Binding HasReasoning}" Spacing="4">
+                                  <Button HorizontalAlignment="Left" Padding="4,2" CornerRadius="6"
+                                          Command="{Binding $parent[UserControl].DataContext.ToggleSegmentReasoningCommand}"
+                                          CommandParameter="{Binding}">
+                                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                      <controls:SvgIcon IconName="sparkles" Width="12" Height="12" Foreground="#a78bfa" />
+                                      <TextBlock Text="Thought process" FontSize="11.5" Foreground="#9a9aa6" />
+                                      <controls:SvgIcon IconName="{Binding ReasoningChevronIcon}" Width="11" Height="11" Foreground="#666672" />
+                                    </StackPanel>
+                                  </Button>
+                                  <Border IsVisible="{Binding IsReasoningExpanded}"
+                                          BorderBrush="#2f2f3d"
+                                          BorderThickness="1,0,0,0"
+                                          Padding="10,3,0,3"
+                                          Margin="8,0,0,2">
+                                    <SelectableTextBlock Text="{Binding Reasoning}"
                                                          TextWrapping="Wrap"
                                                          FontSize="11.5"
                                                          Foreground="#9a9aa6"
                                                          LineHeight="18" />
-                                  </StackPanel>
-                                </Border>
+                                  </Border>
+                                </StackPanel>
 
                                 <Border IsVisible="{Binding HasSteps}"
                                         BorderBrush="#24242c"
@@ -183,17 +182,36 @@
                                   <ItemsControl ItemsSource="{Binding Steps}">
                                     <ItemsControl.ItemTemplate>
                                       <DataTemplate DataType="vm:AgentStepViewModel">
-                                        <StackPanel Spacing="3" Margin="0,0,0,3">
+                                        <StackPanel Spacing="3" Margin="0,0,0,2">
                                           <Button HorizontalAlignment="Left" Padding="4,3" CornerRadius="6"
                                                   Command="{Binding $parent[UserControl].DataContext.ToggleStepDetailsCommand}"
                                                   CommandParameter="{Binding}">
-                                            <StackPanel Orientation="Horizontal" Spacing="7">
-                                              <controls:SvgIcon IconName="{Binding IconName}" Width="13" Height="13" Foreground="#9a9aa6" />
-                                              <TextBlock Text="{Binding Summary}" FontSize="12" Foreground="#d4d4d8" MaxWidth="620" TextTrimming="CharacterEllipsis" />
-                                              <TextBlock Text="{Binding LineRange}" FontSize="11.5" Foreground="#666672" />
-                                              <TextBlock Text="{Binding AddedText}" FontSize="11.5" Foreground="#34d399" IsVisible="{Binding HasLineStats}" />
-                                              <TextBlock Text="{Binding RemovedText}" FontSize="11.5" Foreground="#f87171" IsVisible="{Binding HasLineStats}" />
-                                              <controls:SvgIcon IconName="{Binding ExpandChevronIcon}" Width="11" Height="11" Foreground="#71717a" IsVisible="{Binding HasDetails}" />
+                                            <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                                              <!-- Antigravity-style File Step: Verb + Badge + FileName + Range -->
+                                              <StackPanel IsVisible="{Binding HasFileDisplay}" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding ActionVerb}" FontSize="12" Foreground="#9a9aa6" VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding FileBadgeText}"
+                                                           IsVisible="{Binding HasFileBadgeText}"
+                                                           FontSize="10.5"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{Binding FileBadgeBrush}"
+                                                           VerticalAlignment="Center" />
+                                                <controls:SvgIcon IconName="{Binding FileFallbackIconName}"
+                                                                  IsVisible="{Binding !HasFileBadgeText}"
+                                                                  Width="13" Height="13"
+                                                                  Foreground="#9a9aa6"
+                                                                  VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding DisplayFileName}" FontSize="12" Foreground="#e5e7eb" MaxWidth="480" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                              </StackPanel>
+                                              <!-- Non-file step (command, search, git, MCP) -->
+                                              <StackPanel IsVisible="{Binding !HasFileDisplay}" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                                                <controls:SvgIcon IconName="{Binding IconName}" Width="13" Height="13" Foreground="#9a9aa6" />
+                                                <TextBlock Text="{Binding Summary}" FontSize="12" Foreground="#d4d4d8" MaxWidth="580" TextTrimming="CharacterEllipsis" />
+                                              </StackPanel>
+                                              <TextBlock Text="{Binding LineRange}" FontSize="11.5" Foreground="#666672" VerticalAlignment="Center" />
+                                              <TextBlock Text="{Binding AddedText}" FontSize="11.5" Foreground="#34d399" IsVisible="{Binding HasLineStats}" VerticalAlignment="Center" />
+                                              <TextBlock Text="{Binding RemovedText}" FontSize="11.5" Foreground="#f87171" IsVisible="{Binding HasLineStats}" VerticalAlignment="Center" />
+                                              <controls:SvgIcon IconName="{Binding ExpandChevronIcon}" Width="11" Height="11" Foreground="#71717a" IsVisible="{Binding HasDetails}" VerticalAlignment="Center" />
                                             </StackPanel>
                                           </Button>
                                           <Border IsVisible="{Binding IsExpanded}"

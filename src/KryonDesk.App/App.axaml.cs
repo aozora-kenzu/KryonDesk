@@ -33,18 +33,20 @@ public sealed class App : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             var paths = new PortablePaths();
+            GitHubUpdateService.CleanupLeftoverBackups(Environment.ProcessPath, paths.UpdatesDirectory);
             var redactor = new SecretRedactor();
             var log = new AppLogService(paths, redactor);
             var store = new WorkspaceStore(paths, redactor);
             var windowStateService = new WindowStateService(paths);
 
-            _httpClient = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+            _httpClient = new HttpClient(new ResilientHttpHandler(new HttpClientHandler(), log)) { Timeout = TimeSpan.FromMinutes(5) };
             var copilotBinary = new CopilotCliBinaryService(paths, log, _httpClient);
             var copilotQuota = new CopilotQuotaService(_httpClient, log);
             var copilotAcp = new CopilotAcpClient(paths, copilotBinary, redactor, log);
 
             var router = new ProviderRouter(_httpClient, store, log, copilotBinary, copilotQuota, copilotAcp);
-            var tools = new WorkspaceTools(redactor);
+            var sshPool = new SshSessionPool();
+            var tools = new WorkspaceTools(redactor, sshPool);
             var mcp = new McpClientService(_httpClient, log);
             var orchestrator = new AgentOrchestrator(router, tools, mcp, log, copilotAcp);
             var git = new GitService();
@@ -89,6 +91,9 @@ public sealed class App : Application
             {
                 _scheduler?.Dispose();
                 _notifications?.Dispose();
+                sshPool.Dispose();
+                tools.Dispose();
+                store.Dispose();
                 _httpClient?.Dispose();
                 log.Info("App", "KryonDesk exited cleanly.");
             };

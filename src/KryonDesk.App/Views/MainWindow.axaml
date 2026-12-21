@@ -179,84 +179,214 @@
                   </Button>
                 </DockPanel>
 
-                <!-- Project Groups -->
-                <StackPanel IsVisible="{Binding IsProjectsSectionExpanded}" Spacing="2">
-                  <TextBlock Text="No projects added yet"
-                             IsVisible="{Binding !HasProjects}"
-                             FontSize="11"
-                             Foreground="#52525b"
-                             Margin="8,2,4,4" />
-                  <ItemsControl ItemsSource="{Binding ProjectGroups}">
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate DataType="vm:ProjectGroupViewModel">
-                      <StackPanel Spacing="2" Margin="0,0,0,4">
-                        <DockPanel LastChildFill="True">
-                          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="1" VerticalAlignment="Center" Margin="4,0,0,0">
-                            <Button Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22" ToolTip.Tip="{Binding PinTooltip}"
-                                    Command="{Binding $parent[Window].DataContext.TogglePinProjectCommand}"
-                                    CommandParameter="{Binding}">
-                              <controls:SvgIcon IconName="pin" Width="12" Height="12" Foreground="{Binding PinIconBrush}" />
-                            </Button>
-                            <Button Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22" ToolTip.Tip="New chat in project"
-                                    Command="{Binding $parent[Window].DataContext.NewConversationCommand}"
-                                    CommandParameter="{Binding Project}">
-                              <controls:SvgIcon IconName="plus" Width="12" Height="12" Foreground="#71717a" />
-                            </Button>
-                            <Button Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22" ToolTip.Tip="Project actions">
-                              <controls:SvgIcon IconName="more-vertical" Width="12" Height="12" Foreground="#71717a" />
-                              <Button.Flyout>
-                                <MenuFlyout>
-                                  <MenuItem Header="{Binding PinMenuHeader}"
-                                            Command="{Binding $parent[Window].DataContext.TogglePinProjectCommand}"
-                                            CommandParameter="{Binding}" />
-                                  <MenuItem Header="Remove from sidebar"
-                                            Command="{Binding $parent[Window].DataContext.RemoveProjectCommand}"
-                                            CommandParameter="{Binding}" />
-                                </MenuFlyout>
-                              </Button.Flyout>
-                            </Button>
-                          </StackPanel>
-                          <Button Classes="ListRow" Padding="6,5"
-                                  Command="{Binding $parent[Window].DataContext.ToggleProjectExpandCommand}"
-                                  CommandParameter="{Binding}">
-                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="7">
-                              <controls:SvgIcon Grid.Column="0" IconName="folder" Width="14" Height="14" Foreground="#9a9aa6" />
-                              <TextBlock Grid.Column="1" Text="{Binding DisplayHeader}" FontSize="12" Foreground="#9a9aa6" TextTrimming="CharacterEllipsis" />
-                            </Grid>
-                          </Button>
-                        </DockPanel>
+                <!-- Projects Tree (Level 1: Projects -> Level 2: This Computer / Clouds/SSH -> Level 3: Project items -> Level 4: Conversations) -->
+                <StackPanel IsVisible="{Binding IsProjectsSectionExpanded}" Spacing="4" Margin="8,0,0,0">
 
-                        <ItemsControl ItemsSource="{Binding Conversations}" IsVisible="{Binding IsExpanded}" Margin="14,0,0,0">
-                          <ItemsControl.ItemTemplate>
-                            <DataTemplate DataType="vm:ConversationListItemViewModel">
-                              <Button Classes="ListRow" Padding="8,5"
-                                      Command="{Binding $parent[Window].DataContext.OpenConversationCommand}"
-                                      CommandParameter="{Binding}">
-                                <Button.ContextMenu>
-                                  <ContextMenu>
-                                    <MenuItem Header="Rename Conversation"
-                                              Command="{Binding $parent[Window].DataContext.OpenRenameConversationCommand}"
-                                              CommandParameter="{Binding}" />
-                                    <MenuItem Header="{Binding PinMenuHeader}"
-                                              Command="{Binding $parent[Window].DataContext.TogglePinConversationCommand}"
-                                              CommandParameter="{Binding}" />
-                                    <MenuItem Header="Delete Conversation"
-                                              Command="{Binding $parent[Window].DataContext.DeleteConversationCommand}"
-                                              CommandParameter="{Binding}" />
-                                  </ContextMenu>
-                                </Button.ContextMenu>
-                                <DockPanel LastChildFill="True">
-                                  <TextBlock DockPanel.Dock="Right" Text="{Binding RelativeTime}" FontSize="10.5" Foreground="#666672" Margin="8,0,0,0" VerticalAlignment="Center" />
-                                  <TextBlock Text="{Binding Title}" FontSize="12" Foreground="#d4d4d8" TextTrimming="CharacterEllipsis" />
-                                </DockPanel>
-                              </Button>
-                            </DataTemplate>
-                          </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                      </StackPanel>
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                  <!-- Level 2: This Computer -->
+                  <StackPanel Spacing="2">
+                    <DockPanel Margin="2,1,0,1">
+                      <Button DockPanel.Dock="Right" Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22"
+                              ToolTip.Tip="Add local project folder" Click="OnAddProjectClick">
+                        <controls:SvgIcon IconName="plus" Width="12" Height="12" Foreground="#71717a" />
+                      </Button>
+                      <Button Padding="4,3" Background="Transparent" BorderThickness="0"
+                              HorizontalContentAlignment="Left"
+                              Command="{Binding ToggleLocalProjectsSectionCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                          <controls:SvgIcon IconName="{Binding LocalProjectsChevronIcon}" Width="10" Height="10" Foreground="#71717a" />
+                          <controls:SvgIcon IconName="computer" Width="13" Height="13" Foreground="#9a9aa6" />
+                          <TextBlock Text="This Computer" FontSize="11.5" FontWeight="Medium" Foreground="#b4b4c0" VerticalAlignment="Center" />
+                          <Border Background="#1a1a22" CornerRadius="4" Padding="5,0" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding LocalProjectsCount}" FontSize="10" Foreground="#71717a" />
+                          </Border>
+                        </StackPanel>
+                      </Button>
+                    </DockPanel>
+
+                    <StackPanel IsVisible="{Binding IsLocalProjectsExpanded}" Margin="12,0,0,2" Spacing="2">
+                      <TextBlock Text="No local projects"
+                                 IsVisible="{Binding !HasLocalProjects}"
+                                 FontSize="11"
+                                 Foreground="#52525b"
+                                 Margin="8,2,4,3" />
+                      <ItemsControl ItemsSource="{Binding LocalProjectGroups}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate DataType="vm:ProjectGroupViewModel">
+                            <StackPanel Spacing="2" Margin="0,0,0,3">
+                              <DockPanel LastChildFill="True">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="1" VerticalAlignment="Center" Margin="4,0,0,0">
+                                  <Button Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22" ToolTip.Tip="{Binding PinTooltip}"
+                                          Command="{Binding $parent[Window].DataContext.TogglePinProjectCommand}"
+                                          CommandParameter="{Binding}">
+                                    <controls:SvgIcon IconName="pin" Width="12" Height="12" Foreground="{Binding PinIconBrush}" />
+                                  </Button>
+                                  <Button Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22" ToolTip.Tip="New chat in project"
+                                          Command="{Binding $parent[Window].DataContext.NewConversationCommand}"
+                                          CommandParameter="{Binding Project}">
+                                    <controls:SvgIcon IconName="plus" Width="12" Height="12" Foreground="#71717a" />
+                                  </Button>
+                                  <Button Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22" ToolTip.Tip="Project actions">
+                                    <controls:SvgIcon IconName="more-vertical" Width="12" Height="12" Foreground="#71717a" />
+                                    <Button.Flyout>
+                                      <MenuFlyout>
+                                        <MenuItem Header="{Binding PinMenuHeader}"
+                                                  Command="{Binding $parent[Window].DataContext.TogglePinProjectCommand}"
+                                                  CommandParameter="{Binding}" />
+                                        <MenuItem Header="Remove from sidebar"
+                                                  Command="{Binding $parent[Window].DataContext.RemoveProjectCommand}"
+                                                  CommandParameter="{Binding}" />
+                                      </MenuFlyout>
+                                    </Button.Flyout>
+                                  </Button>
+                                </StackPanel>
+                                <Button Classes="ListRow" Padding="6,5"
+                                        Command="{Binding $parent[Window].DataContext.ToggleProjectExpandCommand}"
+                                        CommandParameter="{Binding}">
+                                  <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="6">
+                                    <controls:SvgIcon Grid.Column="0" IconName="{Binding ExpandChevronIcon}" Width="10" Height="10" Foreground="#71717a" />
+                                    <controls:SvgIcon Grid.Column="1" IconName="folder" Width="13" Height="13" Foreground="#9a9aa6" />
+                                    <TextBlock Grid.Column="2" Text="{Binding DisplayHeader}" FontSize="12" Foreground="#c4c4cf" TextTrimming="CharacterEllipsis" />
+                                  </Grid>
+                                </Button>
+                              </DockPanel>
+
+                              <ItemsControl ItemsSource="{Binding Conversations}" IsVisible="{Binding IsExpanded}" Margin="16,0,0,0">
+                                <ItemsControl.ItemTemplate>
+                                  <DataTemplate DataType="vm:ConversationListItemViewModel">
+                                    <Button Classes="ListRow" Padding="8,5"
+                                            Command="{Binding $parent[Window].DataContext.OpenConversationCommand}"
+                                            CommandParameter="{Binding}">
+                                      <Button.ContextMenu>
+                                        <ContextMenu>
+                                          <MenuItem Header="Rename Conversation"
+                                                    Command="{Binding $parent[Window].DataContext.OpenRenameConversationCommand}"
+                                                    CommandParameter="{Binding}" />
+                                          <MenuItem Header="{Binding PinMenuHeader}"
+                                                    Command="{Binding $parent[Window].DataContext.TogglePinConversationCommand}"
+                                                    CommandParameter="{Binding}" />
+                                          <MenuItem Header="Delete Conversation"
+                                                    Command="{Binding $parent[Window].DataContext.DeleteConversationCommand}"
+                                                    CommandParameter="{Binding}" />
+                                        </ContextMenu>
+                                      </Button.ContextMenu>
+                                      <DockPanel LastChildFill="True">
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding RelativeTime}" FontSize="10.5" Foreground="#666672" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding Title}" FontSize="12" Foreground="#d4d4d8" TextTrimming="CharacterEllipsis" />
+                                      </DockPanel>
+                                    </Button>
+                                  </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                              </ItemsControl>
+                            </StackPanel>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+                  </StackPanel>
+
+                  <!-- Level 2: Clouds/SSH -->
+                  <StackPanel Spacing="2">
+                    <DockPanel Margin="2,1,0,1">
+                      <Button DockPanel.Dock="Right" Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22"
+                              ToolTip.Tip="Manage SSH hosts"
+                              Command="{Binding OpenSettingsCommand}" CommandParameter="Ssh">
+                        <controls:SvgIcon IconName="plus" Width="12" Height="12" Foreground="#71717a" />
+                      </Button>
+                      <Button Padding="4,3" Background="Transparent" BorderThickness="0"
+                              HorizontalContentAlignment="Left"
+                              Command="{Binding ToggleSshProjectsSectionCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                          <controls:SvgIcon IconName="{Binding SshProjectsChevronIcon}" Width="10" Height="10" Foreground="#71717a" />
+                          <controls:SvgIcon IconName="cloud" Width="13" Height="13" Foreground="#60a5fa" />
+                          <TextBlock Text="Clouds/SSH" FontSize="11.5" FontWeight="Medium" Foreground="#b4b4c0" VerticalAlignment="Center" />
+                          <Border Background="#1a1a22" CornerRadius="4" Padding="5,0" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding SshProjectsCount}" FontSize="10" Foreground="#71717a" />
+                          </Border>
+                        </StackPanel>
+                      </Button>
+                    </DockPanel>
+
+                    <StackPanel IsVisible="{Binding IsSshProjectsExpanded}" Margin="12,0,0,2" Spacing="2">
+                      <TextBlock Text="No cloud/SSH projects"
+                                 IsVisible="{Binding !HasSshProjects}"
+                                 FontSize="11"
+                                 Foreground="#52525b"
+                                 Margin="8,2,4,3" />
+                      <ItemsControl ItemsSource="{Binding SshProjectGroups}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate DataType="vm:ProjectGroupViewModel">
+                            <StackPanel Spacing="2" Margin="0,0,0,3">
+                              <DockPanel LastChildFill="True">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="1" VerticalAlignment="Center" Margin="4,0,0,0">
+                                  <Button Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22" ToolTip.Tip="{Binding PinTooltip}"
+                                          Command="{Binding $parent[Window].DataContext.TogglePinProjectCommand}"
+                                          CommandParameter="{Binding}">
+                                    <controls:SvgIcon IconName="pin" Width="12" Height="12" Foreground="{Binding PinIconBrush}" />
+                                  </Button>
+                                  <Button Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22" ToolTip.Tip="New chat on SSH host"
+                                          Command="{Binding $parent[Window].DataContext.NewConversationCommand}"
+                                          CommandParameter="{Binding Project}">
+                                    <controls:SvgIcon IconName="plus" Width="12" Height="12" Foreground="#71717a" />
+                                  </Button>
+                                  <Button Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22" ToolTip.Tip="Project actions">
+                                    <controls:SvgIcon IconName="more-vertical" Width="12" Height="12" Foreground="#71717a" />
+                                    <Button.Flyout>
+                                      <MenuFlyout>
+                                        <MenuItem Header="{Binding PinMenuHeader}"
+                                                  Command="{Binding $parent[Window].DataContext.TogglePinProjectCommand}"
+                                                  CommandParameter="{Binding}" />
+                                        <MenuItem Header="Remove from sidebar"
+                                                  Command="{Binding $parent[Window].DataContext.RemoveProjectCommand}"
+                                                  CommandParameter="{Binding}" />
+                                      </MenuFlyout>
+                                    </Button.Flyout>
+                                  </Button>
+                                </StackPanel>
+                                <Button Classes="ListRow" Padding="6,5"
+                                        Command="{Binding $parent[Window].DataContext.ToggleProjectExpandCommand}"
+                                        CommandParameter="{Binding}">
+                                  <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="6">
+                                    <controls:SvgIcon Grid.Column="0" IconName="{Binding ExpandChevronIcon}" Width="10" Height="10" Foreground="#71717a" />
+                                    <controls:SvgIcon Grid.Column="1" IconName="terminal" Width="13" Height="13" Foreground="#60a5fa" />
+                                    <TextBlock Grid.Column="2" Text="{Binding DisplayHeader}" FontSize="12" Foreground="#c4c4cf" TextTrimming="CharacterEllipsis" />
+                                  </Grid>
+                                </Button>
+                              </DockPanel>
+
+                              <ItemsControl ItemsSource="{Binding Conversations}" IsVisible="{Binding IsExpanded}" Margin="16,0,0,0">
+                                <ItemsControl.ItemTemplate>
+                                  <DataTemplate DataType="vm:ConversationListItemViewModel">
+                                    <Button Classes="ListRow" Padding="8,5"
+                                            Command="{Binding $parent[Window].DataContext.OpenConversationCommand}"
+                                            CommandParameter="{Binding}">
+                                      <Button.ContextMenu>
+                                        <ContextMenu>
+                                          <MenuItem Header="Rename Conversation"
+                                                    Command="{Binding $parent[Window].DataContext.OpenRenameConversationCommand}"
+                                                    CommandParameter="{Binding}" />
+                                          <MenuItem Header="{Binding PinMenuHeader}"
+                                                    Command="{Binding $parent[Window].DataContext.TogglePinConversationCommand}"
+                                                    CommandParameter="{Binding}" />
+                                          <MenuItem Header="Delete Conversation"
+                                                    Command="{Binding $parent[Window].DataContext.DeleteConversationCommand}"
+                                                    CommandParameter="{Binding}" />
+                                        </ContextMenu>
+                                      </Button.ContextMenu>
+                                      <DockPanel LastChildFill="True">
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding RelativeTime}" FontSize="10.5" Foreground="#666672" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding Title}" FontSize="12" Foreground="#d4d4d8" TextTrimming="CharacterEllipsis" />
+                                      </DockPanel>
+                                    </Button>
+                                  </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                              </ItemsControl>
+                            </StackPanel>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+                  </StackPanel>
+
                 </StackPanel>
 
                 <!-- Conversations Root (Standalone chats without a project) -->
@@ -440,7 +570,7 @@
                   <ItemsControl.ItemTemplate>
                     <DataTemplate DataType="vm:DiffLineViewModel">
                       <Border Background="{Binding BackgroundBrush}" Padding="8,1">
-                        <SelectableTextBlock Text="{Binding Text}" FontSize="11.2" Foreground="{Binding ForegroundBrush}" />
+                        <controls:DiffLineTextControl Line="{Binding}" FontSize="11.2" />
                       </Border>
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>

@@ -134,7 +134,7 @@ public sealed class AgentActivityAndSegmentsTests
     public void CleanStepSummary_ShortensNoisyTruncatedPaths()
     {
         Assert.Equal(
-            "Viewing MeNote/frontend/src/App.tsx",
+            "Viewing App.tsx",
             AgentActivityFormatter.CleanStepSummary(@"Viewing ...ckUI\www\apps_build\MeNote\frontend\src\App.tsx", AgentStepKind.Read));
     }
 

@@ -33,6 +33,34 @@ public sealed partial class ToastItem : ObservableObject
     public IBrush AccentBrush => SolidColorBrush.Parse(AccentHex);
 }
 
+// Helper bersama untuk badge warna tipe file (dipakai oleh daftar diff dan step timeline agent)
+internal static class FileBadgeHelper
+{
+    public static (string BadgeText, IBrush BadgeBrush, string FallbackIconName) Resolve(string fileName)
+    {
+        var ext = Path.GetExtension(fileName ?? string.Empty).ToLowerInvariant();
+        return ext switch
+        {
+            ".cs" => ("C#", SolidColorBrush.Parse("#34d399"), "file"),
+            ".ts" or ".tsx" => ("TS", SolidColorBrush.Parse("#60a5fa"), "file"),
+            ".js" or ".jsx" or ".mjs" or ".cjs" => ("JS", SolidColorBrush.Parse("#fbbf24"), "file"),
+            ".py" => ("PY", SolidColorBrush.Parse("#60a5fa"), "file"),
+            ".go" => ("GO", SolidColorBrush.Parse("#38bdf8"), "file"),
+            ".rs" => ("RS", SolidColorBrush.Parse("#fb923c"), "file"),
+            ".php" => ("PH", SolidColorBrush.Parse("#a78bfa"), "file"),
+            ".json" => ("{}", SolidColorBrush.Parse("#fbbf24"), "file"),
+            ".md" => ("MD", SolidColorBrush.Parse("#9a9aa6"), "file"),
+            ".axaml" or ".xaml" or ".xml" or ".html" or ".htm" => ("<>", SolidColorBrush.Parse("#a78bfa"), "file"),
+            ".css" or ".scss" or ".sass" => ("#", SolidColorBrush.Parse("#60a5fa"), "file"),
+            ".sql" => ("DB", SolidColorBrush.Parse("#f472b6"), "file"),
+            ".ps1" or ".sh" or ".bat" or ".cmd" => (">_", SolidColorBrush.Parse("#34d399"), "file"),
+            ".yml" or ".yaml" or ".toml" => ("YM", SolidColorBrush.Parse("#f87171"), "file"),
+            ".svg" or ".png" or ".jpg" or ".jpeg" or ".webp" or ".gif" or ".bmp" => (string.Empty, SolidColorBrush.Parse("#a78bfa"), "image"),
+            _ => (string.Empty, SolidColorBrush.Parse("#9a9aa6"), "file")
+        };
+    }
+}
+
 public sealed partial class AgentStepViewModel : ObservableObject
 {
     public AgentStepItem Model { get; }
@@ -85,6 +113,36 @@ public sealed partial class AgentStepViewModel : ObservableObject
         : (DurationMs < 1000 ? $"{DurationMs}ms" : $"{DurationMs / 1000.0:0.#}s");
     public string ExpandChevronIcon => IsExpanded ? "chevron-down" : "chevron-right";
 
+    // Properti tampilan file bergaya Antigravity ("Analyzed C# MarkdownView.cs #L1-85")
+    public bool HasFileDisplay => Kind is AgentStepKind.Read or AgentStepKind.Edit && !string.IsNullOrWhiteSpace(DisplayFileName);
+    public string ActionVerb => Kind == AgentStepKind.Edit
+        ? (Summary.StartsWith("Created", StringComparison.OrdinalIgnoreCase) ? "Created" : "Edited")
+        : (Summary.StartsWith("Viewing", StringComparison.OrdinalIgnoreCase) ? "Viewed" : "Analyzed");
+    public string DisplayFileName
+    {
+        get
+        {
+            if (Kind is not (AgentStepKind.Read or AgentStepKind.Edit)) return string.Empty;
+            if (!string.IsNullOrWhiteSpace(TargetPath))
+            {
+                var fromTarget = Path.GetFileName(TargetPath.Replace('\\', '/').TrimEnd('/'));
+                if (!string.IsNullOrWhiteSpace(fromTarget) && fromTarget.Contains('.')) return fromTarget;
+            }
+            var parts = (Summary ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2)
+            {
+                var tail = parts[^1].Replace('\\', '/').TrimEnd('/');
+                var fromSummary = Path.GetFileName(tail);
+                if (!string.IsNullOrWhiteSpace(fromSummary) && fromSummary.Contains('.')) return fromSummary;
+            }
+            return string.Empty;
+        }
+    }
+    public string FileBadgeText => FileBadgeHelper.Resolve(DisplayFileName).BadgeText;
+    public IBrush FileBadgeBrush => FileBadgeHelper.Resolve(DisplayFileName).BadgeBrush;
+    public bool HasFileBadgeText => !string.IsNullOrEmpty(FileBadgeText);
+    public string FileFallbackIconName => FileBadgeHelper.Resolve(DisplayFileName).FallbackIconName;
+
     partial void OnIsExpandedChanged(bool value) => OnPropertyChanged(nameof(ExpandChevronIcon));
 
     public AgentStepViewModel(AgentStepItem model)
@@ -115,14 +173,25 @@ public sealed partial class AgentStepViewModel : ObservableObject
         OnPropertyChanged(nameof(HasDuration));
         OnPropertyChanged(nameof(DurationLabel));
         OnPropertyChanged(nameof(ExpandChevronIcon));
+        OnPropertyChanged(nameof(HasFileDisplay));
+        OnPropertyChanged(nameof(ActionVerb));
+        OnPropertyChanged(nameof(DisplayFileName));
+        OnPropertyChanged(nameof(FileBadgeText));
+        OnPropertyChanged(nameof(FileBadgeBrush));
+        OnPropertyChanged(nameof(HasFileBadgeText));
+        OnPropertyChanged(nameof(FileFallbackIconName));
     }
 }
 
 public sealed class DiffLineViewModel
 {
+    public string Prefix { get; set; } = string.Empty;
     public string Text { get; set; } = string.Empty;
     public string BackgroundHex { get; set; } = "Transparent";
     public string ForegroundHex { get; set; } = "#d4d4d8";
+    public string EmphasisBackgroundHex { get; set; } = "Transparent";
+    public List<DiffSpan> Spans { get; set; } = [];
+    public List<KryonDesk.App.Controls.HighlightToken>? SyntaxTokens { get; set; }
     public IBrush BackgroundBrush => BackgroundHex == "Transparent" ? Brushes.Transparent : SolidColorBrush.Parse(BackgroundHex);
     public IBrush ForegroundBrush => SolidColorBrush.Parse(ForegroundHex);
 }
@@ -157,19 +226,21 @@ public sealed partial class AssistantSegmentViewModel : ObservableObject
         {
             if (IsWorking)
             {
-                return DurationSeconds >= 1 ? $"{LiveActionText} ({(int)DurationSeconds}s)" : LiveActionText;
+                return DurationSeconds >= 1
+                    ? $"{LiveActionText} ({AgentActivityFormatter.FormatDuration(DurationSeconds)})"
+                    : LiveActionText;
             }
 
-            var dur = DurationSeconds <= 0 ? 0.1 : DurationSeconds;
+            var durText = AgentActivityFormatter.FormatDuration(DurationSeconds);
             if (Steps.Count > 0)
             {
-                return $"Worked for {dur:0.#}s · {Steps.Count} {(Steps.Count == 1 ? "step" : "steps")}";
+                return $"Worked for {durText} · {Steps.Count} {(Steps.Count == 1 ? "step" : "steps")}";
             }
             if (HasReasoning)
             {
-                return $"Thought for {dur:0.#}s";
+                return $"Thought for {durText}";
             }
-            return $"Worked for {dur:0.#}s";
+            return $"Worked for {durText}";
         }
     }
 
@@ -307,26 +378,7 @@ public sealed partial class FileDiffItemViewModel : ObservableObject
         var dir = Path.GetDirectoryName(norm)?.Replace('\\', '/') ?? string.Empty;
         DirectoryPath = string.IsNullOrWhiteSpace(dir) ? string.Empty : dir;
 
-        var ext = Path.GetExtension(FileName).ToLowerInvariant();
-        (BadgeText, BadgeBrush, FallbackIconName) = ext switch
-        {
-            ".cs" => ("C#", SolidColorBrush.Parse("#34d399"), "file"),
-            ".ts" or ".tsx" => ("TS", SolidColorBrush.Parse("#60a5fa"), "file"),
-            ".js" or ".jsx" or ".mjs" or ".cjs" => ("JS", SolidColorBrush.Parse("#fbbf24"), "file"),
-            ".py" => ("PY", SolidColorBrush.Parse("#60a5fa"), "file"),
-            ".go" => ("GO", SolidColorBrush.Parse("#38bdf8"), "file"),
-            ".rs" => ("RS", SolidColorBrush.Parse("#fb923c"), "file"),
-            ".php" => ("PH", SolidColorBrush.Parse("#a78bfa"), "file"),
-            ".json" => ("{}", SolidColorBrush.Parse("#fbbf24"), "file"),
-            ".md" => ("MD", SolidColorBrush.Parse("#9a9aa6"), "file"),
-            ".axaml" or ".xaml" or ".xml" or ".html" or ".htm" => ("<>", SolidColorBrush.Parse("#a78bfa"), "file"),
-            ".css" or ".scss" or ".sass" => ("#", SolidColorBrush.Parse("#60a5fa"), "file"),
-            ".sql" => ("DB", SolidColorBrush.Parse("#f472b6"), "file"),
-            ".ps1" or ".sh" or ".bat" or ".cmd" => (">_", SolidColorBrush.Parse("#34d399"), "file"),
-            ".yml" or ".yaml" or ".toml" => ("YM", SolidColorBrush.Parse("#f87171"), "file"),
-            ".svg" or ".png" or ".jpg" or ".jpeg" or ".webp" or ".gif" or ".bmp" => (string.Empty, SolidColorBrush.Parse("#a78bfa"), "image"),
-            _ => (string.Empty, SolidColorBrush.Parse("#9a9aa6"), "file")
-        };
+        (BadgeText, BadgeBrush, FallbackIconName) = FileBadgeHelper.Resolve(FileName);
     }
 }
 
@@ -395,11 +447,11 @@ public sealed partial class ChatMessageViewModel : ObservableObject
         }
     }
     public string StreamingStatusText =>
-        DurationSeconds >= 1 ? $"{LiveStatusSummary} ({(int)DurationSeconds}s)" : LiveStatusSummary;
+        DurationSeconds >= 1 ? $"{LiveStatusSummary} ({AgentActivityFormatter.FormatDuration(DurationSeconds)})" : LiveStatusSummary;
 
     public string WorkedHeaderText => IsStreaming
-        ? (DurationSeconds >= 1 ? $"Working... ({(int)DurationSeconds}s)" : "Working...")
-        : $"Worked for {(DurationSeconds <= 0 ? 0.1 : DurationSeconds):0.#}s";
+        ? (DurationSeconds >= 1 ? $"Working... ({AgentActivityFormatter.FormatDuration(DurationSeconds)})" : "Working...")
+        : $"Worked for {AgentActivityFormatter.FormatDuration(DurationSeconds)}";
 
     partial void OnContentChanged(string value)
     {
@@ -792,10 +844,13 @@ public sealed partial class ProjectGroupViewModel : ObservableObject
     public System.Collections.ObjectModel.ObservableCollection<ConversationListItemViewModel> Conversations { get; } = [];
 
     public string Subtitle => Project.HostMode == HostMode.Ssh ? "SSH" : "This computer";
-    public string DisplayHeader => $"{Project.Name} · {Subtitle}";
+    public string DisplayHeader => Project.Name;
+    public string ExpandChevronIcon => IsExpanded ? "chevron-down" : "chevron-right";
     public IBrush PinIconBrush => SolidColorBrush.Parse(IsPinned ? "#60a5fa" : "#666672");
     public string PinTooltip => IsPinned ? "Unpin project" : "Pin project";
     public string PinMenuHeader => IsPinned ? "Unpin Project" : "Pin Project";
+
+    partial void OnIsExpandedChanged(bool value) => OnPropertyChanged(nameof(ExpandChevronIcon));
 
     partial void OnIsPinnedChanged(bool value)
     {

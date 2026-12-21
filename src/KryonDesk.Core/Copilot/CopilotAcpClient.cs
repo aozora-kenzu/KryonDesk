@@ -206,7 +206,8 @@ public sealed class CopilotAcpClient
             stepRawMap[id] = (mergedInput, mergedOutput);
 
             var stepKind = MapToolKind(kind, title);
-            var cleanSummary = AgentActivityFormatter.CleanStepSummary(title, stepKind);
+            var targetPath = AgentActivityFormatter.ExtractPathFromInput(mergedInput);
+            var cleanSummary = AgentActivityFormatter.CleanStepSummary(title, stepKind, mergedInput);
             var (formattedDetails, lineRange) = AgentActivityFormatter.FormatToolDetails(mergedInput, mergedOutput, stepKind);
 
             if (!stepMap.TryGetValue(id, out var step))
@@ -216,6 +217,7 @@ public sealed class CopilotAcpClient
                     Id = id,
                     Kind = stepKind,
                     Summary = cleanSummary,
+                    TargetPath = targetPath,
                     LineRange = lineRange,
                     Status = MapToolStatus(status),
                     Details = _redactor.Redact(formattedDetails)
@@ -229,6 +231,10 @@ public sealed class CopilotAcpClient
                 {
                     step.Kind = stepKind;
                     step.Summary = cleanSummary;
+                }
+                if (!string.IsNullOrWhiteSpace(targetPath))
+                {
+                    step.TargetPath = targetPath;
                 }
                 step.Status = MapToolStatus(status);
                 if (!string.IsNullOrWhiteSpace(lineRange))

@@ -6,18 +6,21 @@ using KryonDesk.Core.Security;
 namespace KryonDesk.Core.Storage;
 
 // Repository utama seluruh state portable KryonDesk di folder data/
-public sealed class WorkspaceStore
+public sealed class WorkspaceStore : IDisposable
 {
     private readonly PortablePaths _paths;
     private readonly SecretRedactor _redactor;
+    private readonly ConversationSearchIndex _searchIndex;
 
     public PortablePaths Paths => _paths;
+    public ConversationSearchIndex SearchIndex => _searchIndex;
 
     public WorkspaceStore(PortablePaths paths, SecretRedactor redactor)
     {
         _paths = paths;
         _redactor = redactor;
         _paths.EnsureDirectories();
+        _searchIndex = new ConversationSearchIndex(_paths.SearchIndexFile);
     }
 
     public AppSettings LoadSettings()
@@ -142,7 +145,9 @@ public sealed class WorkspaceStore
                 list.Add(conv);
             }
         }
-        return [.. list.OrderByDescending(c => c.UpdatedAt)];
+        var ordered = list.OrderByDescending(c => c.UpdatedAt).ToList();
+        _searchIndex.SyncAll(ordered);
+        return ordered;
     }
 
     public void SaveConversation(ConversationRecord conversation, bool touchTimestamp = true)
@@ -152,6 +157,7 @@ public sealed class WorkspaceStore
             conversation.UpdatedAt = DateTimeOffset.UtcNow;
         }
         JsonFileStore.SaveAtomic(_paths.GetConversationFile(conversation.Id), conversation);
+        _searchIndex.Upsert(conversation);
     }
 
     public void DeleteConversation(string conversationId)
@@ -161,6 +167,15 @@ public sealed class WorkspaceStore
         {
             File.Delete(path);
         }
+        _searchIndex.Delete(conversationId);
+    }
+
+    public List<string> SearchConversationIds(string query, int limit = 25)
+        => _searchIndex.SearchIds(query, limit);
+
+    public void Dispose()
+    {
+        _searchIndex.Dispose();
     }
 
     private void RegisterProviderSecrets(IEnumerable<ProviderConfig> providers)

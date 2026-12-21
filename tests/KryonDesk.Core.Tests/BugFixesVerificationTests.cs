@@ -254,4 +254,145 @@ public sealed class BugFixesVerificationTests
             if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task WorkspaceTools_RemoteWriteAbortsWhenReadReturnsPermissionError()
+    {
+        var fakeSsh = new FakeSshClient
+        {
+            ReadResult = (Handled: true, Exists: true, Content: string.Empty, Error: "Permission denied")
+        };
+        using var tools = new WorkspaceTools(new SecretRedactor(), fakeSsh);
+        var sshHost = new SshHostConfig { Name = "prod", Host = "example.test", Username = "ubuntu" };
+
+        var outcome = await tools.ExecuteAsync(
+            "write_file",
+            """{"path":"config.yml","content":"overwritten"}""",
+            string.Empty,
+            HostMode.Ssh,
+            sshHost,
+            CancellationToken.None);
+
+        Assert.True(outcome.IsError);
+        Assert.Contains("Aborted write", outcome.Output);
+        Assert.False(fakeSsh.WriteCalled);
+    }
+
+    [Fact]
+    public async Task WorkspaceTools_SshModeNeverFallsBackToLocalWorkspaceFiles()
+    {
+        var temp = Path.Combine(Path.GetTempPath(), "kryon_ssh_nofb_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temp);
+        try
+        {
+            var localFile = Path.Combine(temp, "secret.txt");
+            File.WriteAllText(localFile, "LOCAL_CONTENT");
+
+            var fakeSsh = new FakeSshClient
+            {
+                ReadResult = (Handled: false, Exists: false, Content: string.Empty, Error: string.Empty),
+                WriteResult = (Handled: false, Error: string.Empty),
+                ListResult = (Handled: false, Items: [], Error: string.Empty)
+            };
+            using var tools = new WorkspaceTools(new SecretRedactor(), fakeSsh);
+            var sshHost = new SshHostConfig { Name = "remote-box", Host = "remote.example.test", Username = "dev" };
+
+            var readRes = await tools.ExecuteAsync("read_file", """{"path":"secret.txt"}""", temp, HostMode.Ssh, sshHost, CancellationToken.None);
+            var writeRes = await tools.ExecuteAsync("write_file", """{"path":"secret.txt","content":"MUTATED"}""", temp, HostMode.Ssh, sshHost, CancellationToken.None);
+            var editRes = await tools.ExecuteAsync("edit_file", """{"path":"secret.txt","target":"LOCAL","replacement":"HACKED"}""", temp, HostMode.Ssh, sshHost, CancellationToken.None);
+            var listRes = await tools.ExecuteAsync("list_directory", "{}", temp, HostMode.Ssh, sshHost, CancellationToken.None);
+            var searchRes = await tools.ExecuteAsync("search_files", """{"query":"LOCAL"}""", temp, HostMode.Ssh, sshHost, CancellationToken.None);
+
+            Assert.True(readRes.IsError);
+            Assert.True(writeRes.IsError);
+            Assert.True(editRes.IsError);
+            Assert.True(listRes.IsError);
+            Assert.True(searchRes.IsError);
+            Assert.Equal("LOCAL_CONTENT", File.ReadAllText(localFile));
+        }
+        finally
+        {
+            if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void UnifiedDiffBuilder_DoesNotCountPhantomLineForTrailingNewline()
+    {
+        var created = UnifiedDiffBuilder.Build("new.txt", "/tmp/new.txt", string.Empty, "line1\nline2\n", isNewFile: true);
+        Assert.Equal(2, created.AddedLines);
+        Assert.Equal(0, created.RemovedLines);
+
+        var deleted = UnifiedDiffBuilder.Build("old.txt", "/tmp/old.txt", "line1\n", string.Empty, isNewFile: false);
+        Assert.Equal(0, deleted.AddedLines);
+        Assert.Equal(1, deleted.RemovedLines);
+    }
+
+    [Fact]
+    public void GitHubUpdateService_CleanupLeftoverBackups_RemovesBakAndStaleArtifacts()
+    {
+        var temp = Path.Combine(Path.GetTempPath(), "kryon_cleanup_" + Guid.NewGuid().ToString("N"));
+        var updatesDir = Path.Combine(temp, "data", "updates");
+        Directory.CreateDirectory(updatesDir);
+        try
+        {
+            var fakeExe = Path.Combine(temp, "KryonDesk.exe");
+            var fakeBak = fakeExe + ".bak";
+            var staleScript = Path.Combine(updatesDir, "apply-update.ps1");
+            File.WriteAllText(fakeExe, "new");
+            File.WriteAllText(fakeBak, "old");
+            File.WriteAllText(staleScript, "# script");
+            File.SetLastWriteTimeUtc(staleScript, DateTime.UtcNow.AddMinutes(-10));
+
+            GitHubUpdateService.CleanupLeftoverBackups(fakeExe, updatesDir);
+
+            Assert.True(File.Exists(fakeExe));
+            Assert.False(File.Exists(fakeBak));
+            Assert.False(File.Exists(staleScript));
+        }
+        finally
+        {
+            if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void AgentActivityFormatter_FormatsDurationCleanFileNameAndCommands()
+    {
+        Assert.Equal("5.9s", AgentActivityFormatter.FormatDuration(5.9));
+        Assert.Equal("1m", AgentActivityFormatter.FormatDuration(60));
+        Assert.Equal("4m 5s", AgentActivityFormatter.FormatDuration(245.1));
+
+        var rawJson = """{"path":"C:\\EnvStackUI\\www\\apps_build\\KryonDesk\\src\\KryonDesk.Core\\Providers\\ResilientHttpHandler.cs"}""";
+        var summary = AgentActivityFormatter.CleanStepSummary("Viewing ryonDesk.Core/Providers/ResilientHttpHandler.cs", AgentStepKind.Read, rawJson);
+        Assert.Equal("Viewing ResilientHttpHandler.cs", summary);
+
+        Assert.Equal("Checked git diff", AgentActivityFormatter.CleanStepSummary("git --no-pager diff -- src/KryonDesk.Core/Agent/UnifiedDiffBuilder.cs", AgentStepKind.Git));
+        Assert.Equal("Ran dotnet test", AgentActivityFormatter.CleanStepSummary("Set-Location 'C:\\proj'; dotnet test --nologo", AgentStepKind.Command));
+    }
+
+    private sealed class FakeSshClient : ISshSessionClient
+    {
+        public (bool Handled, bool Exists, string Content, string Error) ReadResult { get; set; }
+        public (bool Handled, string Error) WriteResult { get; set; } = (true, string.Empty);
+        public (bool Handled, List<string> Items, string Error) ListResult { get; set; } = (true, [], string.Empty);
+        public bool WriteCalled { get; private set; }
+
+        public Task<(bool Handled, int ExitCode, string StdOut, string StdErr)> TryRunCommandAsync(SshHostConfig host, string command, CancellationToken ct = default)
+            => Task.FromResult((false, -1, string.Empty, string.Empty));
+
+        public Task<(bool Handled, bool Exists, string Content, string Error)> TryReadFileAsync(SshHostConfig host, string remotePath, CancellationToken ct = default)
+            => Task.FromResult(ReadResult);
+
+        public Task<(bool Handled, string Error)> TryWriteFileAsync(SshHostConfig host, string remotePath, string content, CancellationToken ct = default)
+        {
+            WriteCalled = true;
+            return Task.FromResult(WriteResult);
+        }
+
+        public Task<(bool Handled, List<string> Items, string Error)> TryListDirectoryAsync(SshHostConfig host, string remotePath, CancellationToken ct = default)
+            => Task.FromResult(ListResult);
+
+        public void Dispose() { }
+    }
 }

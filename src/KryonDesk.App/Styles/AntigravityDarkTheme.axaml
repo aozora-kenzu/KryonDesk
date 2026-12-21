@@ -388,4 +388,68 @@
     <Setter Property="Foreground" Value="#3b82f6" />
   </Style>
 
+  <!-- ScrollBar ramping 6px tetap (tanpa tombol panah & tidak mengembang saat di-hover agar tidak menutupi kode) -->
+  <Style Selector="ScrollBar:horizontal">
+    <Setter Property="Height" Value="6" />
+    <Setter Property="MinHeight" Value="6" />
+    <Setter Property="MaxHeight" Value="6" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Margin" Value="0,2,0,0" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Grid Background="Transparent" Height="6">
+          <Track Name="PART_Track"
+                 Orientation="Horizontal"
+                 Minimum="{TemplateBinding Minimum}"
+                 Maximum="{TemplateBinding Maximum}"
+                 Value="{TemplateBinding Value, Mode=TwoWay}"
+                 ViewportSize="{TemplateBinding ViewportSize}"
+                 IsDirectionReversed="False">
+            <Track.Thumb>
+              <Thumb MinWidth="28" Height="5" CornerRadius="3" Background="#2e2e38" />
+            </Track.Thumb>
+          </Track>
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <Style Selector="ScrollBar:vertical">
+    <Setter Property="Width" Value="6" />
+    <Setter Property="MinWidth" Value="6" />
+    <Setter Property="MaxWidth" Value="6" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Margin" Value="2,0,0,0" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Grid Background="Transparent" Width="6">
+          <Track Name="PART_Track"
+                 Orientation="Vertical"
+                 Minimum="{TemplateBinding Minimum}"
+                 Maximum="{TemplateBinding Maximum}"
+                 Value="{TemplateBinding Value, Mode=TwoWay}"
+                 ViewportSize="{TemplateBinding ViewportSize}"
+                 IsDirectionReversed="True">
+            <Track.Thumb>
+              <Thumb MinHeight="28" Width="5" CornerRadius="3" Background="#2e2e38" />
+            </Track.Thumb>
+          </Track>
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <Style Selector="ScrollBar /template/ Thumb">
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Background" Value="#2e2e38" />
+  </Style>
+
+  <Style Selector="ScrollBar /template/ Thumb:pointerover">
+    <Setter Property="Background" Value="#4b4b5c" />
+  </Style>
+
+  <Style Selector="ScrollBar /template/ Thumb:pressed">
+    <Setter Property="Background" Value="#60a5fa" />
+  </Style>
+
 </Styles>
