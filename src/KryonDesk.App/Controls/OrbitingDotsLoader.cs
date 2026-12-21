@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 
 namespace KryonDesk.App.Controls;
 
@@ -20,6 +21,7 @@ public sealed class OrbitingDotsLoader : Control
 
     private readonly DispatcherTimer _timer;
     private readonly Stopwatch _clock = new();
+    private readonly List<Visual> _trackedAncestors = [];
     private bool _isAttached;
 
     public OrbitingDotsLoader()
@@ -30,13 +32,22 @@ public sealed class OrbitingDotsLoader : Control
         {
             Interval = TimeSpan.FromMilliseconds(16)
         };
-        _timer.Tick += (_, _) => InvalidateVisual();
+        _timer.Tick += (_, _) =>
+        {
+            if (!_isAttached || !IsEffectivelyVisible || !IsEnabled)
+            {
+                UpdateTimerState();
+                return;
+            }
+            InvalidateVisual();
+        };
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
         _isAttached = true;
+        AttachAncestorVisibilityWatchers();
         UpdateTimerState();
     }
 
@@ -44,6 +55,7 @@ public sealed class OrbitingDotsLoader : Control
     {
         base.OnDetachedFromVisualTree(e);
         _isAttached = false;
+        DetachAncestorVisibilityWatchers();
         UpdateTimerState();
     }
 
@@ -56,9 +68,40 @@ public sealed class OrbitingDotsLoader : Control
         }
     }
 
+    private void AttachAncestorVisibilityWatchers()
+    {
+        DetachAncestorVisibilityWatchers();
+        var current = this.GetVisualParent();
+        var hops = 0;
+        while (current is not null && hops < 12)
+        {
+            current.PropertyChanged += OnAncestorPropertyChanged;
+            _trackedAncestors.Add(current);
+            current = current.GetVisualParent();
+            hops++;
+        }
+    }
+
+    private void DetachAncestorVisibilityWatchers()
+    {
+        foreach (var ancestor in _trackedAncestors)
+        {
+            ancestor.PropertyChanged -= OnAncestorPropertyChanged;
+        }
+        _trackedAncestors.Clear();
+    }
+
+    private void OnAncestorPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs change)
+    {
+        if (change.Property == IsVisibleProperty)
+        {
+            UpdateTimerState();
+        }
+    }
+
     private void UpdateTimerState()
     {
-        var shouldRun = _isAttached && IsVisible && IsEnabled;
+        var shouldRun = _isAttached && IsEffectivelyVisible && IsEnabled;
         if (shouldRun)
         {
             if (!_clock.IsRunning) _clock.Start();

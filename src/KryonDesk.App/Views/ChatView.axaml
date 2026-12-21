@@ -139,7 +139,7 @@
                                 Spacing="6"
                                 Margin="4,2,0,0"
                                 VerticalAlignment="Center">
-                      <controls:OrbitingDotsLoader Width="22" Height="13" VerticalAlignment="Center" />
+                      <controls:OrbitingDotsLoader IsVisible="{Binding ShowThinkingPlaceholder}" Width="22" Height="13" VerticalAlignment="Center" />
                       <TextBlock Text="{Binding StreamingStatusText}" FontSize="12" Foreground="#9a9aa6" VerticalAlignment="Center" />
                     </StackPanel>
 
@@ -280,7 +280,7 @@
                                 Spacing="6"
                                 Margin="2,2,0,0"
                                 VerticalAlignment="Center">
-                      <controls:OrbitingDotsLoader Width="20" Height="12" VerticalAlignment="Center" />
+                      <controls:OrbitingDotsLoader IsVisible="{Binding IsStreamingAndHasContent}" Width="20" Height="12" VerticalAlignment="Center" />
                       <TextBlock Text="Streaming..." FontSize="11" Foreground="#9a9aa6" VerticalAlignment="Center" />
                     </StackPanel>
 

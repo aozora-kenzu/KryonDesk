@@ -197,7 +197,7 @@ public sealed class CopilotAcpClient
             reasoningBuilder.Append(delta);
             ctx.OnReasoningDelta?.Invoke(delta);
         };
-        session.OnToolCallUpdate = (id, title, kind, status, rawInput, rawOutput) =>
+        session.OnToolCallUpdate = (id, title, kind, status, rawInput, rawOutput, locationPath, locationLine) =>
         {
             hadNonTextSinceLastText = true;
             stepRawMap.TryGetValue(id, out var prevRaw);
@@ -207,8 +207,17 @@ public sealed class CopilotAcpClient
 
             var stepKind = MapToolKind(kind, title);
             var targetPath = AgentActivityFormatter.ExtractPathFromInput(mergedInput);
-            var cleanSummary = AgentActivityFormatter.CleanStepSummary(title, stepKind, mergedInput);
-            var (formattedDetails, lineRange) = AgentActivityFormatter.FormatToolDetails(mergedInput, mergedOutput, stepKind);
+            if (string.IsNullOrWhiteSpace(targetPath) && !string.IsNullOrWhiteSpace(locationPath))
+            {
+                targetPath = AgentActivityFormatter.NormalizePathString(locationPath);
+            }
+            if (string.IsNullOrWhiteSpace(targetPath))
+            {
+                targetPath = AgentActivityFormatter.ExtractPathFromTitle(title);
+            }
+
+            var cleanSummary = AgentActivityFormatter.CleanStepSummary(title, stepKind, mergedInput, targetPath);
+            var (formattedDetails, lineRange) = AgentActivityFormatter.FormatToolDetails(mergedInput, mergedOutput, stepKind, targetPath, locationLine);
 
             if (!stepMap.TryGetValue(id, out var step))
             {
@@ -829,6 +838,32 @@ public sealed class CopilotAcpClient
         _ => AgentStepStatus.Running
     };
 
+    internal static (string Path, int? Line) ParseToolCallLocation(JsonElement paramsEl)
+    {
+        if (paramsEl.ValueKind != JsonValueKind.Object) return (string.Empty, null);
+        var updateEl = paramsEl.TryGetProperty("update", out var u) && u.ValueKind == JsonValueKind.Object ? u : paramsEl;
+        if (!updateEl.TryGetProperty("locations", out var locsEl) || locsEl.ValueKind != JsonValueKind.Array)
+        {
+            return (string.Empty, null);
+        }
+
+        foreach (var loc in locsEl.EnumerateArray())
+        {
+            if (loc.ValueKind != JsonValueKind.Object) continue;
+            var path = ReadStr(loc, "path");
+            if (string.IsNullOrWhiteSpace(path)) path = ReadStr(loc, "uri");
+            int? line = loc.TryGetProperty("line", out var lineEl) && lineEl.ValueKind == JsonValueKind.Number && lineEl.TryGetInt32(out var lVal) && lVal > 0
+                ? lVal
+                : null;
+            if (!string.IsNullOrWhiteSpace(path))
+            {
+                return (AgentActivityFormatter.NormalizePathString(path), line);
+            }
+        }
+
+        return (string.Empty, null);
+    }
+
     private static string ExtractContentText(JsonElement el)
     {
         if (!el.TryGetProperty("content", out var content)) return string.Empty;
@@ -874,7 +909,7 @@ public sealed class CopilotAcpClient
         public bool SupportsImagePrompt { get; set; } = true;
         public Action<string>? OnTextDelta { get; set; }
         public Action<string>? OnReasoningDelta { get; set; }
-        public Action<string, string, string, string, string, string>? OnToolCallUpdate { get; set; }
+        public Action<string, string, string, string, string, string, string, int?>? OnToolCallUpdate { get; set; }
         public Func<string, string, JsonElement, CancellationToken, Task<string?>>? PermissionHandler { get; set; }
 
         public AcpProcessSession(Process process, SecretRedactor redactor, AppLogService log)
@@ -979,7 +1014,11 @@ public sealed class CopilotAcpClient
                             var parsed = ParseSessionUpdate(updParams);
                             if (parsed.Kind == "text" && !string.IsNullOrEmpty(parsed.Text)) OnTextDelta?.Invoke(parsed.Text);
                             else if (parsed.Kind == "thought" && !string.IsNullOrEmpty(parsed.Text)) OnReasoningDelta?.Invoke(parsed.Text);
-                            else if (parsed.Kind == "tool") OnToolCallUpdate?.Invoke(parsed.ToolId, parsed.ToolTitle, parsed.ToolKind, parsed.ToolStatus, parsed.ToolDetails, parsed.ToolOutput);
+                            else if (parsed.Kind == "tool")
+                            {
+                                var (locPath, locLine) = ParseToolCallLocation(updParams);
+                                OnToolCallUpdate?.Invoke(parsed.ToolId, parsed.ToolTitle, parsed.ToolKind, parsed.ToolStatus, parsed.ToolDetails, parsed.ToolOutput, locPath, locLine);
+                            }
                         }
                     }
                     else if (hasNumericId && idEl.TryGetInt64(out var respId) && _pending.TryRemove(respId, out var tcs))

@@ -116,24 +116,35 @@ public sealed partial class AgentStepViewModel : ObservableObject
     // Properti tampilan file bergaya Antigravity ("Analyzed C# MarkdownView.cs #L1-85")
     public bool HasFileDisplay => Kind is AgentStepKind.Read or AgentStepKind.Edit && !string.IsNullOrWhiteSpace(DisplayFileName);
     public string ActionVerb => Kind == AgentStepKind.Edit
-        ? (Summary.StartsWith("Created", StringComparison.OrdinalIgnoreCase) ? "Created" : "Edited")
-        : (Summary.StartsWith("Viewing", StringComparison.OrdinalIgnoreCase) ? "Viewed" : "Analyzed");
+        ? (Summary.StartsWith("Created", StringComparison.OrdinalIgnoreCase) ? "Created"
+            : Summary.StartsWith("Deleted", StringComparison.OrdinalIgnoreCase) ? "Deleted" : "Edited")
+        : (Status == AgentStepStatus.Running ? "Viewing" : "Analyzed");
     public string DisplayFileName
     {
         get
         {
             if (Kind is not (AgentStepKind.Read or AgentStepKind.Edit)) return string.Empty;
-            if (!string.IsNullOrWhiteSpace(TargetPath))
+
+            var fromTarget = AgentActivityFormatter.ExtractSafeFileName(TargetPath);
+            if (!string.IsNullOrWhiteSpace(fromTarget) && fromTarget.Contains('.'))
             {
-                var fromTarget = Path.GetFileName(TargetPath.Replace('\\', '/').TrimEnd('/'));
-                if (!string.IsNullOrWhiteSpace(fromTarget) && fromTarget.Contains('.')) return fromTarget;
+                return fromTarget;
             }
+
+            var fromTitle = AgentActivityFormatter.ExtractSafeFileName(AgentActivityFormatter.ExtractPathFromTitle(Summary));
+            if (!string.IsNullOrWhiteSpace(fromTitle) && fromTitle.Contains('.'))
+            {
+                return fromTitle;
+            }
+
             var parts = (Summary ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries);
             if (parts.Length >= 2)
             {
-                var tail = parts[^1].Replace('\\', '/').TrimEnd('/');
-                var fromSummary = Path.GetFileName(tail);
-                if (!string.IsNullOrWhiteSpace(fromSummary) && fromSummary.Contains('.')) return fromSummary;
+                var fromSummary = AgentActivityFormatter.ExtractSafeFileName(parts[^1]);
+                if (!string.IsNullOrWhiteSpace(fromSummary) && fromSummary.Contains('.'))
+                {
+                    return fromSummary;
+                }
             }
             return string.Empty;
         }

@@ -6,7 +6,7 @@ using KryonDesk.Core.Models;
 
 namespace KryonDesk.Core.Agent;
 
-// Memformat ringkasan aksi AI yang sedang berjalan dan detail input/output agar rapi & mudah dibaca
+// Memformat ringkasan aksi AI yang sedang berjalan dan detail input/output agar rapi & seragam dengan Antigravity
 public static partial class AgentActivityFormatter
 {
     private const int MaxOutputChars = 2200;
@@ -18,6 +18,80 @@ public static partial class AgentActivityFormatter
         "Calling", "Thinking", "Inspecting", "Deleting"
     ];
 
+    private static readonly string[] FileTitlePrefixes =
+    [
+        "Read File ", "View File ", "Viewing File ", "Reading File ",
+        "Edit File ", "Editing File ", "Edited File ",
+        "Write File ", "Writing File ", "Wrote File ",
+        "Create File ", "Creating File ", "Created File ",
+        "Delete File ", "Deleting File ", "Deleted File ",
+        "Inspect File ", "Inspecting File ", "Analyze File ", "Analyzing File ", "Analyzed File ",
+        "Read ", "View ", "Viewing ", "Reading ", "Viewed ",
+        "Analyzed ", "Analyzing ", "Analyze ",
+        "Edit ", "Editing ", "Edited ",
+        "Write ", "Writing ", "Wrote ",
+        "Create ", "Creating ", "Created ",
+        "Delete ", "Deleting ", "Deleted ",
+        "Inspect ", "Inspecting "
+    ];
+
+    private static readonly string[] DirTitlePrefixes =
+    [
+        "List Directory ", "Listing Directory ", "Listed Directory ",
+        "List Dir ", "Listing Dir ", "List Files ", "Listing Files ",
+        "List ", "Listing ", "Listed "
+    ];
+
+    public static string NormalizePathString(string? rawPath)
+    {
+        if (string.IsNullOrWhiteSpace(rawPath)) return string.Empty;
+
+        var cleaned = rawPath.Trim().Trim('"', '\'', '`');
+        if (cleaned.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
+        {
+            // Hapus scheme "file://" saja agar file:///etc/hosts tetap jadi "/etc/hosts", sedangkan file:///C:/... jadi "/C:/..." lalu dinormalisasi di bawah
+            cleaned = cleaned[7..];
+        }
+
+        if (cleaned.StartsWith("...", StringComparison.Ordinal))
+        {
+            cleaned = cleaned[3..].TrimStart('\\', '/');
+        }
+
+        cleaned = cleaned.Replace('\\', '/');
+
+        // Normalisasi path Windows yang diawali slash dari Go/ACP (mis. "/C:/EnvStackUI/..." -> "C:/EnvStackUI/...")
+        if (cleaned.Length >= 3 && cleaned[0] == '/' && char.IsLetter(cleaned[1]) && cleaned[2] == ':')
+        {
+            cleaned = cleaned[1..];
+        }
+
+        // Hapus akhiran line-range bila menempel di path (mis. "foo.cs#L1-50", "foo.cs:1-50", "foo.cs (lines 1-50)")
+        cleaned = TrailingLineRangeRegex().Replace(cleaned, string.Empty).Trim();
+
+        return cleaned;
+    }
+
+    public static bool IsTruncatedEllipsisToken(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return true;
+        var t = value.Trim();
+        return t == "..." || t == ".." || t == "." || t.EndsWith("...", StringComparison.Ordinal);
+    }
+
+    public static string ExtractSafeFileName(string? rawPath)
+    {
+        var normalized = NormalizePathString(rawPath);
+        if (string.IsNullOrWhiteSpace(normalized)) return string.Empty;
+
+        var trimmed = normalized.TrimEnd('/');
+        if (string.IsNullOrWhiteSpace(trimmed)) return string.Empty;
+
+        var name = Path.GetFileName(trimmed);
+        if (IsTruncatedEllipsisToken(name)) return string.Empty;
+        return name;
+    }
+
     public static string FormatLiveAction(AgentStepItem? step, bool hasReasoning)
     {
         if (step is null)
@@ -25,11 +99,35 @@ public static partial class AgentActivityFormatter
             return hasReasoning ? "Thinking..." : "Working...";
         }
 
-        var raw = (step.Summary ?? string.Empty)
+        // Untuk aksi baca/edit file, tampilkan nama file bersih bila ada TargetPath atau full path / prefix "Read File ..."
+        if (step.Kind is AgentStepKind.Read or AgentStepKind.Edit)
+        {
+            var fileName = ExtractSafeFileName(step.TargetPath);
+            if (string.IsNullOrWhiteSpace(fileName) &&
+                !string.IsNullOrWhiteSpace(step.Summary) &&
+                (EmbeddedFullPathRegex().IsMatch(step.Summary) ||
+                 step.Summary.StartsWith("Read File ", StringComparison.OrdinalIgnoreCase) ||
+                 step.Summary.StartsWith("View File ", StringComparison.OrdinalIgnoreCase) ||
+                 step.Summary.StartsWith("Viewing File ", StringComparison.OrdinalIgnoreCase) ||
+                 step.Summary.StartsWith("Edit File ", StringComparison.OrdinalIgnoreCase) ||
+                 step.Summary.StartsWith("Write File ", StringComparison.OrdinalIgnoreCase)))
+            {
+                fileName = ExtractSafeFileName(ExtractPathFromTitle(step.Summary));
+            }
+            if (!string.IsNullOrWhiteSpace(fileName))
+            {
+                var liveVerb = step.Kind == AgentStepKind.Edit
+                    ? ((step.Summary ?? string.Empty).StartsWith("Created", StringComparison.OrdinalIgnoreCase) ? "Creating" : "Editing")
+                    : "Viewing";
+                return $"{liveVerb} {fileName}";
+            }
+        }
+
+        var raw = ReplaceEmbeddedFullPaths((step.Summary ?? string.Empty)
             .Replace('\r', ' ')
             .Replace('\n', ' ')
             .Replace('\t', ' ')
-            .Trim();
+            .Trim());
 
         while (raw.Contains("  ", StringComparison.Ordinal))
         {
@@ -50,6 +148,23 @@ public static partial class AgentActivityFormatter
             };
         }
 
+        if (raw.StartsWith("Viewing File ", StringComparison.OrdinalIgnoreCase))
+        {
+            raw = "Viewing " + raw[13..].TrimStart();
+        }
+        else if (raw.StartsWith("Read File ", StringComparison.OrdinalIgnoreCase))
+        {
+            raw = "Viewing " + raw[10..].TrimStart();
+        }
+        else if (raw.StartsWith("Edit File ", StringComparison.OrdinalIgnoreCase))
+        {
+            raw = "Editing " + raw[10..].TrimStart();
+        }
+        else if (raw.StartsWith("Write File ", StringComparison.OrdinalIgnoreCase))
+        {
+            raw = "Editing " + raw[11..].TrimStart();
+        }
+
         string formatted;
         if (KnownGerunds.Any(g => raw.StartsWith(g, StringComparison.OrdinalIgnoreCase)))
         {
@@ -59,25 +174,43 @@ public static partial class AgentActivityFormatter
         {
             formatted = "Viewing " + raw[5..].TrimStart();
         }
+        else if (raw.StartsWith("Analyzed ", StringComparison.OrdinalIgnoreCase))
+        {
+            formatted = "Viewing " + raw[9..].TrimStart();
+        }
+        else if (raw.StartsWith("Viewed ", StringComparison.OrdinalIgnoreCase))
+        {
+            formatted = "Viewing " + raw[7..].TrimStart();
+        }
         else if (raw.StartsWith("Edit ", StringComparison.OrdinalIgnoreCase))
         {
             formatted = "Editing " + raw[5..].TrimStart();
+        }
+        else if (raw.StartsWith("Edited ", StringComparison.OrdinalIgnoreCase))
+        {
+            formatted = "Editing " + raw[7..].TrimStart();
         }
         else if (raw.StartsWith("Write ", StringComparison.OrdinalIgnoreCase))
         {
             formatted = "Editing " + raw[6..].TrimStart();
         }
+        else if (raw.StartsWith("Created ", StringComparison.OrdinalIgnoreCase))
+        {
+            formatted = "Creating " + raw[8..].TrimStart();
+        }
         else if (raw.StartsWith("Search ", StringComparison.OrdinalIgnoreCase))
         {
             formatted = "Searching " + raw[7..].TrimStart();
         }
-        else if (raw.StartsWith("List ", StringComparison.OrdinalIgnoreCase))
+        else if (raw.StartsWith("List ", StringComparison.OrdinalIgnoreCase) || raw.StartsWith("Listed ", StringComparison.OrdinalIgnoreCase))
         {
-            formatted = "Finding " + raw[5..].TrimStart();
+            var idx = raw.IndexOf(' ');
+            formatted = "Finding " + raw[(idx + 1)..].TrimStart();
         }
-        else if (raw.StartsWith("Run ", StringComparison.OrdinalIgnoreCase))
+        else if (raw.StartsWith("Run ", StringComparison.OrdinalIgnoreCase) || raw.StartsWith("Ran ", StringComparison.OrdinalIgnoreCase))
         {
-            formatted = "Running " + raw[4..].TrimStart();
+            var idx = raw.IndexOf(' ');
+            formatted = "Running " + raw[(idx + 1)..].TrimStart();
         }
         else
         {
@@ -98,15 +231,9 @@ public static partial class AgentActivityFormatter
 
     public static string ShortenPathForDisplay(string rawPath)
     {
-        if (string.IsNullOrWhiteSpace(rawPath)) return string.Empty;
+        var normalized = NormalizePathString(rawPath);
+        if (string.IsNullOrWhiteSpace(normalized)) return string.Empty;
 
-        var cleaned = rawPath.Trim().Trim('"', '\'');
-        if (cleaned.StartsWith("...", StringComparison.Ordinal))
-        {
-            cleaned = cleaned[3..].TrimStart('\\', '/');
-        }
-
-        var normalized = cleaned.Replace('\\', '/');
         var segments = normalized.Split('/', StringSplitOptions.RemoveEmptyEntries);
         if (segments.Length > 4)
         {
@@ -149,20 +276,91 @@ public static partial class AgentActivityFormatter
                 return string.Empty;
             }
 
-            foreach (var propName in new[] { "path", "file_path", "filePath", "target_path", "file" })
+            // Cek properti path secara case-insensitive agar menangkap skema Antigravity (AbsolutePath, TargetFile, DirectoryPath, dll.)
+            var pathKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
-                if (doc.RootElement.TryGetProperty(propName, out var el) && el.ValueKind == JsonValueKind.String)
+                "path", "file_path", "filepath", "target_path", "targetpath",
+                "target_file", "targetfile", "absolute_path", "absolutepath",
+                "directory_path", "directorypath", "search_path", "searchpath",
+                "file", "uri", "file_uri", "fileuri"
+            };
+
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if (pathKeys.Contains(prop.Name) && prop.Value.ValueKind == JsonValueKind.String)
                 {
-                    var val = el.GetString()?.Trim();
-                    if (!string.IsNullOrWhiteSpace(val))
+                    var normalized = NormalizePathString(prop.Value.GetString());
+                    if (!string.IsNullOrWhiteSpace(normalized) && !IsTruncatedEllipsisToken(normalized))
                     {
-                        return val.Replace('\\', '/');
+                        return normalized;
+                    }
+                }
+            }
+
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if ((prop.Name.Equals("paths", StringComparison.OrdinalIgnoreCase) ||
+                     prop.Name.Equals("files", StringComparison.OrdinalIgnoreCase)) &&
+                    prop.Value.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in prop.Value.EnumerateArray())
+                    {
+                        if (item.ValueKind == JsonValueKind.String)
+                        {
+                            var normalized = NormalizePathString(item.GetString());
+                            if (!string.IsNullOrWhiteSpace(normalized) && !IsTruncatedEllipsisToken(normalized))
+                            {
+                                return normalized;
+                            }
+                        }
                     }
                 }
             }
         }
         catch
         {
+        }
+
+        return string.Empty;
+    }
+
+    public static string ExtractPathFromTitle(string? rawTitle)
+    {
+        if (string.IsNullOrWhiteSpace(rawTitle)) return string.Empty;
+        var trimmed = rawTitle.Trim();
+
+        foreach (var prefix in FileTitlePrefixes)
+        {
+            if (trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                var rest = NormalizePathString(trimmed[prefix.Length..]);
+                if (!string.IsNullOrWhiteSpace(rest) && !IsTruncatedEllipsisToken(rest))
+                {
+                    return rest;
+                }
+            }
+        }
+
+        foreach (var prefix in DirTitlePrefixes)
+        {
+            if (trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                var rest = NormalizePathString(trimmed[prefix.Length..]);
+                if (!string.IsNullOrWhiteSpace(rest) && !IsTruncatedEllipsisToken(rest))
+                {
+                    return rest;
+                }
+            }
+        }
+
+        var pathMatch = EmbeddedFullPathRegex().Match(trimmed);
+        if (pathMatch.Success)
+        {
+            var candidate = NormalizePathString(pathMatch.Value);
+            if (!string.IsNullOrWhiteSpace(candidate) && !IsTruncatedEllipsisToken(candidate))
+            {
+                return candidate;
+            }
         }
 
         return string.Empty;
@@ -189,6 +387,7 @@ public static partial class AgentActivityFormatter
         }
 
         var lower = cmd.ToLowerInvariant();
+        if (lower.Contains("update_steps") || lower.Contains("update_plan")) return "Updated task steps";
         if (lower.Contains("git ") && lower.Contains(" diff")) return "Checked git diff";
         if (lower.Contains("git ") && lower.Contains(" status")) return "Checked git status";
         if (lower.Contains("git ") && lower.Contains(" log")) return "Checked git log";
@@ -204,45 +403,55 @@ public static partial class AgentActivityFormatter
         if (lower.StartsWith("npm test", StringComparison.Ordinal)) return "Ran npm test";
         if (lower.StartsWith("npm run build", StringComparison.Ordinal)) return "Ran npm run build";
 
-        return cmd.Length > 64 ? cmd[..61].TrimEnd() + "..." : cmd;
+        var cleaned = ReplaceEmbeddedFullPaths(cmd);
+        return cleaned.Length > 64 ? cleaned[..61].TrimEnd() + "..." : cleaned;
     }
 
-    public static string CleanStepSummary(string rawTitle, AgentStepKind kind, string? rawInputJson = null)
+    public static string CleanStepSummary(string rawTitle, AgentStepKind kind, string? rawInputJson = null, string? locationPath = null)
     {
         var trimmed = (rawTitle ?? string.Empty).Trim();
         var inputPath = ExtractPathFromInput(rawInputJson);
+        var effectivePath = !string.IsNullOrWhiteSpace(inputPath)
+            ? inputPath
+            : (!string.IsNullOrWhiteSpace(locationPath) ? NormalizePathString(locationPath) : ExtractPathFromTitle(trimmed));
+
+        if (trimmed.Contains("update_steps", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Contains("update_plan", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Updated task steps";
+        }
 
         if (kind is AgentStepKind.Read or AgentStepKind.Edit)
         {
             var verb = kind == AgentStepKind.Edit
-                ? (trimmed.StartsWith("Created", StringComparison.OrdinalIgnoreCase) ? "Created" : "Edited")
-                : (trimmed.StartsWith("Analyzed", StringComparison.OrdinalIgnoreCase) ? "Analyzed" : "Viewing");
+                ? (trimmed.StartsWith("Create", StringComparison.OrdinalIgnoreCase) ? "Created"
+                    : trimmed.StartsWith("Delete", StringComparison.OrdinalIgnoreCase) ? "Deleted" : "Edited")
+                : (trimmed.StartsWith("Viewing", StringComparison.OrdinalIgnoreCase) ? "Viewing" : "Analyzed");
 
-            if (!string.IsNullOrWhiteSpace(inputPath))
+            var fileName = ExtractSafeFileName(effectivePath);
+            if (!string.IsNullOrWhiteSpace(fileName))
             {
-                var inputFileName = Path.GetFileName(inputPath.TrimEnd('/'));
-                if (!string.IsNullOrWhiteSpace(inputFileName))
+                return $"{verb} {fileName}";
+            }
+        }
+
+        if (kind == AgentStepKind.Search)
+        {
+            foreach (var dirPrefix in DirTitlePrefixes)
+            {
+                if (trimmed.StartsWith(dirPrefix, StringComparison.OrdinalIgnoreCase))
                 {
-                    return $"{verb} {inputFileName}";
+                    var folderName = ExtractSafeFileName(effectivePath);
+                    return string.IsNullOrWhiteSpace(folderName)
+                        ? "Listed workspace files"
+                        : $"Listed {folderName}";
                 }
             }
 
-            foreach (var knownVerb in new[] { "Viewing ", "Reading ", "Analyzed ", "Editing ", "Edited ", "Writing ", "Created ", "Inspecting " })
+            if (!string.IsNullOrWhiteSpace(trimmed))
             {
-                if (trimmed.StartsWith(knownVerb, StringComparison.OrdinalIgnoreCase))
-                {
-                    var rest = trimmed[knownVerb.Length..].Trim().Trim('"', '\'');
-                    if (rest.Contains('\\') || rest.Contains('/'))
-                    {
-                        var normRest = rest.Replace('\\', '/');
-                        var fileName = Path.GetFileName(normRest.TrimEnd('/'));
-                        if (!string.IsNullOrWhiteSpace(fileName))
-                        {
-                            return $"{verb} {fileName}";
-                        }
-                    }
-                    break;
-                }
+                var cleanedSearch = ReplaceEmbeddedFullPaths(trimmed);
+                return cleanedSearch.Length > 72 ? cleanedSearch[..69].TrimEnd() + "..." : cleanedSearch;
             }
         }
 
@@ -273,16 +482,22 @@ public static partial class AgentActivityFormatter
             };
         }
 
-        return trimmed.Length > 72 ? trimmed[..69].TrimEnd() + "..." : trimmed;
+        var cleanFallback = ReplaceEmbeddedFullPaths(trimmed);
+        return cleanFallback.Length > 72 ? cleanFallback[..69].TrimEnd() + "..." : cleanFallback;
     }
 
     public static (string FormattedDetails, string LineRange) FormatToolDetails(
         string? rawInputJson,
         string? rawOutputText,
-        AgentStepKind kind)
+        AgentStepKind kind,
+        string? locationPath = null,
+        int? locationLine = null)
     {
         var lines = new List<string>();
         var lineRange = string.Empty;
+        int? startLineVal = null;
+        int? endLineVal = null;
+        var hasFileLine = false;
 
         if (!string.IsNullOrWhiteSpace(rawInputJson))
         {
@@ -304,18 +519,20 @@ public static partial class AgentActivityFormatter
 
                             switch (key)
                             {
-                                case "path" or "file_path" or "file":
+                                case "path" or "file_path" or "filepath" or "file" or "absolute_path" or "absolutepath" or "target_file" or "targetfile" or "target_path" or "targetpath" or "directory_path" or "directorypath" or "search_path" or "searchpath":
                                     var pathStr = val.ValueKind == JsonValueKind.String ? val.GetString() : val.GetRawText();
                                     if (!string.IsNullOrWhiteSpace(pathStr))
                                     {
+                                        hasFileLine = true;
                                         lines.Add($"File    : {ShortenPathForDisplay(pathStr)}");
                                     }
                                     break;
 
-                                case "paths":
+                                case "paths" or "files":
                                     var pathsDisplay = FormatPathCollection(val);
                                     if (!string.IsNullOrWhiteSpace(pathsDisplay))
                                     {
+                                        hasFileLine = true;
                                         lines.Add($"File    : {pathsDisplay}");
                                     }
                                     break;
@@ -324,7 +541,8 @@ public static partial class AgentActivityFormatter
                                     if (val.ValueKind == JsonValueKind.Array && val.GetArrayLength() >= 2)
                                     {
                                         var arr = val.EnumerateArray().ToArray();
-                                        if (arr[0].TryGetInt32(out var start) && arr[1].TryGetInt32(out var end))
+                                        if (arr[0].ValueKind == JsonValueKind.Number && arr[0].TryGetInt32(out var start) &&
+                                            arr[1].ValueKind == JsonValueKind.Number && arr[1].TryGetInt32(out var end))
                                         {
                                             if (end < 0)
                                             {
@@ -340,6 +558,20 @@ public static partial class AgentActivityFormatter
                                     }
                                     break;
 
+                                case "start_line" or "startline" or "offset":
+                                    if (val.ValueKind == JsonValueKind.Number && val.TryGetInt32(out var sLine) && sLine > 0)
+                                    {
+                                        startLineVal = sLine;
+                                    }
+                                    break;
+
+                                case "end_line" or "endline":
+                                    if (val.ValueKind == JsonValueKind.Number && val.TryGetInt32(out var eLine) && eLine > 0)
+                                    {
+                                        endLineVal = eLine;
+                                    }
+                                    break;
+
                                 case "pattern" or "query" or "glob":
                                     var q = val.ValueKind == JsonValueKind.String ? val.GetString() : val.GetRawText();
                                     if (!string.IsNullOrWhiteSpace(q))
@@ -348,7 +580,7 @@ public static partial class AgentActivityFormatter
                                     }
                                     break;
 
-                                case "command" or "cmd":
+                                case "command" or "cmd" or "commandline" or "command_line":
                                     var cmd = val.ValueKind == JsonValueKind.String ? val.GetString() : val.GetRawText();
                                     if (!string.IsNullOrWhiteSpace(cmd))
                                     {
@@ -356,11 +588,11 @@ public static partial class AgentActivityFormatter
                                     }
                                     break;
 
-                                case "old_str" or "old_string":
+                                case "old_str" or "old_string" or "targetcontent" or "target_content":
                                     oldStr = val.ValueKind == JsonValueKind.String ? val.GetString() : val.GetRawText();
                                     break;
 
-                                case "new_str" or "new_string":
+                                case "new_str" or "new_string" or "replacementcontent" or "replacement_content":
                                     newStr = val.ValueKind == JsonValueKind.String ? val.GetString() : val.GetRawText();
                                     break;
 
@@ -383,6 +615,20 @@ public static partial class AgentActivityFormatter
                             }
                         }
 
+                        if (string.IsNullOrWhiteSpace(lineRange) && startLineVal.HasValue)
+                        {
+                            if (endLineVal.HasValue && endLineVal.Value >= startLineVal.Value)
+                            {
+                                lineRange = $"#L{startLineVal.Value}-{endLineVal.Value}";
+                                lines.Add($"Lines   : {startLineVal.Value} - {endLineVal.Value}");
+                            }
+                            else
+                            {
+                                lineRange = $"#L{startLineVal.Value}";
+                                lines.Add($"Lines   : {startLineVal.Value}");
+                            }
+                        }
+
                         if (oldStr is not null || newStr is not null)
                         {
                             var oldLines = string.IsNullOrEmpty(oldStr) ? 0 : oldStr.Split('\n').Length;
@@ -391,7 +637,7 @@ public static partial class AgentActivityFormatter
                         }
                     }
                 }
-                catch (JsonException)
+                catch (Exception ex) when (ex is JsonException or InvalidOperationException)
                 {
                     lines.Add(trimmedInput);
                 }
@@ -400,6 +646,16 @@ public static partial class AgentActivityFormatter
             {
                 lines.Add(trimmedInput);
             }
+        }
+
+        if (!hasFileLine && !string.IsNullOrWhiteSpace(locationPath))
+        {
+            lines.Insert(0, $"File    : {ShortenPathForDisplay(locationPath)}");
+        }
+
+        if (string.IsNullOrWhiteSpace(lineRange) && locationLine is > 0)
+        {
+            lineRange = $"#L{locationLine.Value}";
         }
 
         if (!string.IsNullOrWhiteSpace(rawOutputText))
@@ -417,6 +673,16 @@ public static partial class AgentActivityFormatter
         }
 
         return (string.Join('\n', lines), lineRange);
+    }
+
+    private static string ReplaceEmbeddedFullPaths(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+        return EmbeddedFullPathRegex().Replace(text, match =>
+        {
+            var fileName = ExtractSafeFileName(match.Value);
+            return string.IsNullOrWhiteSpace(fileName) ? ShortenPathForDisplay(match.Value) : fileName;
+        });
     }
 
     private static string FormatPathCollection(JsonElement val)
@@ -501,4 +767,10 @@ public static partial class AgentActivityFormatter
 
     [GeneratedRegex(@"\x1B\[[0-9;?]*[ -/]*[@-~]")]
     private static partial Regex AnsiEscapeRegex();
+
+    [GeneratedRegex(@"(?:file:///?)?/?[A-Za-z]:[/\\][^\s""'<>|]+")]
+    private static partial Regex EmbeddedFullPathRegex();
+
+    [GeneratedRegex(@"(?:\s*\((?:lines?\s*)?\d+(?:\s*-\s*\d+)?\)|#L\d+(?:-\d+)?|:\d+(?:-\d+)?)$", RegexOptions.IgnoreCase)]
+    private static partial Regex TrailingLineRangeRegex();
 }

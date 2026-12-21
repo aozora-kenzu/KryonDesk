@@ -74,11 +74,41 @@ public sealed class MarkdownView : UserControl
         Content = _root;
     }
 
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        if (_rebuildPending)
+        {
+            FlushImmediateRebuild();
+            return;
+        }
+
+        // Pulihkan syntax highlight untuk blok kode yang sempat dibatalkan saat kontrol di-detach oleh virtualisasi
+        var detachCt = GetDetachToken();
+        for (var i = 0; i < _renderedBlocks.Count; i++)
+        {
+            var entry = _renderedBlocks[i];
+            if (entry.CodeEditor is not null && entry.CodeState is not null && !entry.CodeState.HighlightCompleted)
+            {
+                entry.CodeState.HighlightInFlight = false;
+                var isLastRootBlock = i == _renderedBlocks.Count - 1;
+                TryHighlightCodeBlock(entry, entry.Block.Language, detachCt, isLastRootBlock);
+            }
+        }
+    }
+
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         _throttleTimer?.Stop();
         _rebuildPending = false;
         CancelDetachCts();
+        foreach (var entry in _renderedBlocks)
+        {
+            if (entry.CodeState is not null)
+            {
+                entry.CodeState.HighlightInFlight = false;
+            }
+        }
         base.OnDetachedFromVisualTree(e);
     }
 
@@ -621,13 +651,20 @@ public sealed class MarkdownView : UserControl
         };
         copyBtn.Click += async (_, _) =>
         {
-            var top = TopLevel.GetTopLevel(this);
-            if (top?.Clipboard is not null)
+            try
             {
-                await top.Clipboard.SetTextAsync(state.LatestCodeText);
-                copyText.Text = "Copied";
-                await Task.Delay(1400);
-                copyText.Text = "Copy";
+                var top = TopLevel.GetTopLevel(this);
+                if (top?.Clipboard is not null)
+                {
+                    await top.Clipboard.SetTextAsync(state.LatestCodeText);
+                    copyText.Text = "Copied";
+                    await Task.Delay(1400);
+                    copyText.Text = "Copy";
+                }
+            }
+            catch
+            {
+                // Abaikan error akses clipboard OS yang sedang dikunci aplikasi lain
             }
         };
 

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.5] - 2026-12-22
+Clean activity paths, ACP locations & virtualization highlight recovery.
+
+### Changed
+- **ACP `locations` Parsing & Orchestrator Normalization:** Added `CopilotAcpClient.ParseToolCallLocation` and propagated normalized `TargetPath` and line numbers across both ACP and built-in `AgentOrchestrator` steps.
+
+### Fixed
+- **Clean Activity File Paths & Ellipsis Guard:** Upgraded `AgentActivityFormatter` with Windows/URI path normalization (`/C:/...`, `file://`, trailing `#L1-50` line ranges), `IsTruncatedEllipsisToken` / `ExtractSafeFileName`, embedded full-path replacement, and `AgentStepViewModel` safe filename extraction so live headers and step rows never display raw full paths or truncated `...` tokens.
+- **Virtualization Highlight Recovery & Idle Loader Guard:** `MarkdownView` now recovers syntax highlighting on `OnAttachedToVisualTree` after `VirtualizingStackPanel` detach/reattach and guards `Clipboard.SetTextAsync`, while `OrbitingDotsLoader` watches ancestor visibility (`IsEffectivelyVisible`) and binds directly in `ChatView.axaml` to stop hidden timers.
+
 ## [1.0.4] - 2026-12-21
 Smooth 60 FPS streaming, AvaloniaEdit code blocks & virtualization.
 

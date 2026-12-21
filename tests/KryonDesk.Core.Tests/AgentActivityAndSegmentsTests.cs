@@ -139,6 +139,61 @@ public sealed class AgentActivityAndSegmentsTests
     }
 
     [Fact]
+    public void CleanStepSummary_And_FormatLiveAction_HandleAcpFullPathsAndNeverProduceEllipsis()
+    {
+        const string agyReadTitle = "Read File /C:/EnvStackUI/www/apps_build/AgyDesk/src/AgyDesk.Core/Agy/AgyAcpClient.cs";
+        const string agyLongViewTitle = "Read File /C:/EnvStackUI/www/apps_build/AgyDesk/src/AgyDesk.App/Views/MainWindow.axaml";
+
+        Assert.Equal(
+            "Analyzed AgyAcpClient.cs",
+            AgentActivityFormatter.CleanStepSummary(agyReadTitle, AgentStepKind.Read));
+        Assert.Equal(
+            "Analyzed MainWindow.axaml",
+            AgentActivityFormatter.CleanStepSummary(agyLongViewTitle, AgentStepKind.Read));
+        Assert.Equal(
+            "Updated task steps",
+            AgentActivityFormatter.CleanStepSummary("Run update_steps", AgentStepKind.Command));
+        Assert.Equal(
+            "C:/EnvStackUI/www/apps_build/AgyDesk/src/AgyDesk.App/Views/MainWindow.axaml",
+            AgentActivityFormatter.ExtractPathFromTitle(agyLongViewTitle));
+
+        var liveStep = new AgentStepItem
+        {
+            Kind = AgentStepKind.Read,
+            Summary = agyLongViewTitle,
+            TargetPath = "/C:/EnvStackUI/www/apps_build/AgyDesk/src/AgyDesk.App/Views/MainWindow.axaml"
+        };
+        Assert.Equal("Viewing MainWindow.axaml", AgentActivityFormatter.FormatLiveAction(liveStep, hasReasoning: false));
+
+        // Pastikan token terpotong "..." tidak pernah dianggap nama file valid
+        Assert.Equal(string.Empty, AgentActivityFormatter.ExtractSafeFileName("..."));
+        Assert.Equal(string.Empty, AgentActivityFormatter.ExtractSafeFileName("AgyAc..."));
+    }
+
+    [Fact]
+    public void ParseToolCallLocation_ExtractsNormalizedWindowsPathAndLine()
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse("""
+            {
+              "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "tc-loc",
+                "title": "Read File /C:/EnvStackUI/www/apps_build/KryonDesk/src/KryonDesk.App/Views/ChatView.axaml",
+                "kind": "read",
+                "status": "in_progress",
+                "locations": [
+                  { "path": "/C:/EnvStackUI/www/apps_build/KryonDesk/src/KryonDesk.App/Views/ChatView.axaml", "line": 42 }
+                ]
+              }
+            }
+            """);
+
+        var (locPath, locLine) = KryonDesk.Core.Copilot.CopilotAcpClient.ParseToolCallLocation(doc.RootElement);
+        Assert.Equal("C:/EnvStackUI/www/apps_build/KryonDesk/src/KryonDesk.App/Views/ChatView.axaml", locPath);
+        Assert.Equal(42, locLine);
+    }
+
+    [Fact]
     public void ParseSessionUpdate_ExtractsBothRawInputAndToolOutput()
     {
         using var doc = System.Text.Json.JsonDocument.Parse("""

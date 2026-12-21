@@ -214,11 +214,13 @@ public sealed class AgentOrchestrator
             foreach (var tc in toolCalls)
             {
                 var initKind = mcpToolMap.ContainsKey(tc.Name) ? AgentStepKind.Mcp : InferStepKind(tc.Name);
-                var (initDetails, initRange) = AgentActivityFormatter.FormatToolDetails(tc.ArgumentsJson, null, initKind);
+                var initPath = AgentActivityFormatter.ExtractPathFromInput(tc.ArgumentsJson);
+                var (initDetails, initRange) = AgentActivityFormatter.FormatToolDetails(tc.ArgumentsJson, null, initKind, initPath);
                 var stepItem = new AgentStepItem
                 {
                     Kind = initKind,
-                    Summary = FormatInitialToolSummary(tc.Name),
+                    TargetPath = initPath,
+                    Summary = AgentActivityFormatter.CleanStepSummary(FormatInitialToolSummary(tc.Name), initKind, tc.ArgumentsJson, initPath),
                     LineRange = initRange,
                     Details = initDetails,
                     Status = AgentStepStatus.Running
@@ -272,10 +274,13 @@ public sealed class AgentOrchestrator
                         tc.Name, tc.ArgumentsJson, ctx.WorkspaceRoot, ctx.HostMode, ctx.SshHost, cancellationToken);
                     isErr = outcome.IsError;
                     toolOutput = outcome.Output;
-                    var (formattedDetails, formattedRange) = AgentActivityFormatter.FormatToolDetails(tc.ArgumentsJson, toolOutput, outcome.StepKind);
+                    var resolvedPath = !string.IsNullOrWhiteSpace(outcome.TargetPath)
+                        ? AgentActivityFormatter.NormalizePathString(outcome.TargetPath)
+                        : initPath;
+                    var (formattedDetails, formattedRange) = AgentActivityFormatter.FormatToolDetails(tc.ArgumentsJson, toolOutput, outcome.StepKind, resolvedPath);
                     stepItem.Kind = outcome.StepKind;
-                    stepItem.Summary = AgentActivityFormatter.CleanStepSummary(outcome.Summary, outcome.StepKind);
-                    stepItem.TargetPath = outcome.TargetPath;
+                    stepItem.TargetPath = resolvedPath;
+                    stepItem.Summary = AgentActivityFormatter.CleanStepSummary(outcome.Summary, outcome.StepKind, tc.ArgumentsJson, resolvedPath);
                     stepItem.LineRange = string.IsNullOrWhiteSpace(outcome.LineRange) ? formattedRange : outcome.LineRange;
                     stepItem.Details = string.IsNullOrWhiteSpace(formattedDetails) ? outcome.Output : formattedDetails;
                     stepItem.Status = isErr ? AgentStepStatus.Failed : AgentStepStatus.Completed;
