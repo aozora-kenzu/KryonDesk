@@ -269,9 +269,14 @@ public sealed class CopilotAcpClient
                            && !ctx.SessionApprovedTools.Contains(toolTitle);
 
             var decision = ToolApprovalDecision.Approve;
-            if (needsAsk && ctx.OnApprovalRequested is not null)
+            if (needsAsk && ctx.OnApprovalRequested is null)
             {
-                decision = await ctx.OnApprovalRequested(new ToolApprovalRequest
+                // Fail closed: tanpa callback approval, permintaan ditolak.
+                decision = ToolApprovalDecision.Deny;
+            }
+            else if (needsAsk)
+            {
+                decision = await ctx.OnApprovalRequested!(new ToolApprovalRequest
                 {
                     ToolName = toolTitle,
                     ArgumentsPreview = argsPreview,

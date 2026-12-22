@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.6] - 2026-12-22
+Fail-closed tool approval for automations.
+
+### Security
+- **Fail-Closed Tool Approval:** `AgentOrchestrator` and `CopilotAcpClient` now deny tools that require approval when no `OnApprovalRequested` callback is available (e.g. background automations with `RequestReview`), instead of executing them automatically.
+
 ## [1.0.5] - 2026-12-22
 Clean activity paths, ACP locations & virtualization highlight recovery.
 

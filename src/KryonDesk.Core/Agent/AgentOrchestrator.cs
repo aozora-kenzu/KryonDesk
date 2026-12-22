@@ -234,9 +234,14 @@ public sealed class AgentOrchestrator
                                     && !ctx.SessionApprovedTools.Contains(tc.Name);
 
                 var decision = ToolApprovalDecision.Approve;
-                if (needsApproval && ctx.OnApprovalRequested is not null)
+                if (needsApproval && ctx.OnApprovalRequested is null)
                 {
-                    decision = await ctx.OnApprovalRequested(new ToolApprovalRequest
+                    // Fail closed: tanpa callback approval, tool yang butuh review ditolak.
+                    decision = ToolApprovalDecision.Deny;
+                }
+                else if (needsApproval)
+                {
+                    decision = await ctx.OnApprovalRequested!(new ToolApprovalRequest
                     {
                         ToolName = tc.Name,
                         ArgumentsPreview = tc.ArgumentsJson.Length > 500 ? tc.ArgumentsJson[..500] + "..." : tc.ArgumentsJson,

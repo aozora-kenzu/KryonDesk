@@ -2,7 +2,7 @@
   <img src="src/KryonDesk.App/Assets/appicon.png" width="96" alt="KryonDesk Icon" />
 </p>
 
-<h1 align="center">KryonDesk v1 (v1.0.5)</h1>
+<h1 align="center">KryonDesk v1 (v1.0.6)</h1>
 
 <p align="center">
   Portable Windows desktop multi-provider AI agentic workspace built with .NET 10, Avalonia UI 12, and CommunityToolkit.Mvvm.
@@ -68,7 +68,7 @@
 
 ## Portable Setup & Directory Layout
 
-Download `KryonDesk.exe` (or extract `KryonDesk-v1.0.5-win-x64-portable.zip`) into any writable folder and run it directly:
+Download `KryonDesk.exe` (or extract `KryonDesk-v1.0.6-win-x64-portable.zip`) into any writable folder and run it directly:
 
 ```text
 KryonDesk/
