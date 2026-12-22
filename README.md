@@ -35,6 +35,9 @@
 
 **KryonDesk** is a 100% portable single-file Windows desktop workspace that unifies multiple AI providers under an **Antigravity Dark (OLED)** interface using embedded `IoskeleyMono` typography and Hugeicons SVGs. It runs with zero Windows Registry writes, zero `%AppData%` pollution, and zero administrator elevation (`asInvoker`).
 
+> [!IMPORTANT]
+> **Unofficial Client Disclaimer:** **KryonDesk** is an independent, unofficial third-party desktop application developed by Aozora Kenzu / AKZ Team. It is **not affiliated with, endorsed, sponsored, or officially supported by** GitHub, Microsoft, OpenAI, Anthropic, Google, OpenRouter, or any other integrated service providers. All trademarks belong to their respective owners.
+
 ## Screenshots
 
 | Home & Empty State | Multi-Provider Model Tree |
@@ -118,6 +121,13 @@ KryonDesk/
 |-- .github/workflows/        (ci.yml, release.yml)
 `-- build.bat
 ```
+
+## Disclaimer
+
+- **Unofficial Client & Non-Affiliation:** **KryonDesk** is an independent, unofficial third-party desktop client created by Aozora Kenzu / AKZ Team. It is **not affiliated with, endorsed, sponsored, or officially supported by** GitHub, Microsoft, OpenAI, Anthropic, Google, OpenRouter, or any other AI provider or tool integrated into this software.
+- **Trademarks:** All product names, logos, and brands (including GitHub Copilot, OpenAI, Anthropic, Claude, Google Gemini, OpenRouter, and Zed) belong to their respective owners and are referenced solely for identification and compatibility purposes.
+- **BYOK (Bring Your Own Key) & Account Compliance:** Users connect using their own API keys, Personal Access Tokens (PATs), or subscriptions, and remain solely responsible for adhering to each provider's Terms of Service, usage limits, and billing.
+- **Security, Local Privacy & No Warranty:** KryonDesk runs locally without developer telemetry; credentials in `data/providers.json` are protected via Windows DPAPI (`CurrentUser`), while prompts and files are sent directly to your chosen provider endpoints. This software is provided "as is" under the MIT License without warranty.
 
 ## Support & Links
 
