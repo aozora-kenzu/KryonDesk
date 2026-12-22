@@ -54,12 +54,12 @@
         </StackPanel>
       </Grid>
 
-      <!-- ACTIVE CONVERSATION (Tervirtualisasi via VirtualizingStackPanel) -->
+      <!-- ACTIVE CONVERSATION (StackPanel agar tinggi pesan dinamis tidak melompat akibat re-anchoring virtualisasi) -->
       <Grid Grid.Row="0" IsVisible="{Binding !ShowEmptyState}" ClipToBounds="True">
         <ItemsControl x:Name="MessagesItemsControl" ItemsSource="{Binding Messages}">
           <ItemsControl.ItemsPanel>
             <ItemsPanelTemplate>
-              <VirtualizingStackPanel />
+              <StackPanel />
             </ItemsPanelTemplate>
           </ItemsControl.ItemsPanel>
           <ItemsControl.Template>
@@ -533,21 +533,23 @@
                       </Button>
                       <Border Height="1" Background="#24242a" Margin="6,3" />
                       <TextBlock Text="SSH Hosts" FontSize="10.5" Foreground="#666672" Margin="10,2" />
-                      <ItemsControl ItemsSource="{Binding SshHostsList}">
-                        <ItemsControl.ItemTemplate>
-                          <DataTemplate DataType="models:SshHostConfig">
-                            <Button Classes="ListRow" Padding="10,7" Click="OnSelectSshHostClick" Tag="{Binding}">
-                              <StackPanel Orientation="Horizontal" Spacing="9">
-                                <controls:SvgIcon IconName="terminal" Width="14" Height="14" Foreground="#60a5fa" />
-                                <StackPanel>
-                                  <TextBlock Text="{Binding Name}" FontSize="12" Foreground="#f3f4f6" />
-                                  <TextBlock Text="{Binding Host}" FontSize="10.5" Foreground="#666672" />
+                      <ScrollViewer MaxHeight="220" VerticalScrollBarVisibility="Auto">
+                        <ItemsControl ItemsSource="{Binding SshHostsList}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="models:SshHostConfig">
+                              <Button Classes="ListRow" Padding="10,7" Click="OnSelectSshHostClick" Tag="{Binding}">
+                                <StackPanel Orientation="Horizontal" Spacing="9">
+                                  <controls:SvgIcon IconName="terminal" Width="14" Height="14" Foreground="#60a5fa" />
+                                  <StackPanel>
+                                    <TextBlock Text="{Binding Name}" FontSize="12" Foreground="#f3f4f6" />
+                                    <TextBlock Text="{Binding Host}" FontSize="10.5" Foreground="#666672" />
+                                  </StackPanel>
                                 </StackPanel>
-                              </StackPanel>
-                            </Button>
-                          </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                      </ItemsControl>
+                              </Button>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </ScrollViewer>
                       <Button Classes="ListRow" Padding="10,7" Click="OnManageSshHostsClick">
                         <StackPanel Orientation="Horizontal" Spacing="9">
                           <controls:SvgIcon IconName="plus" Width="13" Height="13" Foreground="#9a9aa6" />
@@ -569,18 +571,20 @@
                 <Button.Flyout>
                   <Flyout Placement="TopEdgeAlignedLeft">
                     <StackPanel Width="240" Spacing="3">
-                      <ItemsControl ItemsSource="{Binding ProjectsList}">
-                        <ItemsControl.ItemTemplate>
-                          <DataTemplate DataType="models:ProjectItem">
-                            <Button Classes="ListRow" Padding="10,7" Click="OnSelectProjectClick" Tag="{Binding}">
-                              <StackPanel Orientation="Horizontal" Spacing="9">
-                                <controls:SvgIcon IconName="folder" Width="14" Height="14" Foreground="#d4d4d8" />
-                                <TextBlock Text="{Binding Name}" FontSize="12" Foreground="#f3f4f6" />
-                              </StackPanel>
-                            </Button>
-                          </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                      </ItemsControl>
+                      <ScrollViewer MaxHeight="280" VerticalScrollBarVisibility="Auto">
+                        <ItemsControl ItemsSource="{Binding ProjectsList}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="models:ProjectItem">
+                              <Button Classes="ListRow" Padding="10,7" Click="OnSelectProjectClick" Tag="{Binding}">
+                                <StackPanel Orientation="Horizontal" Spacing="9">
+                                  <controls:SvgIcon IconName="folder" Width="14" Height="14" Foreground="#d4d4d8" />
+                                  <TextBlock Text="{Binding Name}" FontSize="12" Foreground="#f3f4f6" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                              </Button>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </ScrollViewer>
                       <Button Classes="ListRow" Padding="10,7" Click="OnPickNewProjectClick">
                         <StackPanel Orientation="Horizontal" Spacing="9">
                           <controls:SvgIcon IconName="folder-add" Width="14" Height="14" Foreground="#60a5fa" />
@@ -613,18 +617,20 @@
                         <controls:SvgIcon IconName="folder" Width="13" Height="13" Foreground="#9a9aa6" />
                         <TextBlock Text="{Binding ProjectPillText}" FontSize="11.5" Foreground="#9a9aa6" />
                       </StackPanel>
-                      <ItemsControl ItemsSource="{Binding GitBranches}" IsVisible="{Binding IsActiveProjectGitRepo}">
-                        <ItemsControl.ItemTemplate>
-                          <DataTemplate>
-                            <Button Classes="ListRow" Padding="10,7" Click="OnCheckoutBranchClick" Tag="{Binding}">
-                              <StackPanel Orientation="Horizontal" Spacing="9">
-                                <controls:SvgIcon IconName="git-branch" Width="13" Height="13" Foreground="#34d399" />
-                                <TextBlock Text="{Binding}" FontSize="12" Foreground="#f3f4f6" />
-                              </StackPanel>
-                            </Button>
-                          </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                      </ItemsControl>
+                      <ScrollViewer MaxHeight="240" VerticalScrollBarVisibility="Auto" IsVisible="{Binding IsActiveProjectGitRepo}">
+                        <ItemsControl ItemsSource="{Binding GitBranches}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                              <Button Classes="ListRow" Padding="10,7" Click="OnCheckoutBranchClick" Tag="{Binding}">
+                                <StackPanel Orientation="Horizontal" Spacing="9">
+                                  <controls:SvgIcon IconName="git-branch" Width="13" Height="13" Foreground="#34d399" />
+                                  <TextBlock Text="{Binding}" FontSize="12" Foreground="#f3f4f6" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                              </Button>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </ScrollViewer>
                       <Border Height="1" Background="#24242a" Margin="6,3" />
                       <Button Classes="ListRow" Padding="10,8" IsEnabled="{Binding IsActiveProjectGitRepo}" Click="OnCreateWorktreeClick">
                         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">

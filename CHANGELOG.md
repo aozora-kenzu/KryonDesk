@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.7] - 2026-12-22
+Fix chat auto-scroll jumps and composer Project/SSH/Branch flyout selection.
+
+### Fixed
+- **Stable Sticky Auto-Scroll in Chat (`ChatView.axaml`, `ChatView.axaml.cs`, `ChatScrollVisibilityHelper`):** Replaced `VirtualizingStackPanel` in the chat message list with `StackPanel` to eliminate estimated-height re-anchoring jumps during AI streaming and reply completion, tracked explicit user scroll gestures (`PointerWheelChanged`, scrollbar drag, navigation keys) so layout reflows never falsely unpin auto-scroll, suppressed child `RequestBringIntoViewEvent` bubbling while pinned, added a post-layout pin pass, and preserved bottom alignment on cancelled/errored turns.
+- **Composer Project, SSH Host & Git Branch Flyout Selection (`ChatView.axaml`, `ChatView.axaml.cs`):** Read bound `Tag` / `DataContext` values before calling `Flyout.Hide()` so Avalonia does not clear the binding before executing the selection command, and wrapped the Project, Git Branch, and SSH Host flyout lists in bounded `ScrollViewer` containers with ellipsis trimming.
+
 ## [1.0.6] - 2026-12-22
 Fail-closed tool approval for automations.
 

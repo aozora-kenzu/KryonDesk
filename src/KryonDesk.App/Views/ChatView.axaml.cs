@@ -8,6 +8,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Media.Transformation;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using KryonDesk.App.ViewModels;
 using KryonDesk.Core.Agent;
 using KryonDesk.Core.Models;
@@ -27,8 +28,11 @@ public sealed partial class ChatView : UserControl
     private bool _isAutoScrollPinned = true;
     private bool _isProgrammaticScroll;
     private bool _scrollToBottomQueued;
+    private bool _postLayoutScrollQueued;
     private double _lastProgrammaticTargetY;
     private long _lastProgrammaticScrollTickMs;
+    private long _lastUserScrollInputTickMs;
+    private bool _isScrollbarPointerPressed;
     private ScrollViewer? _chatScrollViewer;
     private MainWindowViewModel? _subscribedVm;
 
@@ -45,21 +49,123 @@ public sealed partial class ChatView : UserControl
         AttachVmSubscription();
     }
 
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        AttachVmSubscription();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        DetachChatScrollViewer();
+        if (_subscribedVm is not null)
+        {
+            _subscribedVm.ScrollToBottomRequested -= OnScrollToBottomRequested;
+            _subscribedVm = null;
+        }
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private void DetachChatScrollViewer()
+    {
+        if (_chatScrollViewer is null) return;
+        _chatScrollViewer.ScrollChanged -= OnChatScrollChanged;
+        _chatScrollViewer.RemoveHandler(InputElement.PointerWheelChangedEvent, OnChatScrollPointerWheelChanged);
+        _chatScrollViewer.RemoveHandler(InputElement.PointerPressedEvent, OnChatScrollPointerPressed);
+        _chatScrollViewer.RemoveHandler(InputElement.PointerMovedEvent, OnChatScrollPointerMoved);
+        _chatScrollViewer.RemoveHandler(InputElement.PointerReleasedEvent, OnChatScrollPointerReleased);
+        _chatScrollViewer.RemoveHandler(InputElement.PointerCaptureLostEvent, OnChatScrollPointerCaptureLost);
+        _chatScrollViewer.RemoveHandler(InputElement.KeyDownEvent, OnChatScrollKeyDown);
+        _chatScrollViewer.RemoveHandler(Control.RequestBringIntoViewEvent, OnChatScrollRequestBringIntoView);
+        _isScrollbarPointerPressed = false;
+        _chatScrollViewer = null;
+    }
+
     private void OnMessagesTemplateApplied(object? sender, TemplateAppliedEventArgs e)
     {
-        if (_chatScrollViewer is not null)
-        {
-            _chatScrollViewer.ScrollChanged -= OnChatScrollChanged;
-        }
+        DetachChatScrollViewer();
 
         _chatScrollViewer = e.NameScope.Find<ScrollViewer>("PART_ScrollViewer");
         if (_chatScrollViewer is not null)
         {
             _chatScrollViewer.ScrollChanged += OnChatScrollChanged;
+            _chatScrollViewer.AddHandler(InputElement.PointerWheelChangedEvent, OnChatScrollPointerWheelChanged, RoutingStrategies.Tunnel, handledEventsToo: true);
+            _chatScrollViewer.AddHandler(InputElement.PointerPressedEvent, OnChatScrollPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
+            _chatScrollViewer.AddHandler(InputElement.PointerMovedEvent, OnChatScrollPointerMoved, RoutingStrategies.Tunnel, handledEventsToo: true);
+            _chatScrollViewer.AddHandler(InputElement.PointerReleasedEvent, OnChatScrollPointerReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
+            _chatScrollViewer.AddHandler(InputElement.PointerCaptureLostEvent, OnChatScrollPointerCaptureLost, RoutingStrategies.Tunnel, handledEventsToo: true);
+            _chatScrollViewer.AddHandler(InputElement.KeyDownEvent, OnChatScrollKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
+            _chatScrollViewer.AddHandler(Control.RequestBringIntoViewEvent, OnChatScrollRequestBringIntoView, RoutingStrategies.Tunnel | RoutingStrategies.Bubble);
             if (_isAutoScrollPinned)
             {
                 OnScrollToBottomRequested(false);
             }
+        }
+    }
+
+    private bool HasRecentUserScrollInput()
+        => _isScrollbarPointerPressed || (Environment.TickCount64 - _lastUserScrollInputTickMs) <= 350;
+
+    private static bool IsScrollbarSource(object? source)
+    {
+        if (source is not Visual visual) return false;
+        return visual is ScrollBar or Thumb || visual.FindAncestorOfType<ScrollBar>() is not null;
+    }
+
+    private void OnChatScrollPointerWheelChanged(object? sender, PointerWheelEventArgs e)
+    {
+        _lastUserScrollInputTickMs = Environment.TickCount64;
+    }
+
+    private void OnChatScrollPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (IsScrollbarSource(e.Source))
+        {
+            _isScrollbarPointerPressed = true;
+            _lastUserScrollInputTickMs = Environment.TickCount64;
+        }
+    }
+
+    private void OnChatScrollPointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (_isScrollbarPointerPressed)
+        {
+            _lastUserScrollInputTickMs = Environment.TickCount64;
+        }
+    }
+
+    private void OnChatScrollPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_isScrollbarPointerPressed)
+        {
+            _lastUserScrollInputTickMs = Environment.TickCount64;
+            _isScrollbarPointerPressed = false;
+        }
+    }
+
+    private void OnChatScrollPointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        if (_isScrollbarPointerPressed)
+        {
+            _lastUserScrollInputTickMs = Environment.TickCount64;
+            _isScrollbarPointerPressed = false;
+        }
+    }
+
+    private void OnChatScrollKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key is Key.PageUp or Key.PageDown or Key.Home or Key.End or Key.Up or Key.Down)
+        {
+            _lastUserScrollInputTickMs = Environment.TickCount64;
+        }
+    }
+
+    private void OnChatScrollRequestBringIntoView(object? sender, RequestBringIntoViewEventArgs e)
+    {
+        // Cegah kontrol anak (mis. MarkdownView / AvaloniaEdit / tombol action bar pasca FinishStreaming) menarik ScrollViewer naik ke atas
+        if (_isAutoScrollPinned && !HasRecentUserScrollInput())
+        {
+            e.Handled = true;
         }
     }
 
@@ -89,21 +195,47 @@ public sealed partial class ChatView : UserControl
         if (force)
         {
             _isAutoScrollPinned = true;
+            _isScrollbarPointerPressed = false;
+            _lastUserScrollInputTickMs = 0;
         }
-        if (!_isAutoScrollPinned || _scrollToBottomQueued)
+        if (!_isAutoScrollPinned)
         {
             return;
         }
 
-        _scrollToBottomQueued = true;
+        if (!_scrollToBottomQueued)
+        {
+            _scrollToBottomQueued = true;
+            Dispatcher.UIThread.Post(() =>
+            {
+                _scrollToBottomQueued = false;
+                if (_isAutoScrollPinned)
+                {
+                    ScrollToBottomCore();
+                }
+            }, DispatcherPriority.Render);
+        }
+
+        // Jadwalkan satu pass tambahan pasca-layout agar tinggi akhir setelah MarkdownView/action bar terukur tetap menempel di bawah
+        SchedulePostLayoutScrollToBottom();
+    }
+
+    private void SchedulePostLayoutScrollToBottom()
+    {
+        if (_postLayoutScrollQueued || !_isAutoScrollPinned)
+        {
+            return;
+        }
+
+        _postLayoutScrollQueued = true;
         Dispatcher.UIThread.Post(() =>
         {
-            _scrollToBottomQueued = false;
+            _postLayoutScrollQueued = false;
             if (_isAutoScrollPinned)
             {
                 ScrollToBottomCore();
             }
-        }, DispatcherPriority.Render);
+        }, DispatcherPriority.Background);
     }
 
     private void ScrollToBottomCore()
@@ -240,8 +372,9 @@ public sealed partial class ChatView : UserControl
 
     private void OnSelectSshHostClick(object? sender, RoutedEventArgs e)
     {
+        var host = (sender as Button)?.Tag as SshHostConfig ?? (sender as Control)?.DataContext as SshHostConfig;
         HostSelectorButton.Flyout?.Hide();
-        if (sender is Button { Tag: SshHostConfig host })
+        if (host is not null)
         {
             Vm?.SelectSshHostCommand.Execute(host);
         }
@@ -255,8 +388,10 @@ public sealed partial class ChatView : UserControl
 
     private void OnSelectProjectClick(object? sender, RoutedEventArgs e)
     {
+        // Baca Tag/DataContext sebelum Hide() karena Avalonia melepas DataContext & binding Flyout secara sinkron saat ditutup
+        var proj = (sender as Button)?.Tag as ProjectItem ?? (sender as Control)?.DataContext as ProjectItem;
         ProjectSelectorButton.Flyout?.Hide();
-        if (sender is Button { Tag: ProjectItem proj })
+        if (proj is not null)
         {
             Vm?.SelectProjectCommand.Execute(proj);
         }
@@ -270,8 +405,9 @@ public sealed partial class ChatView : UserControl
 
     private void OnCheckoutBranchClick(object? sender, RoutedEventArgs e)
     {
+        var branch = (sender as Button)?.Tag as string ?? (sender as Control)?.DataContext as string;
         BranchSelectorButton.Flyout?.Hide();
-        if (sender is Button { Tag: string branch })
+        if (!string.IsNullOrWhiteSpace(branch))
         {
             _ = Vm?.CheckoutBranchCommand.ExecuteAsync(branch);
         }
@@ -285,8 +421,9 @@ public sealed partial class ChatView : UserControl
 
     private void OnInsertPrefixClick(object? sender, RoutedEventArgs e)
     {
+        var prefix = (sender as Button)?.Tag as string;
         AddContextButton.Flyout?.Hide();
-        if (sender is Button { Tag: string prefix })
+        if (!string.IsNullOrEmpty(prefix))
         {
             Vm?.InsertPrefixCommand.Execute(prefix);
             PromptBox.Focus();
@@ -301,8 +438,9 @@ public sealed partial class ChatView : UserControl
 
     private void OnSelectWorkspaceModeClick(object? sender, RoutedEventArgs e)
     {
+        var mode = (sender as Button)?.Tag as string;
         WorkspaceModeButton.Flyout?.Hide();
-        if (sender is Button { Tag: string mode })
+        if (!string.IsNullOrEmpty(mode))
         {
             Vm?.SetWorkspaceModeCommand.Execute(mode);
         }
@@ -310,8 +448,9 @@ public sealed partial class ChatView : UserControl
 
     private void OnSelectPermissionClick(object? sender, RoutedEventArgs e)
     {
+        var mode = (sender as Button)?.Tag as string;
         PermissionSelectorButton.Flyout?.Hide();
-        if (sender is Button { Tag: string mode })
+        if (!string.IsNullOrEmpty(mode))
         {
             Vm?.SetPermissionModeCommand.Execute(mode);
         }
@@ -588,24 +727,17 @@ public sealed partial class ChatView : UserControl
             return;
         }
 
-        if (Math.Abs(e.ExtentDelta.Y) > 0.5 || Math.Abs(e.ViewportDelta.Y) > 0.5)
-        {
-            if (_isAutoScrollPinned)
-            {
-                // Sinkronkan offset langsung di siklus layout agar frame berikutnya tidak memantul 1 frame terlambat
-                ScrollToBottomCore();
-            }
-            return;
-        }
-
         // Abaikan notifikasi scroll-down tertunda yang berasal dari auto-scroll programatik
         if (e.OffsetDelta.Y > 0 &&
+            Math.Abs(e.ExtentDelta.Y) <= 0.5 &&
+            Math.Abs(e.ViewportDelta.Y) <= 0.5 &&
             Environment.TickCount64 - _lastProgrammaticScrollTickMs <= 200 &&
             Math.Abs(sv.Offset.Y - _lastProgrammaticTargetY) <= 4.0)
         {
             return;
         }
 
+        var hasUserInput = HasRecentUserScrollInput();
         var (nextPinned, isManualScroll) = ChatScrollVisibilityHelper.UpdateAutoScrollPin(
             _isAutoScrollPinned,
             sv.Offset.Y,
@@ -613,21 +745,31 @@ public sealed partial class ChatView : UserControl
             sv.Viewport.Height,
             e.OffsetDelta.Y,
             e.ExtentDelta.Y,
-            e.ViewportDelta.Y);
+            e.ViewportDelta.Y,
+            hasUserScrollInput: hasUserInput);
 
         _isAutoScrollPinned = nextPinned;
 
+        var isLayoutChange = Math.Abs(e.ExtentDelta.Y) > 0.5 || Math.Abs(e.ViewportDelta.Y) > 0.5;
+        if (!isManualScroll)
+        {
+            if (_isAutoScrollPinned && (isLayoutChange || e.OffsetDelta.Y < -0.5))
+            {
+                // Sinkronkan offset langsung & pasca-layout agar reflow streaming / FinishStreaming tidak melompat naik ke atas
+                ScrollToBottomCore();
+                SchedulePostLayoutScrollToBottom();
+            }
+            else if (_isScrollNavActive || _isPointerInScrollNav)
+            {
+                UpdateScrollButtonsVisibility();
+            }
+            return;
+        }
+
         // Hanya tampilkan tombol saat user benar-benar melakukan scroll manual
-        if (isManualScroll)
-        {
-            _isScrollNavActive = true;
-            UpdateScrollButtonsVisibility();
-            ScheduleHideScrollButtons();
-        }
-        else if (_isScrollNavActive || _isPointerInScrollNav)
-        {
-            UpdateScrollButtonsVisibility();
-        }
+        _isScrollNavActive = true;
+        UpdateScrollButtonsVisibility();
+        ScheduleHideScrollButtons();
     }
 
     private void OnScrollNavPointerEntered(object? sender, PointerEventArgs e)

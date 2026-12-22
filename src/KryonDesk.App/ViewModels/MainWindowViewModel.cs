@@ -2073,6 +2073,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                     assistantVm.AppendStreamingText("_Generation cancelled._");
                 }
                 assistantVm.FinishStreaming(assistantPlaceholder);
+                if (ReferenceEquals(_activeConversation, targetConversation)) ScrollToBottomRequested?.Invoke(false);
             });
         }
         catch (Exception ex)
@@ -2084,6 +2085,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 FlushBufferedDeltasOnUi();
                 assistantVm.AppendStreamingText($"\n\n> **Error:** {ex.Message}");
                 assistantVm.FinishStreaming(assistantPlaceholder);
+                if (ReferenceEquals(_activeConversation, targetConversation)) ScrollToBottomRequested?.Invoke(false);
                 ShowToast($"Error: {ex.Message}", "error");
             });
         }

@@ -256,5 +256,31 @@ public sealed class MultimodalAndScrollTests : IDisposable
             viewportDeltaY: 50);
         Assert.True(resize.IsPinned);
         Assert.False(resize.IsManualUserScroll);
+
+        // Lompatan offset ke atas akibat reflow / FinishStreaming tanpa input user TIDAK boleh melepas pin
+        var layoutJumpWithoutUser = ChatScrollVisibilityHelper.UpdateAutoScrollPin(
+            currentlyPinned: true,
+            offsetY: 100,
+            extentHeight: 1500,
+            viewportHeight: 600,
+            offsetDeltaY: -700,
+            extentDeltaY: 0,
+            viewportDeltaY: 0,
+            hasUserScrollInput: false);
+        Assert.True(layoutJumpWithoutUser.IsPinned);
+        Assert.False(layoutJumpWithoutUser.IsManualUserScroll);
+
+        // Scroll manual user ke atas saat streaming tumbuh pada frame yang sama HARUS langsung melepas pin
+        var manualScrollDuringStreaming = ChatScrollVisibilityHelper.UpdateAutoScrollPin(
+            currentlyPinned: true,
+            offsetY: 520,
+            extentHeight: 1400,
+            viewportHeight: 600,
+            offsetDeltaY: -80,
+            extentDeltaY: 120,
+            viewportDeltaY: 0,
+            hasUserScrollInput: true);
+        Assert.False(manualScrollDuringStreaming.IsPinned);
+        Assert.True(manualScrollDuringStreaming.IsManualUserScroll);
     }
 }
