@@ -45,12 +45,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private readonly List<string> _navBackStack = [];
     private readonly List<string> _navForwardStack = [];
     private readonly HashSet<string> _sessionApprovedTools = new(StringComparer.OrdinalIgnoreCase);
+    private int _loadedMessageStartIndex;
+    private int _earlierLoadVersion;
 
     public WorkspaceStore Store => _store;
     public WindowStateService WindowStateService => _windowStateService;
     public AppSettings CurrentSettings => _settings;
     public Action<string, string, DesktopNotificationKind, bool>? DesktopNotificationRequested { get; set; }
     public event Action<bool>? ScrollToBottomRequested;
+    public event Action? TurnCompletedTrimRequested;
     public string AppVersion => GitHubUpdateService.CurrentVersion;
     public string AppFolder => _store.Paths.AppDirectory;
     public string DataFolder => _store.Paths.DataDirectory;
@@ -78,6 +81,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     [ObservableProperty] private bool _isRenameModalOpen;
     [ObservableProperty] private string _renameConversationTitle = string.Empty;
+    [ObservableProperty] private bool _isLoadingEarlierMessages;
     private ConversationRecord? _renameTarget;
 
     // Image lightbox preview modal state
@@ -238,7 +242,24 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public IBrush LogsTabForeground => IsLogsTab ? SolidColorBrush.Parse("#f3f4f6") : SolidColorBrush.Parse("#9a9aa6");
     public IBrush DiffTabBackground => IsDiffTab ? SolidColorBrush.Parse("#1c1c24") : Brushes.Transparent;
     public IBrush LogsTabBackground => IsLogsTab ? SolidColorBrush.Parse("#1c1c24") : Brushes.Transparent;
-    public bool ShowEmptyState => Messages.Count == 0;
+    public bool ShowEmptyState => Messages.Count == 0 && (_activeConversation?.Messages.Count ?? 0) == 0;
+    public int EarlierMessagesCount => Math.Max(0, _loadedMessageStartIndex);
+    public bool HasEarlierMessages => _loadedMessageStartIndex > 0;
+    public bool ShowEarlierMessagesHeader => IsLoadingEarlierMessages || HasEarlierMessages;
+    public string EarlierMessagesButtonText => EarlierMessagesCount == 1
+        ? "Load 1 earlier message"
+        : $"Load earlier messages ({EarlierMessagesCount} more)";
+
+    partial void OnIsLoadingEarlierMessagesChanged(bool value)
+        => OnPropertyChanged(nameof(ShowEarlierMessagesHeader));
+
+    private void NotifyMessageWindowChanged()
+    {
+        OnPropertyChanged(nameof(EarlierMessagesCount));
+        OnPropertyChanged(nameof(HasEarlierMessages));
+        OnPropertyChanged(nameof(ShowEarlierMessagesHeader));
+        OnPropertyChanged(nameof(EarlierMessagesButtonText));
+    }
     public bool HasActiveProject => SelectedProject is not null;
     public bool HasPendingApproval => PendingApproval is not null;
     public bool HasAttachments => Attachments.Count > 0;
@@ -1073,7 +1094,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 _activeConversation.SshHostId = null;
             }
         }
-        Messages.Clear();
+        ClearMessagesAndDispose();
         SessionDiffFiles.Clear();
         SelectedDiffFile = null;
         OnPropertyChanged(nameof(HasSessionDiffs));
@@ -1088,6 +1109,151 @@ public sealed partial class MainWindowViewModel : ObservableObject
         UpdateContextRing();
         ActiveView = "Chat";
         RebuildSidebarCollections();
+    }
+
+    private void ClearMessagesAndDispose()
+    {
+        _earlierLoadVersion++;
+        _loadedMessageStartIndex = 0;
+        IsLoadingEarlierMessages = false;
+        foreach (var msg in Messages)
+        {
+            msg.Dispose();
+        }
+        Messages.Clear();
+        NotifyMessageWindowChanged();
+    }
+
+    private void PopulateWindowedMessages(ConversationRecord record)
+    {
+        ClearMessagesAndDispose();
+        SessionDiffFiles.Clear();
+
+        // Kumpulkan semua diff sesi agar panel Review Diff tetap lengkap meski pesan lama belum dimuat ke UI
+        foreach (var msg in record.Messages)
+        {
+            foreach (var d in msg.FileDiffs)
+            {
+                UpsertSessionDiff(d);
+            }
+        }
+
+        var startIdx = ChatMessageWindowHelper.ComputeInitialWindowStart(record.Messages.Count);
+        _loadedMessageStartIndex = startIdx;
+        for (var i = startIdx; i < record.Messages.Count; i++)
+        {
+            var vm = new ChatMessageViewModel(record.Messages[i], _store.Paths.DataDirectory) { IsTimelineExpanded = false };
+            Messages.Add(vm);
+        }
+
+        NotifyMessageWindowChanged();
+    }
+
+    public async Task<int> LoadEarlierMessagesAsync(Action<Action>? executeWithAnchor = null)
+    {
+        if (IsLoadingEarlierMessages || _loadedMessageStartIndex <= 0)
+        {
+            return 0;
+        }
+
+        var targetConversation = _activeConversation;
+        var loadVersion = ++_earlierLoadVersion;
+        IsLoadingEarlierMessages = true;
+
+        try
+        {
+            // Jeda singkat agar indikator loading sempat tampil halus sebelum batch pesan lama disisipkan di atas
+            await Task.Delay(180);
+
+            if (loadVersion != _earlierLoadVersion ||
+                !ReferenceEquals(_activeConversation, targetConversation) ||
+                _loadedMessageStartIndex <= 0)
+            {
+                return 0;
+            }
+
+            var (newStart, count) = ChatMessageWindowHelper.ComputePrependRange(_loadedMessageStartIndex);
+            if (count <= 0)
+            {
+                return 0;
+            }
+
+            var maxIndex = Math.Min(targetConversation.Messages.Count, newStart + count);
+            var batch = new List<ChatMessageViewModel>(Math.Max(0, maxIndex - newStart));
+            for (var i = newStart; i < maxIndex; i++)
+            {
+                batch.Add(new ChatMessageViewModel(targetConversation.Messages[i], _store.Paths.DataDirectory)
+                {
+                    IsTimelineExpanded = false
+                });
+            }
+
+            if (batch.Count == 0)
+            {
+                return 0;
+            }
+
+            void ApplyPrepend()
+            {
+                for (var i = 0; i < batch.Count; i++)
+                {
+                    Messages.Insert(i, batch[i]);
+                }
+                _loadedMessageStartIndex = newStart;
+                IsLoadingEarlierMessages = false;
+                NotifyMessageWindowChanged();
+            }
+
+            if (executeWithAnchor is not null)
+            {
+                executeWithAnchor(ApplyPrepend);
+            }
+            else
+            {
+                ApplyPrepend();
+            }
+
+            return batch.Count;
+        }
+        finally
+        {
+            if (loadVersion == _earlierLoadVersion && IsLoadingEarlierMessages)
+            {
+                IsLoadingEarlierMessages = false;
+            }
+        }
+    }
+
+    public int TrimMessageWindowIfNeeded(bool isAutoScrollPinned, bool forceToTarget = false)
+    {
+        var trimCount = ChatMessageWindowHelper.ComputeTrimCount(
+            Messages.Count,
+            isAutoScrollPinned,
+            IsGenerating,
+            IsLoadingEarlierMessages,
+            forceToTarget);
+        if (trimCount <= 0)
+        {
+            return 0;
+        }
+
+        var maxSafeTrim = Math.Max(0, _activeConversation.Messages.Count - _loadedMessageStartIndex - ChatMessageWindowHelper.DefaultTrimTargetSize);
+        trimCount = Math.Min(trimCount, maxSafeTrim);
+        if (trimCount <= 0)
+        {
+            return 0;
+        }
+
+        for (var i = 0; i < trimCount && Messages.Count > 0; i++)
+        {
+            var oldest = Messages[0];
+            Messages.RemoveAt(0);
+            oldest.Dispose();
+        }
+
+        _loadedMessageStartIndex += trimCount;
+        NotifyMessageWindowChanged();
+        return trimCount;
     }
 
     [RelayCommand]
@@ -1154,17 +1320,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             if (m is not null) SelectedModel = m;
         }
 
-        Messages.Clear();
-        SessionDiffFiles.Clear();
-        foreach (var msg in record.Messages)
-        {
-            var vm = new ChatMessageViewModel(msg, _store.Paths.DataDirectory) { IsTimelineExpanded = false };
-            Messages.Add(vm);
-            foreach (var d in msg.FileDiffs)
-            {
-                UpsertSessionDiff(d);
-            }
-        }
+        PopulateWindowedMessages(record);
         SelectedDiffFile = SessionDiffFiles.LastOrDefault();
         OnPropertyChanged(nameof(HasSessionDiffs));
 
@@ -1912,6 +2068,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
             }
         }
 
+        // Rampingkan jendela UI bila user sebelumnya sempat memuat banyak pesan lama lalu mengirim prompt baru
+        TrimMessageWindowIfNeeded(isAutoScrollPinned: true, forceToTarget: true);
+
         targetConversation.Messages.Add(userMsg);
         Messages.Add(new ChatMessageViewModel(userMsg, _store.Paths.DataDirectory));
         OnPropertyChanged(nameof(ShowEmptyState));
@@ -2107,6 +2266,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             if (ReferenceEquals(_activeConversation, targetConversation))
             {
                 UpdateContextRing();
+                TurnCompletedTrimRequested?.Invoke();
             }
             RefreshUsageSummary();
             if (targetProvider.Kind == ProviderKind.GitHubModels)

@@ -32,6 +32,7 @@ public sealed partial class ChatView : UserControl
     private double _lastProgrammaticTargetY;
     private long _lastProgrammaticScrollTickMs;
     private long _lastUserScrollInputTickMs;
+    private long _lastEarlierLoadCompletedTickMs;
     private bool _isScrollbarPointerPressed;
     private ScrollViewer? _chatScrollViewer;
     private MainWindowViewModel? _subscribedVm;
@@ -61,6 +62,7 @@ public sealed partial class ChatView : UserControl
         if (_subscribedVm is not null)
         {
             _subscribedVm.ScrollToBottomRequested -= OnScrollToBottomRequested;
+            _subscribedVm.TurnCompletedTrimRequested -= OnTurnCompletedTrimRequested;
             _subscribedVm = null;
         }
         base.OnDetachedFromVisualTree(e);
@@ -115,6 +117,15 @@ public sealed partial class ChatView : UserControl
     private void OnChatScrollPointerWheelChanged(object? sender, PointerWheelEventArgs e)
     {
         _lastUserScrollInputTickMs = Environment.TickCount64;
+        if (e.Delta.Y > 0 &&
+            _chatScrollViewer is { } sv &&
+            sv.Offset.Y <= ChatMessageWindowHelper.TopLoadThresholdPx &&
+            Vm is { HasEarlierMessages: true, IsLoadingEarlierMessages: false } &&
+            (Environment.TickCount64 - _lastEarlierLoadCompletedTickMs) >= 350)
+        {
+            _isAutoScrollPinned = false;
+            _ = TriggerLoadEarlierMessagesAsync();
+        }
     }
 
     private void OnChatScrollPointerPressed(object? sender, PointerPressedEventArgs e)
@@ -182,11 +193,85 @@ public sealed partial class ChatView : UserControl
         if (_subscribedVm is not null)
         {
             _subscribedVm.ScrollToBottomRequested -= OnScrollToBottomRequested;
+            _subscribedVm.TurnCompletedTrimRequested -= OnTurnCompletedTrimRequested;
         }
         _subscribedVm = Vm;
         if (_subscribedVm is not null)
         {
             _subscribedVm.ScrollToBottomRequested += OnScrollToBottomRequested;
+            _subscribedVm.TurnCompletedTrimRequested += OnTurnCompletedTrimRequested;
+        }
+    }
+
+    private void OnTurnCompletedTrimRequested()
+    {
+        if (!_isAutoScrollPinned || Vm is null)
+        {
+            return;
+        }
+
+        var trimmed = Vm.TrimMessageWindowIfNeeded(isAutoScrollPinned: true, forceToTarget: false);
+        if (trimmed > 0)
+        {
+            ScrollToBottomCore();
+            SchedulePostLayoutScrollToBottom();
+        }
+    }
+
+    private void OnLoadEarlierMessagesClick(object? sender, RoutedEventArgs e)
+    {
+        _isAutoScrollPinned = false;
+        _ = TriggerLoadEarlierMessagesAsync();
+    }
+
+    private async Task TriggerLoadEarlierMessagesAsync()
+    {
+        var vm = Vm;
+        if (vm is null || !vm.HasEarlierMessages || vm.IsLoadingEarlierMessages)
+        {
+            return;
+        }
+
+        var loaded = await vm.LoadEarlierMessagesAsync(ExecuteWithScrollAnchor);
+        if (loaded > 0)
+        {
+            _lastEarlierLoadCompletedTickMs = Environment.TickCount64;
+            if (_isScrollNavActive || _isPointerInScrollNav)
+            {
+                UpdateScrollButtonsVisibility();
+            }
+        }
+    }
+
+    private void ExecuteWithScrollAnchor(Action prependAction)
+    {
+        if (_chatScrollViewer is not { } sv)
+        {
+            prependAction();
+            return;
+        }
+
+        var oldOffsetY = sv.Offset.Y;
+        var oldExtentHeight = sv.Extent.Height;
+        _isProgrammaticScroll = true;
+        _lastUserScrollInputTickMs = 0;
+        try
+        {
+            prependAction();
+            sv.UpdateLayout();
+            var newExtentHeight = sv.Extent.Height;
+            var anchoredY = ChatMessageWindowHelper.ComputeAnchoredOffsetY(
+                oldOffsetY,
+                oldExtentHeight,
+                newExtentHeight,
+                sv.Viewport.Height);
+            _lastProgrammaticTargetY = anchoredY;
+            _lastProgrammaticScrollTickMs = Environment.TickCount64;
+            sv.Offset = new Vector(sv.Offset.X, anchoredY);
+        }
+        finally
+        {
+            _isProgrammaticScroll = false;
         }
     }
 
@@ -706,7 +791,10 @@ public sealed partial class ChatView : UserControl
     private void OnScrollBottomClick(object? sender, RoutedEventArgs e)
     {
         _isAutoScrollPinned = true;
+        _lastUserScrollInputTickMs = 0;
+        Vm?.TrimMessageWindowIfNeeded(isAutoScrollPinned: true, forceToTarget: true);
         ScrollToBottomCore();
+        SchedulePostLayoutScrollToBottom();
         UpdateScrollButtonsVisibility();
     }
 
@@ -770,6 +858,19 @@ public sealed partial class ChatView : UserControl
         _isScrollNavActive = true;
         UpdateScrollButtonsVisibility();
         ScheduleHideScrollButtons();
+
+        // Reverse Infinite Scroll: muat batch pesan lama otomatis saat user scroll manual ke dekat atas
+        if (Vm is { } vm &&
+            (Environment.TickCount64 - _lastEarlierLoadCompletedTickMs) >= 350 &&
+            ChatMessageWindowHelper.ShouldTriggerLoadEarlier(
+                sv.Offset.Y,
+                e.OffsetDelta.Y,
+                vm.HasEarlierMessages,
+                vm.IsLoadingEarlierMessages,
+                isManualScroll))
+        {
+            _ = TriggerLoadEarlierMessagesAsync();
+        }
     }
 
     private void OnScrollNavPointerEntered(object? sender, PointerEventArgs e)

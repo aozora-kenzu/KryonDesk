@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.8] - 2026-12-22
+Add Reverse Infinite Scroll and Sliding Window for long chat sessions.
+
+### Added
+- **Reverse Infinite Scroll & Scroll Anchoring (`ChatMessageWindowHelper`, `MainWindowViewModel`, `ChatView`):** Long conversations now render the latest 30 messages on open and incrementally prepend 20 earlier messages on upward scroll (or via the top `Load earlier messages (N more)` header pill with `OrbitingDotsLoader`), preserving exact reading position via extent-delta scroll anchoring while keeping full `SessionDiffFiles` available in the Side Panel.
+- **Active Sliding Window & Thumbnail Disposal (`UiModels`, `MainWindowViewModel`, `ChatView`):** Automatically trims the oldest UI message items back to 30 when active messages exceed 45 while pinned to the bottom (or upon sending a new prompt / clicking Scroll to Bottom) without deleting conversation history, and disposes `AttachmentViewModel` image thumbnails on trim/clear.
+
 ## [1.0.7] - 2026-12-22
 Fix chat auto-scroll jumps and composer Project/SSH/Branch flyout selection.
 

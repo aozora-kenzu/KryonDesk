@@ -2,7 +2,7 @@
   <img src="src/KryonDesk.App/Assets/appicon.png" width="96" alt="KryonDesk Icon" />
 </p>
 
-<h1 align="center">KryonDesk v1 (v1.0.7)</h1>
+<h1 align="center">KryonDesk v1 (v1.0.8)</h1>
 
 <p align="center">
   Portable Windows desktop multi-provider AI agentic workspace built with .NET 10, Avalonia UI 12, and CommunityToolkit.Mvvm.
@@ -47,7 +47,7 @@
 
 - **Multi-Provider Native Streaming:** OpenAI, OpenRouter, Anthropic Messages API, Google Gemini API, **GitHub Copilot CLI Portable (ACP via Fine-Grained PAT + Auto mode + live quota %)**, and unlimited custom OpenAI-compatible endpoints.
 - **Floating Composer & Multimodal Vision:** Host (`This computer` / SSH), Project selector, Git branch & isolated worktree creator, `+ Add Context`, clipboard screenshot paste (`Ctrl+V`), drag-and-drop & picker image attachments (PNG/JPG/WebP/GIF/BMP) with thumbnails and lightbox preview, searchable collapsible Model Tree with automatic `Thinking effort` hover submenu, `Agent` / `Chat-only` mode toggle, Local Permissions (`Request Review`, `Auto`, `Turbo`), auto-list continuation (`Shift+Enter`), 60 FPS adaptive smooth streaming pacer with sticky auto-scroll, and accurate **Tiktoken (`o200k_base`)** context usage ring.
-- **Interleaved Agentic Timeline & Diff Side Panel:** Chronological segments separating narration from collapsible `Worked for ...` blocks (`4m 5s` humanized durations, collapsed by default with dynamic chevrons), Antigravity-style file-type badges on step rows, minimalist `Thought process` toggle, calm Gemini-style orbiting dots loader, live action labels, inline tool approval cards, stable sticky auto-scroll in Chat with `VirtualizingStackPanel` virtualization across Review Diff and Live Logs, and a collapsible `N files changed +N -M` summary card (across all providers including GitHub Copilot CLI) opening **DiffPlex** word-level diffs + background **TextMateSharp** syntax highlighting in the resizable Side Panel (`Review Diff` / `Live Logs`).
+- **Interleaved Agentic Timeline & Diff Side Panel:** Chronological segments separating narration from collapsible `Worked for ...` blocks (`4m 5s` humanized durations, collapsed by default with dynamic chevrons), Antigravity-style file-type badges on step rows, minimalist `Thought process` toggle, calm Gemini-style orbiting dots loader, live action labels, inline tool approval cards, stable sticky auto-scroll with **Reverse Infinite Scroll + Sliding Window** in Chat (`VirtualizingStackPanel` virtualization across Review Diff and Live Logs), and a collapsible `N files changed +N -M` summary card (across all providers including GitHub Copilot CLI) opening **DiffPlex** word-level diffs + background **TextMateSharp** syntax highlighting in the resizable Side Panel (`Review Diff` / `Live Logs`).
 - **Organized Sidebar & Productivity:** Resizable auto-fit sidebar, 3-level collapsible **Projects** tree (`Projects` → `This Computer` / `Clouds/SSH` → project folders → conversations) and pinnable **Conversations** root (all collapsed by default on startup), right-click **Rename Conversation**, instant **SQLite FTS5** search (`Ctrl+K`), **Open IDE** targeting **Zed IDE**, MCP plugin manager (Stdio & HTTP JSON-RPC), background Automations scheduler with **Cronos** 5-field cron expressions, slim 6px non-overlapping dark scrollbars, and native Windows toast notifications with custom sound.
 - **Hardened Security, Resilience & Portability:** API keys & PATs encrypted with Windows DPAPI (`CurrentUser`), automatic secret redaction in live/file logs, **Polly** HTTP auto-retry (`408/429/5xx` + `Retry-After`), persistent **SSH.NET** SFTP/SSH sessions with strict host isolation (zero silent fallback to local disk), strict workspace path containment, regex backtracking timeouts, single-instance named Mutex guard, `ForceSmoothAnimations` override, and GitHub Releases auto-updater with `.sha256` verification and automatic `.bak` cleanup.
 
@@ -68,7 +68,7 @@
 
 ## Portable Setup & Directory Layout
 
-Download `KryonDesk.exe` (or extract `KryonDesk-v1.0.7-win-x64-portable.zip`) into any writable folder and run it directly:
+Download `KryonDesk.exe` (or extract `KryonDesk-v1.0.8-win-x64-portable.zip`) into any writable folder and run it directly:
 
 ```text
 KryonDesk/

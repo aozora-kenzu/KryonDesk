@@ -295,7 +295,7 @@ public sealed partial class AssistantSegmentViewModel : ObservableObject
 }
 
 // Wrapper UI untuk lampiran konteks (file teks, folder, diff, atau gambar dengan thumbnail aman tanpa file lock)
-public sealed partial class AttachmentViewModel : ObservableObject
+public sealed partial class AttachmentViewModel : ObservableObject, IDisposable
 {
     public ContextAttachment Model { get; }
     public string FullPath { get; }
@@ -366,6 +366,13 @@ public sealed partial class AttachmentViewModel : ObservableObject
             return null;
         }
     }
+
+    public void Dispose()
+    {
+        _thumbnail?.Dispose();
+        _thumbnail = null;
+        _thumbnailAttempted = true;
+    }
 }
 
 // Representasi satu baris file yang diubah dalam kartu ringkasan diff yang dapat dilipat
@@ -394,7 +401,7 @@ public sealed partial class FileDiffItemViewModel : ObservableObject
     }
 }
 
-public sealed partial class ChatMessageViewModel : ObservableObject
+public sealed partial class ChatMessageViewModel : ObservableObject, IDisposable
 {
     public ChatMessage Model { get; }
 
@@ -818,6 +825,14 @@ public sealed partial class ChatMessageViewModel : ObservableObject
         OnPropertyChanged(nameof(DiffFilesCountText));
         OnPropertyChanged(nameof(DiffAddedTotalText));
         OnPropertyChanged(nameof(DiffRemovedTotalText));
+    }
+
+    public void Dispose()
+    {
+        foreach (var att in Attachments)
+        {
+            att.Dispose();
+        }
     }
 }
 

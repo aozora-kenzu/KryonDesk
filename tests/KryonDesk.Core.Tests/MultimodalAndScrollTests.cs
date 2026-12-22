@@ -283,4 +283,55 @@ public sealed class MultimodalAndScrollTests : IDisposable
         Assert.False(manualScrollDuringStreaming.IsPinned);
         Assert.True(manualScrollDuringStreaming.IsManualUserScroll);
     }
+
+    [Fact]
+    public void ChatMessageWindowHelper_ComputesWindowPrependTrimAndAnchorCorrectly()
+    {
+        // Initial window pada sesi panjang (100 pesan -> mulai dari indeks 70 untuk 30 pesan terakhir)
+        Assert.Equal(0, ChatMessageWindowHelper.ComputeInitialWindowStart(12, initialWindowSize: 30));
+        Assert.Equal(70, ChatMessageWindowHelper.ComputeInitialWindowStart(100, initialWindowSize: 30));
+
+        // Reverse infinite scroll batching sampai indeks 0
+        var firstBatch = ChatMessageWindowHelper.ComputePrependRange(currentStartIndex: 70, batchSize: 20);
+        Assert.Equal((50, 20), firstBatch);
+        var lastPartialBatch = ChatMessageWindowHelper.ComputePrependRange(currentStartIndex: 12, batchSize: 20);
+        Assert.Equal((0, 12), lastPartialBatch);
+        Assert.Equal((0, 0), ChatMessageWindowHelper.ComputePrependRange(currentStartIndex: 0, batchSize: 20));
+
+        // Sliding window trim: hanya potong saat pinned, tidak generating, dan tidak sedang loading
+        Assert.Equal(0, ChatMessageWindowHelper.ComputeTrimCount(60, isAutoScrollPinned: false, isGenerating: false, isLoadingEarlier: false));
+        Assert.Equal(0, ChatMessageWindowHelper.ComputeTrimCount(60, isAutoScrollPinned: true, isGenerating: true, isLoadingEarlier: false));
+        Assert.Equal(0, ChatMessageWindowHelper.ComputeTrimCount(60, isAutoScrollPinned: true, isGenerating: false, isLoadingEarlier: true));
+        Assert.Equal(0, ChatMessageWindowHelper.ComputeTrimCount(45, isAutoScrollPinned: true, isGenerating: false, isLoadingEarlier: false));
+        Assert.Equal(16, ChatMessageWindowHelper.ComputeTrimCount(46, isAutoScrollPinned: true, isGenerating: false, isLoadingEarlier: false));
+        Assert.Equal(10, ChatMessageWindowHelper.ComputeTrimCount(40, isAutoScrollPinned: true, isGenerating: false, isLoadingEarlier: false, forceToTarget: true));
+
+        // Scroll anchoring: pertahankan posisi baca setelah konten baru disisipkan di atas
+        var anchored = ChatMessageWindowHelper.ComputeAnchoredOffsetY(
+            previousOffsetY: 35,
+            previousExtentHeight: 2000,
+            newExtentHeight: 3400,
+            viewportHeight: 700);
+        Assert.Equal(1435, anchored);
+
+        // Trigger load hanya saat scroll manual ke atas di dekat tepi atas
+        Assert.True(ChatMessageWindowHelper.ShouldTriggerLoadEarlier(
+            offsetY: 40,
+            offsetDeltaY: -25,
+            hasEarlierMessages: true,
+            isLoadingEarlier: false,
+            isManualUserScroll: true));
+        Assert.False(ChatMessageWindowHelper.ShouldTriggerLoadEarlier(
+            offsetY: 40,
+            offsetDeltaY: 25,
+            hasEarlierMessages: true,
+            isLoadingEarlier: false,
+            isManualUserScroll: true));
+        Assert.False(ChatMessageWindowHelper.ShouldTriggerLoadEarlier(
+            offsetY: 40,
+            offsetDeltaY: -25,
+            hasEarlierMessages: true,
+            isLoadingEarlier: false,
+            isManualUserScroll: false));
+    }
 }

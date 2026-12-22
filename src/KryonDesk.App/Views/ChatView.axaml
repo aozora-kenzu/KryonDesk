@@ -68,10 +68,37 @@
                             VerticalScrollBarVisibility="Auto"
                             HorizontalScrollBarVisibility="Disabled"
                             Padding="0,18,0,28">
-                <ItemsPresenter Name="PART_ItemsPresenter"
-                                ItemsPanel="{TemplateBinding ItemsPanel}"
-                                MaxWidth="820"
-                                Margin="32,0" />
+                <StackPanel MaxWidth="820" Margin="32,0">
+                  <!-- Reverse Infinite Scroll: indikator memuat & pemicu muat pesan lama -->
+                  <Grid IsVisible="{Binding ShowEarlierMessagesHeader}"
+                        HorizontalAlignment="Center"
+                        Margin="0,0,0,14">
+                    <Border IsVisible="{Binding IsLoadingEarlierMessages}"
+                            Background="#141418"
+                            BorderBrush="#24242c"
+                            BorderThickness="1"
+                            CornerRadius="999"
+                            Padding="12,5">
+                      <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <controls:OrbitingDotsLoader IsVisible="{Binding IsLoadingEarlierMessages}" Width="20" Height="12" VerticalAlignment="Center" />
+                        <TextBlock Text="Loading earlier messages..." FontSize="11.5" Foreground="#9a9aa6" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </Border>
+                    <Button IsVisible="{Binding !IsLoadingEarlierMessages}"
+                            Classes="ComposerPill"
+                            Padding="12,5"
+                            CornerRadius="999"
+                            Click="OnLoadEarlierMessagesClick">
+                      <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <controls:SvgIcon IconName="arrow-up" Width="12" Height="12" Foreground="#9a9aa6" />
+                        <TextBlock Text="{Binding EarlierMessagesButtonText}" FontSize="11.5" Foreground="#9a9aa6" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </Button>
+                  </Grid>
+
+                  <ItemsPresenter Name="PART_ItemsPresenter"
+                                  ItemsPanel="{TemplateBinding ItemsPanel}" />
+                </StackPanel>
               </ScrollViewer>
             </ControlTemplate>
           </ItemsControl.Template>
