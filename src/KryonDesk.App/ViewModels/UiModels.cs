@@ -658,6 +658,44 @@ public sealed partial class ChatMessageViewModel : ObservableObject, IDisposable
     {
         if (string.IsNullOrEmpty(delta)) return;
 
+        // Abaikan chunk thought kosong/spasi jika belum ada segmen aktivitas aktif
+        if (string.IsNullOrWhiteSpace(delta) && Segments.LastOrDefault() is not { IsActivity: true, IsWorking: true })
+        {
+            return;
+        }
+
+        // Jangan memecah kalimat teks yang sedang mengalir (mis. "Tes" -> "baseline") dengan blok "Thought for 0.1s >"
+        if (Segments.LastOrDefault() is { IsText: true } lastText && IsMidSentenceText(lastText.Text))
+        {
+            var prevActivity = Segments.LastOrDefault(s => s.IsActivity);
+            if (prevActivity is not null)
+            {
+                prevActivity.Reasoning += delta;
+                prevActivity.Model.Reasoning = prevActivity.Reasoning;
+            }
+            else
+            {
+                var preSeg = new AssistantSegmentViewModel(new AssistantSegment
+                {
+                    Kind = AssistantSegmentKind.Activity,
+                    Reasoning = delta,
+                    DurationSeconds = 0.1
+                })
+                {
+                    IsExpanded = false,
+                    IsWorking = false,
+                    LiveActionText = "Thinking..."
+                };
+                Segments.Insert(Segments.Count - 1, preSeg);
+            }
+
+            ReasoningContent += delta;
+            OnPropertyChanged(nameof(ShowThinkingPlaceholder));
+            OnPropertyChanged(nameof(IsStreamingAndHasContent));
+            OnPropertyChanged(nameof(StreamingStatusText));
+            return;
+        }
+
         var seg = EnsureActiveActivitySegment("Thinking...");
         seg.Reasoning += delta;
         seg.Model.Reasoning = seg.Reasoning;
@@ -670,6 +708,16 @@ public sealed partial class ChatMessageViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowThinkingPlaceholder));
         OnPropertyChanged(nameof(IsStreamingAndHasContent));
         OnPropertyChanged(nameof(StreamingStatusText));
+    }
+
+    private static bool IsMidSentenceText(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        if (text.EndsWith('\n') || text.EndsWith('\r')) return false;
+        var trimmed = text.TrimEnd();
+        if (trimmed.Length == 0) return false;
+        var last = trimmed[^1];
+        return last is not ('.' or '!' or '?' or ':' or ';' or ')' or ']' or '}' or '"' or '\'' or '`' or '…');
     }
 
     public void UpsertStreamingStep(AgentStepItem step)
@@ -804,6 +852,12 @@ public sealed partial class ChatMessageViewModel : ObservableObject, IDisposable
             }
             activeSeg.IsWorking = false;
             activeSeg.SyncToModel();
+
+            // Hapus segmen Thought kosong tanpa langkah agar tidak menimbulkan baris "Thought for 0.1s >" kosong
+            if (activeSeg.Steps.Count == 0 && string.IsNullOrWhiteSpace(activeSeg.Reasoning))
+            {
+                Segments.Remove(activeSeg);
+            }
         }
     }
 

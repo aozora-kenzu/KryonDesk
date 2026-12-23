@@ -389,6 +389,143 @@ public sealed class BugFixesVerificationTests
         Assert.Equal("Ran dotnet test", AgentActivityFormatter.CleanStepSummary("Set-Location 'C:\\proj'; dotnet test --nologo", AgentStepKind.Command));
     }
 
+    [Fact]
+    public async Task WorkspaceTools_BlocksDirectoryJunctionEscapingWorkspace_AndSkipsDuringSearch()
+    {
+        var baseDir = Path.Combine(Path.GetTempPath(), "kryon_junc_" + Guid.NewGuid().ToString("N"));
+        var workspaceDir = Path.Combine(baseDir, "workspace");
+        var outsideDir = Path.Combine(baseDir, "outside");
+        var junctionDir = Path.Combine(workspaceDir, "linked-outside");
+
+        Directory.CreateDirectory(workspaceDir);
+        Directory.CreateDirectory(outsideDir);
+        File.WriteAllText(Path.Combine(workspaceDir, "safe.txt"), "safe marker token");
+        File.WriteAllText(Path.Combine(outsideDir, "secret.txt"), "OUTSIDE_SECRET_MARKER");
+
+        try
+        {
+            // Buat NTFS directory junction di Windows (tidak butuh hak admin)
+            var psi = new ProcessStartInfo("cmd.exe")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            psi.ArgumentList.Add("/c");
+            psi.ArgumentList.Add("mklink");
+            psi.ArgumentList.Add("/J");
+            psi.ArgumentList.Add(junctionDir);
+            psi.ArgumentList.Add(outsideDir);
+
+            using (var proc = Process.Start(psi)!)
+            {
+                proc.WaitForExit(5000);
+                Assert.Equal(0, proc.ExitCode);
+            }
+
+            Assert.False(WorkspaceTools.TryResolveWithinWorkspace(workspaceDir, "linked-outside/secret.txt", out _, out var err));
+            Assert.Contains("Access denied", err, StringComparison.OrdinalIgnoreCase);
+
+            var tools = new WorkspaceTools(new SecretRedactor());
+            var readRes = await tools.ExecuteAsync("read_file", """{"path":"linked-outside/secret.txt"}""", workspaceDir, HostMode.Local, null, CancellationToken.None);
+            Assert.True(readRes.IsError);
+            Assert.Equal("Access denied", readRes.Summary);
+
+            var writeRes = await tools.ExecuteAsync("write_file", """{"path":"linked-outside/pwned.txt","content":"bad"}""", workspaceDir, HostMode.Local, null, CancellationToken.None);
+            Assert.True(writeRes.IsError);
+            Assert.False(File.Exists(Path.Combine(outsideDir, "pwned.txt")));
+
+            var enumerated = WorkspaceTools.EnumerateWorkspaceFiles(workspaceDir).ToList();
+            Assert.Single(enumerated);
+            Assert.EndsWith("safe.txt", enumerated[0], StringComparison.OrdinalIgnoreCase);
+
+            var searchRes = await tools.ExecuteAsync("search_files", """{"query":"OUTSIDE_SECRET_MARKER"}""", workspaceDir, HostMode.Local, null, CancellationToken.None);
+            Assert.False(searchRes.IsError);
+            Assert.Equal("No matches found.", searchRes.Output);
+        }
+        finally
+        {
+            // Hapus junction sebelum menghapus folder induk agar tidak menyentuh target
+            if (Directory.Exists(junctionDir)) Directory.Delete(junctionDir, recursive: false);
+            if (Directory.Exists(baseDir)) Directory.Delete(baseDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task WorkspaceTools_ReadFile_StreamsBoundedRangeAndTruncatesHugeSingleLine()
+    {
+        var temp = Path.Combine(Path.GetTempPath(), "kryon_read_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temp);
+        try
+        {
+            var multiLinePath = Path.Combine(temp, "lines.txt");
+            File.WriteAllLines(multiLinePath, Enumerable.Range(1, 50).Select(i => $"line-{i}-payload"));
+
+            var tools = new WorkspaceTools(new SecretRedactor());
+            var slice = await tools.ExecuteAsync("read_file", """{"path":"lines.txt","start_line":3,"end_line":5}""", temp, HostMode.Local, null, CancellationToken.None);
+            Assert.False(slice.IsError);
+            Assert.Equal("#L3-5", slice.LineRange);
+            Assert.Contains("3: line-3-payload", slice.Output);
+            Assert.Contains("5: line-5-payload", slice.Output);
+            Assert.DoesNotContain("2: line-2-payload", slice.Output);
+            Assert.DoesNotContain("6: line-6-payload", slice.Output);
+
+            // File 2 MB tanpa newline harus dipotong bersih di batas 32.000 karakter tanpa membaca seluruh file ke string besar
+            var hugeSingleLine = Path.Combine(temp, "huge.min.js");
+            using (var sw = new StreamWriter(hugeSingleLine, false, new System.Text.UTF8Encoding(false)))
+            {
+                var chunk = new string('a', 65_536);
+                for (var i = 0; i < 32; i++) sw.Write(chunk);
+            }
+
+            var hugeRes = await tools.ExecuteAsync("read_file", """{"path":"huge.min.js"}""", temp, HostMode.Local, null, CancellationToken.None);
+            Assert.False(hugeRes.IsError);
+            Assert.EndsWith("...[truncated]", hugeRes.Output);
+            Assert.True(hugeRes.Output.Length <= 32_050);
+        }
+        finally
+        {
+            if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void AcpUpdateGuard_BlocksForeignSessionsAndSubagentTextLeakage()
+    {
+        using var mainText = System.Text.Json.JsonDocument.Parse("""
+            {"sessionId":"main-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Hello main"}}}
+            """);
+        Assert.False(AcpUpdateGuard.ShouldIgnoreSessionUpdate(mainText.RootElement, "main-1", "text"));
+
+        using var foreignSession = System.Text.Json.JsonDocument.Parse("""
+            {"sessionId":"child-2","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Subagent text"}}}
+            """);
+        Assert.True(AcpUpdateGuard.ShouldIgnoreSessionUpdate(foreignSession.RootElement, "main-1", "text"));
+        Assert.True(AcpUpdateGuard.ShouldIgnoreSessionUpdate(foreignSession.RootElement, "main-1", "tool"));
+
+        using var parentToolLeak = System.Text.Json.JsonDocument.Parse("""
+            {"sessionId":"main-1","update":{"sessionUpdate":"agent_message_chunk","parentToolCallId":"tc-review-1","content":{"type":"text","text":"## Issue 1"}}}
+            """);
+        Assert.True(AcpUpdateGuard.ShouldIgnoreSessionUpdate(parentToolLeak.RootElement, "main-1", "text"));
+
+        using var metaSubagentLeak = System.Text.Json.JsonDocument.Parse("""
+            {"sessionId":"main-1","update":{"sessionUpdate":"agent_thought_chunk","_meta":{"copilot":{"isSubagent":true}},"content":{"type":"text","text":"Internal thought"}}}
+            """);
+        Assert.True(AcpUpdateGuard.ShouldIgnoreSessionUpdate(metaSubagentLeak.RootElement, "main-1", "thought"));
+
+        using var toolCallIdOnText = System.Text.Json.JsonDocument.Parse("""
+            {"sessionId":"main-1","update":{"sessionUpdate":"agent_message_chunk","toolCallId":"tc-sub","content":{"type":"text","text":"Draft"}}}
+            """);
+        Assert.True(AcpUpdateGuard.ShouldIgnoreSessionUpdate(toolCallIdOnText.RootElement, "main-1", "text"));
+
+        // Tool call normal di sesi utama tetap diizinkan meskipun membawa toolCallId
+        using var normalTool = System.Text.Json.JsonDocument.Parse("""
+            {"sessionId":"main-1","update":{"sessionUpdate":"tool_call","toolCallId":"tc-1","title":"Read file"}}
+            """);
+        Assert.False(AcpUpdateGuard.ShouldIgnoreSessionUpdate(normalTool.RootElement, "main-1", "tool"));
+    }
+
     private sealed class FakeSshClient : ISshSessionClient
     {
         public (bool Handled, bool Exists, string Content, string Error) ReadResult { get; set; }

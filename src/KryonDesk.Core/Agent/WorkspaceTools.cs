@@ -197,6 +197,10 @@ public sealed class WorkspaceTools : IDisposable
         };
     }
 
+    private const int MaxReadFileOutputChars = 32_000;
+    private const long MaxReadFileScanBytes = 8L * 1024 * 1024;
+    private const long MaxEditableFileBytes = 10L * 1024 * 1024;
+
     private static ToolExecutionOutcome ExecuteReadFile(JsonObject args, string root)
     {
         var rawPath = GetString(args, "path");
@@ -210,23 +214,143 @@ public sealed class WorkspaceTools : IDisposable
             return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Read, TargetPath = rel, Summary = $"Missing {rel}", Output = $"File not found: {full}" };
         }
 
-        var lines = File.ReadAllLines(full, Encoding.UTF8);
         var start = Math.Max(1, GetInt(args, "start_line", 1));
-        var end = GetInt(args, "end_line", lines.Length);
-        if (end <= 0 || end > lines.Length) end = lines.Length;
-        start = Math.Min(start, Math.Max(1, end));
+        var requestedEnd = GetInt(args, "end_line", 0);
+        if (requestedEnd > 0 && requestedEnd < start)
+        {
+            requestedEnd = start;
+        }
 
         var sb = new StringBuilder();
-        for (var i = start; i <= end; i++)
+        var currentLine = 1;
+        var lastIncludedLine = 0;
+        var hasContentInCurrentLine = false;
+        var linePrefixWritten = false;
+        var truncated = false;
+        var scanLimitHit = false;
+        var sawAnyChar = false;
+        var pendingCr = false;
+
+        using (var fs = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, bufferSize: 8192))
+        using (var reader = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 8192))
         {
-            sb.AppendLine($"{i}: {lines[i - 1]}");
+            var buffer = new char[4096];
+            int readCount;
+            while ((readCount = reader.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                sawAnyChar = true;
+                for (var i = 0; i < readCount; i++)
+                {
+                    var ch = buffer[i];
+
+                    if (pendingCr)
+                    {
+                        pendingCr = false;
+                        if (ch == '\n')
+                        {
+                            continue;
+                        }
+                    }
+
+                    var isLineBreak = ch == '\n' || ch == '\r';
+                    if (ch == '\r')
+                    {
+                        pendingCr = true;
+                    }
+
+                    var inRange = currentLine >= start && (requestedEnd <= 0 || currentLine <= requestedEnd);
+                    if (inRange && !linePrefixWritten)
+                    {
+                        var prefix = $"{currentLine}: ";
+                        if (sb.Length + prefix.Length > MaxReadFileOutputChars)
+                        {
+                            truncated = true;
+                            break;
+                        }
+                        sb.Append(prefix);
+                        linePrefixWritten = true;
+                        lastIncludedLine = currentLine;
+                    }
+
+                    if (isLineBreak)
+                    {
+                        if (inRange)
+                        {
+                            if (sb.Length + Environment.NewLine.Length > MaxReadFileOutputChars)
+                            {
+                                truncated = true;
+                                break;
+                            }
+                            sb.AppendLine();
+                        }
+
+                        currentLine++;
+                        hasContentInCurrentLine = false;
+                        linePrefixWritten = false;
+
+                        if (requestedEnd > 0 && currentLine > requestedEnd)
+                        {
+                            break;
+                        }
+                    }
+                    else
+                    {
+                        hasContentInCurrentLine = true;
+                        if (inRange)
+                        {
+                            if (sb.Length >= MaxReadFileOutputChars)
+                            {
+                                truncated = true;
+                                break;
+                            }
+                            sb.Append(ch);
+                        }
+                    }
+                }
+
+                if (truncated || (requestedEnd > 0 && currentLine > requestedEnd))
+                {
+                    break;
+                }
+
+                if (fs.Position > MaxReadFileScanBytes && currentLine < start)
+                {
+                    scanLimitHit = true;
+                    break;
+                }
+            }
         }
-        var output = sb.Length > 32_000 ? sb.ToString(0, 32_000) + "\n...[truncated]" : sb.ToString();
+
+        if (scanLimitHit)
+        {
+            return new ToolExecutionOutcome
+            {
+                IsError = true,
+                StepKind = AgentStepKind.Read,
+                TargetPath = rel,
+                Summary = $"Skipped large scan {Path.GetFileName(full)}",
+                Output = $"Stopped scanning '{rel}' after {MaxReadFileScanBytes / (1024 * 1024)} MB before reaching line {start}."
+            };
+        }
+
+        // Pastikan baris terakhir tanpa trailing newline tetap dihitung/ditutup rapi
+        if (!truncated && sawAnyChar && hasContentInCurrentLine && linePrefixWritten)
+        {
+            sb.AppendLine();
+        }
+
+        var output = truncated
+            ? (sb.Length > MaxReadFileOutputChars ? sb.ToString(0, MaxReadFileOutputChars) : sb.ToString()) + "\n...[truncated]"
+            : sb.ToString();
+
+        var effectiveEnd = lastIncludedLine > 0 ? lastIncludedLine : Math.Max(0, currentLine - 1);
+        var effectiveStart = lastIncludedLine > 0 ? start : (effectiveEnd > 0 ? Math.Min(start, effectiveEnd) : 1);
+
         return new ToolExecutionOutcome
         {
             StepKind = AgentStepKind.Read,
             TargetPath = rel,
-            LineRange = $"#L{start}-{end}",
+            LineRange = $"#L{effectiveStart}-{effectiveEnd}",
             Summary = $"Analyzed {Path.GetFileName(full)}",
             Output = output
         };
@@ -243,7 +367,15 @@ public sealed class WorkspaceTools : IDisposable
         var rel = MakeRelative(root, full);
 
         var isNew = !File.Exists(full);
-        var before = isNew ? string.Empty : File.ReadAllText(full, Encoding.UTF8);
+        var before = string.Empty;
+        if (!isNew)
+        {
+            var existingLen = new FileInfo(full).Length;
+            if (existingLen <= MaxEditableFileBytes)
+            {
+                before = File.ReadAllText(full, Encoding.UTF8);
+            }
+        }
 
         var dir = Path.GetDirectoryName(full);
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
@@ -274,6 +406,18 @@ public sealed class WorkspaceTools : IDisposable
         if (!File.Exists(full))
         {
             return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Edit, TargetPath = rel, Summary = $"Missing {rel}", Output = $"File not found: {full}" };
+        }
+
+        if (new FileInfo(full).Length > MaxEditableFileBytes)
+        {
+            return new ToolExecutionOutcome
+            {
+                IsError = true,
+                StepKind = AgentStepKind.Edit,
+                TargetPath = rel,
+                Summary = $"File too large to edit {Path.GetFileName(full)}",
+                Output = $"File '{rel}' exceeds the {MaxEditableFileBytes / (1024 * 1024)} MB edit limit."
+            };
         }
 
         var before = File.ReadAllText(full, Encoding.UTF8);
@@ -766,8 +910,9 @@ public sealed class WorkspaceTools : IDisposable
     public static IEnumerable<string> EnumerateWorkspaceFiles(string root)
     {
         if (!Directory.Exists(root)) yield break;
+        var canonicalRoot = ResolveCanonicalPath(Path.GetFullPath(root));
         var stack = new Stack<string>();
-        stack.Push(root);
+        stack.Push(Path.GetFullPath(root));
         while (stack.Count > 0)
         {
             var current = stack.Pop();
@@ -778,10 +923,13 @@ public sealed class WorkspaceTools : IDisposable
             foreach (var dir in dirs)
             {
                 var name = Path.GetFileName(dir);
-                if (!IgnoredDirs.Contains(name))
-                {
-                    stack.Push(dir);
-                }
+                if (IgnoredDirs.Contains(name)) continue;
+                if (IsSymbolicLinkOrJunction(dir)) continue;
+
+                var resolvedDir = ResolveCanonicalPath(dir);
+                if (!IsPathWithinRoot(canonicalRoot, resolvedDir)) continue;
+
+                stack.Push(dir);
             }
 
             string[] files;
@@ -790,6 +938,7 @@ public sealed class WorkspaceTools : IDisposable
 
             foreach (var f in files)
             {
+                if (IsSymbolicLinkOrJunction(f)) continue;
                 yield return f;
             }
         }
@@ -860,6 +1009,8 @@ public sealed class WorkspaceTools : IDisposable
         }
 
         var fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var canonicalRoot = ResolveCanonicalPath(fullRoot);
+
         if (string.IsNullOrWhiteSpace(rawPath))
         {
             fullPath = fullRoot;
@@ -870,16 +1021,130 @@ public sealed class WorkspaceTools : IDisposable
             ? Path.GetFullPath(rawPath)
             : Path.GetFullPath(Path.Combine(fullRoot, rawPath));
 
-        var rootPrefix = fullRoot + Path.DirectorySeparatorChar;
-        if (candidate.Equals(fullRoot, StringComparison.OrdinalIgnoreCase) ||
-            candidate.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+        if (!IsPathWithinRoot(fullRoot, candidate))
         {
-            fullPath = candidate;
+            errorMessage = $"Access denied: path '{rawPath}' is outside the active workspace.";
+            return false;
+        }
+
+        // Validasi setiap komponen path di dalam workspace untuk menolak symlink/junction (termasuk dangling link) dan memastikan canonical path tetap dalam root
+        var relative = Path.GetRelativePath(fullRoot, candidate);
+        if (!string.IsNullOrEmpty(relative) && relative != ".")
+        {
+            var parts = relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+            var probe = fullRoot;
+            foreach (var part in parts)
+            {
+                probe = Path.Combine(probe, part);
+                if (!File.Exists(probe) && !Directory.Exists(probe) && !IsSymbolicLinkOrJunction(probe))
+                {
+                    break;
+                }
+
+                if (IsSymbolicLinkOrJunction(probe))
+                {
+                    errorMessage = $"Access denied: path '{rawPath}' traverses a symbolic link or directory junction inside the workspace.";
+                    return false;
+                }
+
+                var canonicalProbe = ResolveCanonicalPath(probe);
+                if (!IsPathWithinRoot(canonicalRoot, canonicalProbe))
+                {
+                    errorMessage = $"Access denied: path '{rawPath}' resolves outside the active workspace.";
+                    return false;
+                }
+            }
+        }
+
+        fullPath = candidate;
+        return true;
+    }
+
+    private static bool IsPathWithinRoot(string normalizedRoot, string normalizedCandidate)
+    {
+        var cleanRoot = normalizedRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var cleanCandidate = normalizedCandidate.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (cleanCandidate.Equals(cleanRoot, StringComparison.OrdinalIgnoreCase))
+        {
             return true;
         }
 
-        errorMessage = $"Access denied: path '{rawPath}' is outside the active workspace.";
+        var rootPrefix = cleanRoot + Path.DirectorySeparatorChar;
+        return cleanCandidate.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsSymbolicLinkOrJunction(string path)
+    {
+        try
+        {
+            var dirInfo = new DirectoryInfo(path);
+            if (dirInfo.LinkTarget is not null)
+            {
+                return true;
+            }
+
+            var fileInfo = new FileInfo(path);
+            if (fileInfo.LinkTarget is not null)
+            {
+                return true;
+            }
+
+            // Fallback bila atribut ReparsePoint menunjuk target tautan (tidak mengganggu placeholder cloud OneDrive yang tidak punya LinkTarget)
+            var attrs = File.GetAttributes(path);
+            if ((attrs & FileAttributes.ReparsePoint) != 0)
+            {
+                try
+                {
+                    var target = Directory.Exists(path)
+                        ? Directory.ResolveLinkTarget(path, returnFinalTarget: true)
+                        : File.ResolveLinkTarget(path, returnFinalTarget: true);
+                    if (target is not null)
+                    {
+                        return true;
+                    }
+                }
+                catch
+                {
+                    // Reparse point rusak/dangling — tolak demi keamanan
+                    return true;
+                }
+            }
+        }
+        catch
+        {
+            // Path belum ada di disk
+        }
+
         return false;
+    }
+
+    private static string ResolveCanonicalPath(string fullPath)
+    {
+        try
+        {
+            if (Directory.Exists(fullPath))
+            {
+                var target = Directory.ResolveLinkTarget(fullPath, returnFinalTarget: true);
+                if (target is not null)
+                {
+                    return Path.GetFullPath(target.FullName).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                }
+            }
+            else if (File.Exists(fullPath))
+            {
+                var target = File.ResolveLinkTarget(fullPath, returnFinalTarget: true);
+                if (target is not null)
+                {
+                    return Path.GetFullPath(target.FullName).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                }
+            }
+        }
+        catch
+        {
+            // Fallback ke fullPath
+        }
+
+        return Path.GetFullPath(fullPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
     }
 
     private static string MakeRelative(string root, string fullPath)

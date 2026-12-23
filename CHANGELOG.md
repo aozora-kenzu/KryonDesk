@@ -28,6 +28,13 @@ Connectors Marketplace, Skills, Memory, Terminal, Git Workbench & Diagrams.
 - **BYOK-Only Token Usage & Official Account Brand Icons (`ProviderRouter`, `MainWindowViewModel`, `SvgIcon`, `ChatView.axaml`, `MainWindow.axaml`):** Excluded account-quota providers (**Antigravity CLI** and **GitHub Copilot**) from local BYOK token/cost estimates (`Usage` popover and `Settings → Token Usage`) since they track dedicated live quotas, and added official **Google Antigravity** 4-color and **GitHub Copilot** brand SVGs across `Usage`, `Token Usage`, and `Accounts`.
 - **Smooth Streaming & UI Polish (`StreamingDeltaBuffer`, `MarkdownView`, `ChatView`, `SvgIcon`, `ConnectorViewModels`):** Velocity-smoothed streaming pacing (`TakeSmoothFrame`), recursive in-place Markdown block reconciliation, 60 FPS smooth scroll, solid `stop.svg` button icon, dark lightbox backdrop polish, multi-layer color/gradient SVG support in `SvgIcon`, and clearer connector auth badges (`Sign in required` / `Token required` instead of `Setup required`).
 
+### Fixed
+- **ACP Sub-Agent Stream Leakage & Mid-Sentence Thought Splitting (`AcpUpdateGuard`, `CopilotAcpClient`, `AgyAcpClient`, `UiModels`):** Filtered incoming ACP `session/update` notifications by `sessionId` and sub-agent markers so parallel sub-agent text/thought chunks cannot interleave with the main reply, and prevented mid-sentence reasoning chunks from fragmenting active prose into repeated `Thought for 0.1s >` segments.
+- **Bounded Streaming Reads for Large Files (`WorkspaceTools`):** Replaced full-file `File.ReadAllLines` loading in `read_file` with bounded `StreamReader` scanning (stopping immediately at `end_line` or the 32,000-character output cap, with an 8 MB scan guard) and added a 10 MB safety limit on `edit_file` and `write_file` diff reads.
+
+### Security
+- **Symlink & Directory Junction Workspace Containment (`WorkspaceTools`):** Hardened `TryResolveWithinWorkspace` to validate every path component against symbolic links and NTFS directory junctions (including dangling links) and verify canonical root containment, and updated `EnumerateWorkspaceFiles` to skip linked files and directories during search.
+
 ## [1.1.0] - 2026-12-23
 Antigravity CLI (agy), manual multi-account Accounts tab, and /rewind.
 

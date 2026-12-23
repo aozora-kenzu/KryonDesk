@@ -303,27 +303,26 @@ public sealed class AgyAcpClient
         {
             await ConfigureSessionAsync(session, ctx.ModelId, resolvedEffort, ctx.PermissionMode, isChatOnly, ct);
 
-            var hadNonTextSinceLastText = false;
+            var hadToolSinceLastText = false;
 
             session.OnTextDelta = delta =>
             {
-                if (hadNonTextSinceLastText && contentBuilder.Length > 0 && !contentBuilder.ToString().EndsWith('\n'))
+                if (hadToolSinceLastText && contentBuilder.Length > 0 && !contentBuilder.ToString().EndsWith('\n'))
                 {
                     contentBuilder.Append("\n\n");
                 }
-                hadNonTextSinceLastText = false;
+                hadToolSinceLastText = false;
                 contentBuilder.Append(delta);
                 ctx.OnTextDelta?.Invoke(delta);
             };
             session.OnReasoningDelta = delta =>
             {
-                hadNonTextSinceLastText = true;
                 reasoningBuilder.Append(delta);
                 ctx.OnReasoningDelta?.Invoke(delta);
             };
             session.OnToolCallUpdate = (id, title, kind, status, rawInput, rawOutput, locationPath, locationLine) =>
             {
-                hadNonTextSinceLastText = true;
+                hadToolSinceLastText = true;
                 stepRawMap.TryGetValue(id, out var prevRaw);
                 var mergedInput = !string.IsNullOrWhiteSpace(rawInput) ? rawInput : prevRaw.RawInput;
                 var mergedOutput = !string.IsNullOrWhiteSpace(rawOutput) ? rawOutput : prevRaw.RawOutput;
@@ -1799,6 +1798,10 @@ public sealed class AgyAcpClient
                             if (method == "session/update" && root.TryGetProperty("params", out var updParams))
                             {
                                 var parsed = ParseSessionUpdate(updParams);
+                                if (AcpUpdateGuard.ShouldIgnoreSessionUpdate(updParams, SessionId, parsed.Kind))
+                                {
+                                    continue;
+                                }
                                 if (parsed.Kind == "text" && !string.IsNullOrEmpty(parsed.Text)) OnTextDelta?.Invoke(parsed.Text);
                                 else if (parsed.Kind == "thought" && !string.IsNullOrEmpty(parsed.Text)) OnReasoningDelta?.Invoke(parsed.Text);
                                 else if (parsed.Kind == "tool")
