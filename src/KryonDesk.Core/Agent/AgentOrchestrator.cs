@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using KryonDesk.Core.Agy;
 using KryonDesk.Core.Copilot;
 using KryonDesk.Core.Mcp;
 using KryonDesk.Core.Models;
@@ -38,6 +39,7 @@ public sealed class AgentRunContext
     public List<McpPluginConfig> EnabledPlugins { get; set; } = [];
     public string SystemPromptOverride { get; set; } = string.Empty;
     public int MaxSteps { get; set; } = 15;
+    public string? AccountId { get; set; }
     public HashSet<string> SessionApprovedTools { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public Action<string>? OnTextDelta { get; set; }
@@ -55,26 +57,52 @@ public sealed class AgentOrchestrator
     private readonly McpClientService _mcpClient;
     private readonly AppLogService _log;
     private readonly CopilotAcpClient? _copilotAcp;
+    private readonly AgyAcpClient? _agyAcp;
 
     public AgentOrchestrator(
         ProviderRouter router,
         WorkspaceTools workspaceTools,
         McpClientService mcpClient,
         AppLogService log,
-        CopilotAcpClient? copilotAcp = null)
+        CopilotAcpClient? copilotAcp = null,
+        AgyAcpClient? agyAcp = null)
     {
         _router = router;
         _workspaceTools = workspaceTools;
         _mcpClient = mcpClient;
         _log = log;
         _copilotAcp = copilotAcp;
+        _agyAcp = agyAcp;
     }
 
     public async Task<ChatMessage> RunTurnAsync(AgentRunContext ctx, CancellationToken cancellationToken = default)
     {
+        if (ctx.Provider.Kind == ProviderKind.AntigravityCli && _agyAcp is not null)
+        {
+            // Selalu gunakan 1 akun Antigravity CLI yang dipilih manual oleh user (tanpa auto-rotasi)
+            var activeAgy = _router.ResolveActiveAgyAccount(ctx.AccountId);
+            if (activeAgy is null)
+            {
+                var noAccMsg = "> **Antigravity CLI Account Required:** No Antigravity CLI account is configured yet.\n\nOpen **Settings -> Accounts -> Antigravity CLI**, add an account profile, and sign in with Google.";
+                ctx.OnTextDelta?.Invoke(noAccMsg);
+                return new ChatMessage
+                {
+                    Role = "assistant",
+                    ModelDisplay = ctx.ModelDescriptor?.DisplayName ?? ctx.ModelId,
+                    ProviderName = ctx.Provider.Name,
+                    Timestamp = DateTimeOffset.UtcNow,
+                    Content = noAccMsg,
+                    IsError = true
+                };
+            }
+
+            return await _agyAcp.RunTurnAsync(ctx, activeAgy.Id, _router.LoadSettings(), cancellationToken);
+        }
+
         if (ctx.Provider.Kind == ProviderKind.GitHubModels && _copilotAcp is not null)
         {
-            var pat = _router.ResolveApiKey(ctx.Provider);
+            // Selalu gunakan PAT dari 1 akun GitHub Copilot yang dipilih manual (tanpa auto-rotasi)
+            var pat = _router.ResolveApiKey(ctx.Provider, ctx.AccountId);
             return await _copilotAcp.RunTurnAsync(ctx, pat, cancellationToken);
         }
 

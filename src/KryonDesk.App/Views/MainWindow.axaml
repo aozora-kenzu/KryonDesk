@@ -455,7 +455,7 @@
 
             <!-- Bottom Pinned Settings -->
             <StackPanel Grid.Row="2" Spacing="3" Margin="0,8,0,0">
-              <Button Classes="NavItem" HorizontalContentAlignment="Left" Command="{Binding OpenSettingsCommand}" CommandParameter="Providers">
+              <Button Classes="NavItem" HorizontalContentAlignment="Left" Command="{Binding OpenSettingsCommand}" CommandParameter="Accounts">
                 <StackPanel Orientation="Horizontal" Spacing="9">
                   <controls:SvgIcon IconName="settings" Width="15" Height="15" Foreground="#d4d4d8" />
                   <TextBlock Text="Settings" FontSize="12.5" Foreground="#f3f4f6" />
@@ -640,10 +640,16 @@
           <Border Grid.Column="0" Background="#0c0c0f" BorderBrush="#22222a" BorderThickness="0,0,1,0" CornerRadius="16,0,0,16" Padding="12">
             <StackPanel Spacing="4">
               <TextBlock Text="Settings" FontSize="15" FontWeight="SemiBold" Foreground="#f3f4f6" Margin="10,6,0,12" />
+              <Button Classes="NavItem" Command="{Binding OpenSettingsCommand}" CommandParameter="Accounts">
+                <StackPanel Orientation="Horizontal" Spacing="9">
+                  <controls:SvgIcon IconName="shield-key" Width="14" Height="14" Foreground="#34d399" />
+                  <TextBlock Text="Accounts" FontSize="12" />
+                </StackPanel>
+              </Button>
               <Button Classes="NavItem" Command="{Binding OpenSettingsCommand}" CommandParameter="Providers">
                 <StackPanel Orientation="Horizontal" Spacing="9">
                   <controls:SvgIcon IconName="key" Width="14" Height="14" Foreground="#60a5fa" />
-                  <TextBlock Text="Providers &amp; APIs" FontSize="12" />
+                  <TextBlock Text="API Providers" FontSize="12" />
                 </StackPanel>
               </Button>
               <Button Classes="NavItem" Command="{Binding OpenSettingsCommand}" CommandParameter="Ssh">
@@ -683,7 +689,244 @@
               <TextBlock Text="Workspace Configuration" FontSize="16" FontWeight="SemiBold" Foreground="#f3f4f6" VerticalAlignment="Center" />
             </DockPanel>
 
-            <!-- TAB: PROVIDERS & APIS -->
+            <!-- TAB: ACCOUNTS (CLI & PAT Multi-Account, 100% Manual Selection) -->
+            <ScrollViewer Grid.Row="1" IsVisible="{Binding IsSettingsAccounts}" VerticalScrollBarVisibility="Auto">
+              <StackPanel Spacing="14" Margin="0,0,4,10">
+                <Border Background="#12141c" BorderBrush="#23293a" BorderThickness="1" CornerRadius="10" Padding="12,9">
+                  <StackPanel Orientation="Horizontal" Spacing="9">
+                    <controls:SvgIcon IconName="shield" Width="14" Height="14" Foreground="#60a5fa" VerticalAlignment="Center" />
+                    <TextBlock Text="CLI accounts and PATs are isolated per profile in data/accounts/. Account switching is strictly manual — KryonDesk never auto-rotates accounts on quota limits."
+                               FontSize="11" Foreground="#a1a1aa" TextWrapping="Wrap" VerticalAlignment="Center" />
+                  </StackPanel>
+                </Border>
+
+                <!-- SECTION 1: ANTIGRAVITY CLI (agy) -->
+                <Border Background="#16161b" BorderBrush="#262630" BorderThickness="1" CornerRadius="12" Padding="14">
+                  <StackPanel Spacing="11">
+                    <DockPanel LastChildFill="True">
+                      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <Border Background="#1d2438" CornerRadius="5" Padding="7,2" VerticalAlignment="Center">
+                          <TextBlock Text="agy acp" FontSize="10.5" Foreground="#60a5fa" />
+                        </Border>
+                        <ToggleSwitch IsChecked="{Binding IsAgyProviderEnabled, Mode=TwoWay}" OnContent="On" OffContent="Off" />
+                      </StackPanel>
+                      <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <controls:SvgIcon IconName="gemini" Width="16" Height="16" Foreground="#3689FF" />
+                        <TextBlock Text="Antigravity CLI" FontSize="13.5" FontWeight="SemiBold" Foreground="#f3f4f6" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </DockPanel>
+
+                    <!-- Binary & Runtime Bar -->
+                    <Border Background="#0f1016" BorderBrush="#242736" BorderThickness="1" CornerRadius="9" Padding="10,8">
+                      <StackPanel Spacing="8">
+                        <DockPanel LastChildFill="True">
+                          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <Button Classes="OutlineBtn" Padding="9,4" IsEnabled="{Binding CanInstallAgyCli}" Command="{Binding InstallAgyCliCommand}">
+                              <TextBlock Text="Install" FontSize="11" />
+                            </Button>
+                            <Button Classes="OutlineBtn" Padding="9,4" IsEnabled="{Binding CanUpdateAgyCli}" Command="{Binding UpdateAgyCliCommand}">
+                              <TextBlock Text="Update" FontSize="11" Foreground="#34d399" />
+                            </Button>
+                            <Button Classes="OutlineBtn" Padding="9,4" IsEnabled="{Binding CanAddAgyToPath}" Command="{Binding AddAgyToPathCommand}">
+                              <TextBlock Text="Add PATH" FontSize="11" />
+                            </Button>
+                            <Button Classes="OutlineBtn" Padding="9,4" Command="{Binding SyncAgyModelsCommand}">
+                              <TextBlock Text="Sync Models" FontSize="11" Foreground="#60a5fa" />
+                            </Button>
+                          </StackPanel>
+                          <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,8,0">
+                            <TextBlock Text="{Binding AgyCliStatusText}" FontSize="11.5" FontWeight="Medium" Foreground="{Binding AgyCliStatusBrush}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="Shared portable binary in data/bin/agy.exe (SHA-512 verified)." FontSize="10" Foreground="#71717a" />
+                          </StackPanel>
+                        </DockPanel>
+
+                        <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
+                          <TextBox Grid.Column="0" Text="{Binding AgyExecutablePath, Mode=TwoWay}" PlaceholderText="Custom agy.exe path (optional — auto-detects portable/PATH)" FontSize="11" />
+                          <CheckBox Grid.Column="1" IsChecked="{Binding AgyUseSandbox, Mode=TwoWay}" Content="Sandbox" FontSize="11" Foreground="#d4d4d8" VerticalAlignment="Center" />
+                          <CheckBox Grid.Column="2" IsChecked="{Binding AgyDisableTelemetry, Mode=TwoWay}" Content="No telemetry" FontSize="11" Foreground="#d4d4d8" VerticalAlignment="Center" />
+                          <Button Grid.Column="3" Classes="OutlineBtn" Padding="9,4" Command="{Binding SaveAgyRuntimeOptionsCommand}">
+                            <TextBlock Text="Apply" FontSize="11" />
+                          </Button>
+                        </Grid>
+                      </StackPanel>
+                    </Border>
+
+                    <!-- Add New Agy Account -->
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                      <TextBox Grid.Column="0" Text="{Binding NewAgyAccountLabel, Mode=TwoWay}" PlaceholderText="New profile label (e.g. Personal, Work)..." FontSize="11.5" />
+                      <Button Grid.Column="1" Classes="PrimaryBtn" Padding="12,5" Command="{Binding AddAgyAccountCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                          <controls:SvgIcon IconName="plus" Width="12" Height="12" Foreground="#ffffff" />
+                          <TextBlock Text="Add Google Profile" FontSize="11.5" />
+                        </StackPanel>
+                      </Button>
+                    </Grid>
+
+                    <TextBlock IsVisible="{Binding !HasAgyAccounts}"
+                               Text="No Antigravity profiles yet. Add a profile above and click Sign In to isolate its OAuth session inside data/accounts/agy/."
+                               FontSize="11" Foreground="#71717a" TextWrapping="Wrap" />
+
+                    <!-- Multi-Account List -->
+                    <ItemsControl ItemsSource="{Binding AgyAccounts}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="vm:AgyAccountItemViewModel">
+                          <Border Background="{Binding CardBackground}" BorderBrush="{Binding CardBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="11,9" Margin="0,0,0,7">
+                            <DockPanel LastChildFill="True">
+                              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="10,0,0,0">
+                                <Border IsVisible="{Binding IsActive}" Background="#1d3252" BorderBrush="#3b82f6" BorderThickness="1" CornerRadius="5" Padding="7,2" VerticalAlignment="Center">
+                                  <TextBlock Text="Active" FontSize="10.5" FontWeight="SemiBold" Foreground="#60a5fa" />
+                                </Border>
+                                <Button Classes="OutlineBtn" Padding="9,4"
+                                        IsVisible="{Binding CanSetActive}"
+                                        Command="{Binding $parent[Window].DataContext.SetActiveAgyAccountCommand}"
+                                        CommandParameter="{Binding}">
+                                  <TextBlock Text="Use" FontSize="11" Foreground="#60a5fa" />
+                                </Button>
+                                <Button Classes="PrimaryBtn" Padding="9,4"
+                                        IsVisible="{Binding !IsAuthenticated}"
+                                        IsEnabled="{Binding !IsBusy}"
+                                        Command="{Binding $parent[Window].DataContext.SignInAgyAccountCommand}"
+                                        CommandParameter="{Binding}">
+                                  <TextBlock Text="Sign In" FontSize="11" />
+                                </Button>
+                                <Button Classes="OutlineBtn" Padding="9,4"
+                                        IsVisible="{Binding IsAuthenticated}"
+                                        IsEnabled="{Binding !IsBusy}"
+                                        Command="{Binding $parent[Window].DataContext.SignOutAgyAccountCommand}"
+                                        CommandParameter="{Binding}">
+                                  <TextBlock Text="Sign Out" FontSize="11" Foreground="#fbbf24" />
+                                </Button>
+                                <Button Classes="IconBtn" ToolTip.Tip="Remove profile"
+                                        IsEnabled="{Binding !IsBusy}"
+                                        Command="{Binding $parent[Window].DataContext.RemoveAgyAccountCommand}"
+                                        CommandParameter="{Binding}">
+                                  <controls:SvgIcon IconName="trash" Width="13" Height="13" Foreground="#f87171" />
+                                </Button>
+                              </StackPanel>
+                              <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                  <TextBlock Text="{Binding DisplayTitle}" FontSize="12.5" FontWeight="SemiBold" Foreground="#f3f4f6" />
+                                  <TextBlock Text="{Binding StatusText}" FontSize="10.5" Foreground="{Binding StatusBrush}" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <TextBlock Text="{Binding Subtitle}" FontSize="10.5" Foreground="#71717a" />
+                              </StackPanel>
+                            </DockPanel>
+                          </Border>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+                </Border>
+
+                <!-- SECTION 2: GITHUB COPILOT CLI (Multi-Account Fine-Grained PAT) -->
+                <Border Background="#16161b" BorderBrush="#262630" BorderThickness="1" CornerRadius="12" Padding="14">
+                  <StackPanel Spacing="11">
+                    <DockPanel LastChildFill="True">
+                      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <Border Background="#22222c" CornerRadius="5" Padding="7,2" VerticalAlignment="Center">
+                          <TextBlock Text="Copilot CLI" FontSize="10.5" Foreground="#a78bfa" />
+                        </Border>
+                        <ToggleSwitch IsChecked="{Binding IsCopilotProviderEnabled, Mode=TwoWay}" OnContent="On" OffContent="Off" />
+                      </StackPanel>
+                      <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <controls:SvgIcon IconName="bot" Width="16" Height="16" Foreground="#a78bfa" />
+                        <TextBlock Text="GitHub Copilot (PAT)" FontSize="13.5" FontWeight="SemiBold" Foreground="#f3f4f6" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </DockPanel>
+
+                    <!-- Portable Copilot Binary Bar -->
+                    <Border Background="#0f1016" BorderBrush="#242736" BorderThickness="1" CornerRadius="9" Padding="10,8">
+                      <DockPanel LastChildFill="True">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                          <Button Classes="OutlineBtn" Padding="9,4" Command="{Binding InstallCopilotCliCommand}">
+                            <TextBlock Text="Install / Update CLI" FontSize="11" />
+                          </Button>
+                          <Button Classes="OutlineBtn" Padding="9,4" Command="{Binding SyncCopilotModelsCommand}">
+                            <TextBlock Text="Sync Models" FontSize="11" Foreground="#60a5fa" />
+                          </Button>
+                        </StackPanel>
+                        <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,8,0">
+                          <TextBlock Text="{Binding CopilotCliStatusText}" FontSize="11.5" FontWeight="Medium" Foreground="{Binding CopilotCliStatusBrush}" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Text="Shared portable data/bin/copilot.exe via ACP with DPAPI-encrypted Fine-Grained PATs." FontSize="10" Foreground="#71717a" />
+                        </StackPanel>
+                      </DockPanel>
+                    </Border>
+
+                    <!-- Add New Copilot PAT Account -->
+                    <Grid ColumnDefinitions="170,*,Auto" ColumnSpacing="8">
+                      <TextBox Grid.Column="0" Text="{Binding NewCopilotAccountLabel, Mode=TwoWay}" PlaceholderText="Label (e.g. Personal)" FontSize="11.5" />
+                      <TextBox Grid.Column="1" Text="{Binding NewCopilotAccountPat, Mode=TwoWay}" PasswordChar="*" PlaceholderText="Paste Fine-Grained PAT (github_pat_...)" FontSize="11.5" />
+                      <Button Grid.Column="2" Classes="PrimaryBtn" Padding="12,5" Command="{Binding AddCopilotAccountCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                          <controls:SvgIcon IconName="plus" Width="12" Height="12" Foreground="#ffffff" />
+                          <TextBlock Text="Add PAT" FontSize="11.5" />
+                        </StackPanel>
+                      </Button>
+                    </Grid>
+
+                    <TextBlock IsVisible="{Binding !HasCopilotAccounts}"
+                               Text="No GitHub Copilot PAT accounts configured yet. Add a Fine-Grained PAT above."
+                               FontSize="11" Foreground="#71717a" TextWrapping="Wrap" />
+
+                    <!-- Multi-Account Copilot PAT List -->
+                    <ItemsControl ItemsSource="{Binding CopilotAccounts}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="vm:CopilotAccountItemViewModel">
+                          <Border Background="{Binding CardBackground}" BorderBrush="{Binding CardBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="11,9" Margin="0,0,0,7">
+                            <StackPanel Spacing="8">
+                              <DockPanel LastChildFill="True">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="10,0,0,0">
+                                  <Border IsVisible="{Binding IsActive}" Background="#1d3252" BorderBrush="#3b82f6" BorderThickness="1" CornerRadius="5" Padding="7,2" VerticalAlignment="Center">
+                                    <TextBlock Text="Active" FontSize="10.5" FontWeight="SemiBold" Foreground="#60a5fa" />
+                                  </Border>
+                                  <Button Classes="OutlineBtn" Padding="9,4"
+                                          IsVisible="{Binding CanSetActive}"
+                                          Command="{Binding $parent[Window].DataContext.SetActiveCopilotAccountCommand}"
+                                          CommandParameter="{Binding}">
+                                    <TextBlock Text="Use" FontSize="11" Foreground="#60a5fa" />
+                                  </Button>
+                                  <Button Classes="OutlineBtn" Padding="9,4"
+                                          IsEnabled="{Binding !IsBusy}"
+                                          Command="{Binding $parent[Window].DataContext.TestCopilotAccountCommand}"
+                                          CommandParameter="{Binding}">
+                                    <TextBlock Text="Test" FontSize="11" Foreground="#60a5fa" />
+                                  </Button>
+                                  <Button Classes="PrimaryBtn" Padding="10,4"
+                                          IsEnabled="{Binding !IsBusy}"
+                                          Command="{Binding $parent[Window].DataContext.SaveCopilotAccountCommand}"
+                                          CommandParameter="{Binding}">
+                                    <TextBlock Text="Save" FontSize="11" />
+                                  </Button>
+                                  <Button Classes="IconBtn" ToolTip.Tip="Remove account"
+                                          IsEnabled="{Binding !IsBusy}"
+                                          Command="{Binding $parent[Window].DataContext.RemoveCopilotAccountCommand}"
+                                          CommandParameter="{Binding}">
+                                    <controls:SvgIcon IconName="trash" Width="13" Height="13" Foreground="#f87171" />
+                                  </Button>
+                                </StackPanel>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                  <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <TextBlock Text="{Binding DisplayTitle}" FontSize="12.5" FontWeight="SemiBold" Foreground="#f3f4f6" />
+                                    <TextBlock Text="{Binding StatusText}" FontSize="10.5" Foreground="{Binding StatusBrush}" VerticalAlignment="Center" />
+                                  </StackPanel>
+                                  <TextBlock Text="{Binding Subtitle}" FontSize="10.5" Foreground="#71717a" />
+                                </StackPanel>
+                              </DockPanel>
+                              <Grid ColumnDefinitions="170,*" ColumnSpacing="8">
+                                <TextBox Grid.Column="0" Text="{Binding Label, Mode=TwoWay}" FontSize="11" PlaceholderText="Account label" />
+                                <TextBox Grid.Column="1" Text="{Binding PatInput, Mode=TwoWay}" PasswordChar="*" PlaceholderText="{Binding KeyHint}" FontSize="11" />
+                              </Grid>
+                            </StackPanel>
+                          </Border>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+            </ScrollViewer>
+
+            <!-- TAB: API PROVIDERS (API Key Based Only) -->
             <Grid Grid.Row="1" RowDefinitions="Auto,*" IsVisible="{Binding IsSettingsProviders}">
               <DockPanel Grid.Row="0" Margin="0,0,0,12">
                 <Button DockPanel.Dock="Right" Classes="PrimaryBtn" Padding="11,6" Command="{Binding AddCustomProviderCommand}">
@@ -692,7 +935,7 @@
                     <TextBlock Text="Add Custom API" FontSize="11.5" />
                   </StackPanel>
                 </Button>
-                <TextBlock Text="Keys are encrypted locally with Windows DPAPI (CurrentUser) inside data/providers.json."
+                <TextBlock Text="API keys for OpenAI, OpenRouter, Anthropic, Gemini API, and Custom endpoints are encrypted with Windows DPAPI inside data/providers.json."
                            FontSize="11.5" Foreground="#9a9aa6" VerticalAlignment="Center" TextWrapping="Wrap" />
               </DockPanel>
 
@@ -726,34 +969,10 @@
                               <TextBox Text="{Binding BaseUrl, Mode=TwoWay}" FontSize="11.5" />
                             </StackPanel>
                             <StackPanel Grid.Column="1" Spacing="3">
-                              <TextBlock Text="{Binding KeyLabel}" FontSize="10.5" Foreground="#71717a" />
+                              <TextBlock Text="API Key" FontSize="10.5" Foreground="#71717a" />
                               <TextBox Text="{Binding ApiKeyInput, Mode=TwoWay}" PasswordChar="*" PlaceholderText="{Binding KeyHint}" FontSize="11.5" />
                             </StackPanel>
                           </Grid>
-
-                          <!-- Portable GitHub Copilot CLI Install Bar (khusus GitHubModels / PAT-only) -->
-                          <Border IsVisible="{Binding IsGitHubCopilot}"
-                                  Background="#0f1016"
-                                  BorderBrush="#242736"
-                                  BorderThickness="1"
-                                  CornerRadius="8"
-                                  Padding="10,7">
-                            <DockPanel LastChildFill="True">
-                              <Button DockPanel.Dock="Right"
-                                      Classes="OutlineBtn"
-                                      Padding="10,4"
-                                      Command="{Binding $parent[Window].DataContext.InstallCopilotCliCommand}">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                  <controls:SvgIcon IconName="download" Width="12" Height="12" Foreground="#60a5fa" />
-                                  <TextBlock Text="Install / Update CLI" FontSize="11" />
-                                </StackPanel>
-                              </Button>
-                              <StackPanel Spacing="1" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding $parent[Window].DataContext.CopilotCliStatusText}" FontSize="11" Foreground="#e5e7eb" TextTrimming="CharacterEllipsis" />
-                                <TextBlock Text="Uses portable data/bin/copilot.exe via ACP with Fine-Grained PAT (no device login)." FontSize="10" Foreground="#71717a" TextWrapping="Wrap" />
-                              </StackPanel>
-                            </DockPanel>
-                          </Border>
 
                           <DockPanel>
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6">
@@ -873,58 +1092,109 @@
             </ScrollViewer>
 
             <!-- TAB: TOKEN USAGE -->
-            <Grid Grid.Row="1" RowDefinitions="Auto,Auto,*" IsVisible="{Binding IsSettingsUsage}">
-              <Grid Grid.Row="0" ColumnDefinitions="*,*,*,Auto" ColumnSpacing="10" Margin="0,0,0,12">
-                <Border Grid.Column="0" Background="#16161b" BorderBrush="#262630" BorderThickness="1" CornerRadius="10" Padding="12">
-                  <StackPanel>
-                    <TextBlock Text="Total Requests" FontSize="10.5" Foreground="#71717a" />
-                    <TextBlock Text="{Binding TotalUsageRequests}" FontSize="18" FontWeight="SemiBold" Foreground="#f3f4f6" />
-                  </StackPanel>
-                </Border>
-                <Border Grid.Column="1" Background="#16161b" BorderBrush="#262630" BorderThickness="1" CornerRadius="10" Padding="12">
-                  <StackPanel>
-                    <TextBlock Text="Total Tokens" FontSize="10.5" Foreground="#71717a" />
-                    <TextBlock Text="{Binding TotalUsageTokens, StringFormat='{}{0:N0}'}" FontSize="18" FontWeight="SemiBold" Foreground="#60a5fa" />
-                  </StackPanel>
-                </Border>
-                <Border Grid.Column="2" Background="#16161b" BorderBrush="#262630" BorderThickness="1" CornerRadius="10" Padding="12">
-                  <StackPanel>
-                    <TextBlock Text="Est. Cost (USD)" FontSize="10.5" Foreground="#71717a" />
-                    <TextBlock Text="{Binding TotalUsageCostText}" FontSize="18" FontWeight="SemiBold" Foreground="#34d399" />
-                  </StackPanel>
-                </Border>
-                <Button Grid.Column="3" Classes="DangerBtn" VerticalAlignment="Center" Command="{Binding ResetUsageStatsCommand}">
-                  <TextBlock Text="Reset" FontSize="12" />
-                </Button>
-              </Grid>
-
-              <!-- Live GitHub Copilot Quota (%) Card -->
-              <Border Grid.Row="1" Background="#14141b" BorderBrush="#2a2a38" BorderThickness="1" CornerRadius="11" Padding="14" Margin="0,0,0,12">
-                <StackPanel Spacing="7">
-                  <DockPanel LastChildFill="True">
-                    <Button DockPanel.Dock="Right" Classes="OutlineBtn" Padding="10,4" Command="{Binding RefreshCopilotQuotaCommand}">
-                      <StackPanel Orientation="Horizontal" Spacing="6">
-                        <controls:SvgIcon IconName="refresh" Width="12" Height="12" Foreground="#60a5fa" />
-                        <TextBlock Text="Refresh Quota" FontSize="11" />
-                      </StackPanel>
-                    </Button>
-                    <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                      <TextBlock Text="{Binding CopilotPlanLabel}" FontSize="13" FontWeight="SemiBold" Foreground="#f3f4f6" />
-                      <Border Background="#1d2438" CornerRadius="5" Padding="7,1">
-                        <TextBlock Text="{Binding CopilotCreditsPercentText}" FontSize="11" FontWeight="SemiBold" Foreground="#60a5fa" />
-                      </Border>
+            <ScrollViewer Grid.Row="1" IsVisible="{Binding IsSettingsUsage}" VerticalScrollBarVisibility="Auto">
+              <StackPanel Spacing="12" Margin="0,0,4,10">
+                <Grid ColumnDefinitions="*,*,*,Auto" ColumnSpacing="10">
+                  <Border Grid.Column="0" Background="#16161b" BorderBrush="#262630" BorderThickness="1" CornerRadius="10" Padding="12">
+                    <StackPanel>
+                      <TextBlock Text="Total Requests" FontSize="10.5" Foreground="#71717a" />
+                      <TextBlock Text="{Binding TotalUsageRequests}" FontSize="18" FontWeight="SemiBold" Foreground="#f3f4f6" />
                     </StackPanel>
-                  </DockPanel>
-                  <ProgressBar Minimum="0" Maximum="100" Value="{Binding CopilotCreditsProgressValue}" Height="6" Foreground="#3b82f6" Background="#22222c" CornerRadius="3" />
-                  <DockPanel LastChildFill="True">
-                    <TextBlock DockPanel.Dock="Right" Text="{Binding CopilotResetLabel}" FontSize="11" Foreground="#71717a" />
-                    <TextBlock Text="{Binding CopilotCreditsDetail}" FontSize="11" Foreground="#9a9aa6" />
-                  </DockPanel>
-                  <TextBlock Text="{Binding CopilotCreditsSummary}" FontSize="10.5" Foreground="#666672" IsVisible="{Binding !HasCopilotQuota}" />
-                </StackPanel>
-              </Border>
+                  </Border>
+                  <Border Grid.Column="1" Background="#16161b" BorderBrush="#262630" BorderThickness="1" CornerRadius="10" Padding="12">
+                    <StackPanel>
+                      <TextBlock Text="Total Tokens" FontSize="10.5" Foreground="#71717a" />
+                      <TextBlock Text="{Binding TotalUsageTokens, StringFormat='{}{0:N0}'}" FontSize="18" FontWeight="SemiBold" Foreground="#60a5fa" />
+                    </StackPanel>
+                  </Border>
+                  <Border Grid.Column="2" Background="#16161b" BorderBrush="#262630" BorderThickness="1" CornerRadius="10" Padding="12">
+                    <StackPanel>
+                      <TextBlock Text="Est. Cost (USD)" FontSize="10.5" Foreground="#71717a" />
+                      <TextBlock Text="{Binding TotalUsageCostText}" FontSize="18" FontWeight="SemiBold" Foreground="#34d399" />
+                    </StackPanel>
+                  </Border>
+                  <Button Grid.Column="3" Classes="DangerBtn" VerticalAlignment="Center" Command="{Binding ResetUsageStatsCommand}">
+                    <TextBlock Text="Reset" FontSize="12" />
+                  </Button>
+                </Grid>
 
-              <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                <!-- Live Antigravity CLI Quota Card -->
+                <Border Background="#14141b" BorderBrush="#2a2a38" BorderThickness="1" CornerRadius="11" Padding="14">
+                  <StackPanel Spacing="8">
+                    <DockPanel LastChildFill="True">
+                      <Button DockPanel.Dock="Right" Classes="OutlineBtn" Padding="10,4" Command="{Binding RefreshAgyQuotaCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                          <controls:SvgIcon IconName="refresh" Width="12" Height="12" Foreground="#60a5fa" />
+                          <TextBlock Text="Refresh Agy" FontSize="11" />
+                        </StackPanel>
+                      </Button>
+                      <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <controls:SvgIcon IconName="gemini" Width="14" Height="14" Foreground="#3689FF" />
+                        <TextBlock Text="Antigravity CLI Live Quota" FontSize="13" FontWeight="SemiBold" Foreground="#f3f4f6" />
+                      </StackPanel>
+                    </DockPanel>
+
+                    <ItemsControl IsVisible="{Binding HasAgyQuotaGroups}" ItemsSource="{Binding AgyQuotaGroups}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="vm:AgyQuotaGroupViewModel">
+                          <StackPanel Spacing="5" Margin="0,2,0,6">
+                            <TextBlock Text="{Binding Name}" FontSize="11.5" FontWeight="SemiBold" Foreground="#d4d4d8" />
+                            <ItemsControl ItemsSource="{Binding Buckets}">
+                              <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="vm:AgyQuotaBucketViewModel">
+                                  <DockPanel Margin="0,1,0,3" LastChildFill="True">
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                      <TextBlock Text="{Binding RemainingText}" FontSize="11.5" FontWeight="Medium" Foreground="{Binding RemainingTextBrush}" VerticalAlignment="Center" />
+                                      <controls:ContextRingControl Width="15" Height="15" Ratio="{Binding RemainingRatio}" ArcBrush="{Binding RingBrush}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                    <StackPanel Spacing="1" VerticalAlignment="Center">
+                                      <TextBlock Text="{Binding Label}" FontSize="11.5" Foreground="#9a9aa6" />
+                                      <TextBlock Text="{Binding ResetLabel}" IsVisible="{Binding HasResetLabel}" FontSize="10.5" Foreground="#71717a" />
+                                    </StackPanel>
+                                  </DockPanel>
+                                </DataTemplate>
+                              </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                          </StackPanel>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <TextBlock IsVisible="{Binding !HasAgyQuotaGroups}"
+                               Text="{Binding AgyQuotaSummary}"
+                               FontSize="11"
+                               Foreground="#71717a"
+                               TextWrapping="Wrap" />
+                  </StackPanel>
+                </Border>
+
+                <!-- Live GitHub Copilot Quota (%) Card -->
+                <Border Background="#14141b" BorderBrush="#2a2a38" BorderThickness="1" CornerRadius="11" Padding="14">
+                  <StackPanel Spacing="7">
+                    <DockPanel LastChildFill="True">
+                      <Button DockPanel.Dock="Right" Classes="OutlineBtn" Padding="10,4" Command="{Binding RefreshCopilotQuotaCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                          <controls:SvgIcon IconName="refresh" Width="12" Height="12" Foreground="#60a5fa" />
+                          <TextBlock Text="Refresh Copilot" FontSize="11" />
+                        </StackPanel>
+                      </Button>
+                      <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding CopilotPlanLabel}" FontSize="13" FontWeight="SemiBold" Foreground="#f3f4f6" />
+                        <Border Background="#1d2438" CornerRadius="5" Padding="7,1">
+                          <TextBlock Text="{Binding CopilotCreditsPercentText}" FontSize="11" FontWeight="SemiBold" Foreground="#60a5fa" />
+                        </Border>
+                      </StackPanel>
+                    </DockPanel>
+                    <ProgressBar Minimum="0" Maximum="100" Value="{Binding CopilotCreditsProgressValue}" Height="6" Foreground="#3b82f6" Background="#22222c" CornerRadius="3" />
+                    <DockPanel LastChildFill="True">
+                      <TextBlock DockPanel.Dock="Right" Text="{Binding CopilotResetLabel}" FontSize="11" Foreground="#71717a" />
+                      <TextBlock Text="{Binding CopilotCreditsDetail}" FontSize="11" Foreground="#9a9aa6" />
+                    </DockPanel>
+                    <TextBlock Text="{Binding CopilotCreditsSummary}" FontSize="10.5" Foreground="#666672" IsVisible="{Binding !HasCopilotQuota}" />
+                  </StackPanel>
+                </Border>
+
+                <!-- Per-Model Local Token Usage -->
                 <ItemsControl ItemsSource="{Binding UsageEntries}">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate DataType="models:UsageEntry">
@@ -940,8 +1210,8 @@
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
-              </ScrollViewer>
-            </Grid>
+              </StackPanel>
+            </ScrollViewer>
 
           </Grid>
         </Grid>
@@ -1100,6 +1370,73 @@
             </Button>
           </StackPanel>
         </StackPanel>
+      </Border>
+    </Grid>
+
+    <!-- ==================== OVERLAY 6: REWIND / UNDO CONVERSATION MODAL (/rewind, /undo, Esc×2) ==================== -->
+    <Grid IsVisible="{Binding IsRewindModalOpen}" Background="#A5000000">
+      <Border Width="540" MaxHeight="560" Background="#16161b" BorderBrush="#2f2f38" BorderThickness="1" CornerRadius="14"
+              HorizontalAlignment="Center" VerticalAlignment="Center" Padding="20">
+        <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="12">
+          <DockPanel Grid.Row="0" LastChildFill="True">
+            <Button DockPanel.Dock="Right" Classes="IconBtn" ToolTip.Tip="Close" Command="{Binding CancelRewindCommand}" VerticalAlignment="Top">
+              <controls:SvgIcon IconName="close" Width="14" Height="14" />
+            </Button>
+            <StackPanel Spacing="3">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <controls:SvgIcon IconName="refresh" Width="16" Height="16" Foreground="#60a5fa" />
+                <TextBlock Text="Rewind Conversation" FontSize="15" FontWeight="SemiBold" Foreground="#f3f4f6" />
+              </StackPanel>
+              <TextBlock Text="Select a turn to return to. The selected prompt will be restored to the composer for editing."
+                         FontSize="11.5" Foreground="#9a9aa6" TextWrapping="Wrap" />
+            </StackPanel>
+          </DockPanel>
+
+          <ScrollViewer Grid.Row="1" MaxHeight="300" VerticalScrollBarVisibility="Auto">
+            <ItemsControl ItemsSource="{Binding RewindCheckpoints}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate DataType="vm:RewindCheckpointViewModel">
+                  <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                          Padding="11,9" Margin="0,0,0,6" CornerRadius="9"
+                          Background="{Binding RowBackground}"
+                          BorderBrush="{Binding RowBorderBrush}"
+                          BorderThickness="1"
+                          Command="{Binding $parent[Window].DataContext.SelectRewindCheckpointCommand}"
+                          CommandParameter="{Binding}">
+                    <Grid RowDefinitions="Auto,Auto" RowSpacing="4">
+                      <DockPanel Grid.Row="0" LastChildFill="True">
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding RelativeTimeText}" FontSize="10.5" Foreground="#666672" Margin="8,0,0,0" VerticalAlignment="Center" />
+                        <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                          <Border Background="#1f2433" BorderBrush="#2e364f" BorderThickness="1" CornerRadius="5" Padding="5,1">
+                            <TextBlock Text="{Binding TurnBadge}" FontSize="10.5" FontWeight="SemiBold" Foreground="#60a5fa" />
+                          </Border>
+                          <TextBlock Text="{Binding PromptPreview}" FontSize="12" Foreground="#f3f4f6" TextTrimming="CharacterEllipsis" MaxWidth="360" />
+                        </StackPanel>
+                      </DockPanel>
+                      <TextBlock Grid.Row="1" Text="{Binding FileImpactSummary}" FontSize="10.8" Foreground="#9a9aa6" Margin="2,0,0,0" />
+                    </Grid>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+
+          <Border Grid.Row="2" Background="#101015" BorderBrush="#24242c" BorderThickness="1" CornerRadius="9" Padding="11,8">
+            <CheckBox IsChecked="{Binding RewindRestoreFiles, Mode=TwoWay}"
+                      IsEnabled="{Binding SelectedRewindHasRevertibleFiles}"
+                      Content="{Binding RewindRestoreFilesLabel}"
+                      FontSize="11.5" Foreground="#d4d4d8" />
+          </Border>
+
+          <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+            <Button Classes="OutlineBtn" Command="{Binding CancelRewindCommand}">
+              <TextBlock Text="Cancel" FontSize="12" />
+            </Button>
+            <Button Classes="PrimaryBtn" IsEnabled="{Binding CanConfirmRewind}" Command="{Binding ConfirmRewindCommand}">
+              <TextBlock Text="Rewind Here" FontSize="12" />
+            </Button>
+          </StackPanel>
+        </Grid>
       </Border>
     </Grid>
 

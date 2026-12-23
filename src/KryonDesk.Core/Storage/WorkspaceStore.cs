@@ -1,3 +1,4 @@
+using KryonDesk.Core.Agy;
 using KryonDesk.Core.Copilot;
 using KryonDesk.Core.Models;
 using KryonDesk.Core.Providers;
@@ -49,9 +50,36 @@ public sealed class WorkspaceStore : IDisposable
         }
 
         var recoveredCopilotModels = false;
+        if (!providers.Any(p => p.Kind == ProviderKind.AntigravityCli))
+        {
+            providers.Insert(0, CreateDefaultAntigravityProvider());
+            recoveredCopilotModels = true;
+        }
+
         foreach (var p in providers)
         {
-            if (p.Kind == ProviderKind.GitHubModels)
+            if (p.Kind == ProviderKind.AntigravityCli)
+            {
+                if (p.CachedModels.Count == 0 || !p.CachedModels.Any(m => AgyAcpClient.IsAutoModel(m.Id)))
+                {
+                    p.CachedModels = AgyAcpClient.GetDefaultAgyModels(p);
+                    p.DefaultModel = AgyAcpClient.AutoModelId;
+                    recoveredCopilotModels = true;
+                }
+                else
+                {
+                    foreach (var m in p.CachedModels)
+                    {
+                        var normalized = AgyAcpClient.NormalizeModelDisplayName(m.Id, m.DisplayName);
+                        if (!string.Equals(m.DisplayName, normalized, StringComparison.Ordinal))
+                        {
+                            m.DisplayName = normalized;
+                            recoveredCopilotModels = true;
+                        }
+                    }
+                }
+            }
+            else if (p.Kind == ProviderKind.GitHubModels)
             {
                 if (p.Name.Equals("GitHub Models (PAT)", StringComparison.OrdinalIgnoreCase) ||
                     p.Name.Equals("GitHub Copilot (PAT)", StringComparison.OrdinalIgnoreCase))
@@ -93,14 +121,87 @@ public sealed class WorkspaceStore : IDisposable
             SaveProviders(providers);
         }
 
-        RegisterProviderSecrets(providers);
+        RegisterAllSecrets(providers, null);
         return providers;
     }
 
     public void SaveProviders(List<ProviderConfig> providers)
     {
-        RegisterProviderSecrets(providers);
+        RegisterAllSecrets(providers, null);
         JsonFileStore.SaveAtomic(_paths.ProvidersFile, providers);
+    }
+
+    public CliAccountsStoreData LoadAccounts(List<ProviderConfig>? existingProviders = null)
+    {
+        var existed = File.Exists(_paths.AccountsFile);
+        var accounts = JsonFileStore.LoadOrDefault(_paths.AccountsFile, () => new CliAccountsStoreData());
+        var changed = !existed;
+
+        // Migrasi otomatis PAT GitHub Copilot dari providers.json lama menjadi akun Copilot pertama
+        if (accounts.CopilotAccounts.Count == 0)
+        {
+            var providers = existingProviders ?? (File.Exists(_paths.ProvidersFile)
+                ? JsonFileStore.LoadOrDefault(_paths.ProvidersFile, () => new List<ProviderConfig>())
+                : []);
+            var legacyCopilot = providers.FirstOrDefault(p => p.Kind == ProviderKind.GitHubModels && p.HasApiKey);
+            if (legacyCopilot is not null)
+            {
+                accounts.CopilotAccounts.Add(new CopilotAccountProfile
+                {
+                    Id = "default",
+                    Label = "Primary GitHub",
+                    PlanLabel = "GitHub Copilot",
+                    EncryptedPat = legacyCopilot.EncryptedApiKey,
+                    CreatedAt = legacyCopilot.CreatedAt
+                });
+                accounts.ActiveCopilotAccountId = "default";
+                changed = true;
+            }
+        }
+
+        // Pastikan ActiveAccountId selalu menunjuk akun yang valid bila daftar tidak kosong
+        if (accounts.AgyAccounts.Count > 0 &&
+            (string.IsNullOrWhiteSpace(accounts.ActiveAgyAccountId) ||
+             !accounts.AgyAccounts.Any(a => a.Id.Equals(accounts.ActiveAgyAccountId, StringComparison.OrdinalIgnoreCase))))
+        {
+            accounts.ActiveAgyAccountId = accounts.AgyAccounts[0].Id;
+            changed = true;
+        }
+        else if (accounts.AgyAccounts.Count == 0 && accounts.ActiveAgyAccountId is not null)
+        {
+            accounts.ActiveAgyAccountId = null;
+            changed = true;
+        }
+
+        if (accounts.CopilotAccounts.Count > 0 &&
+            (string.IsNullOrWhiteSpace(accounts.ActiveCopilotAccountId) ||
+             !accounts.CopilotAccounts.Any(a => a.Id.Equals(accounts.ActiveCopilotAccountId, StringComparison.OrdinalIgnoreCase))))
+        {
+            accounts.ActiveCopilotAccountId = accounts.CopilotAccounts[0].Id;
+            changed = true;
+        }
+        else if (accounts.CopilotAccounts.Count == 0 && accounts.ActiveCopilotAccountId is not null)
+        {
+            accounts.ActiveCopilotAccountId = null;
+            changed = true;
+        }
+
+        if (changed)
+        {
+            SaveAccounts(accounts);
+        }
+        else
+        {
+            RegisterAllSecrets(existingProviders, accounts);
+        }
+
+        return accounts;
+    }
+
+    public void SaveAccounts(CliAccountsStoreData accounts)
+    {
+        RegisterAllSecrets(null, accounts);
+        JsonFileStore.SaveAtomic(_paths.AccountsFile, accounts);
     }
 
     public List<ProjectItem> LoadProjects()
@@ -178,10 +279,17 @@ public sealed class WorkspaceStore : IDisposable
         _searchIndex.Dispose();
     }
 
-    private void RegisterProviderSecrets(IEnumerable<ProviderConfig> providers)
+    private void RegisterAllSecrets(IEnumerable<ProviderConfig>? providers, CliAccountsStoreData? accounts)
     {
+        var effectiveProviders = providers ?? (File.Exists(_paths.ProvidersFile)
+            ? JsonFileStore.LoadOrDefault(_paths.ProvidersFile, () => new List<ProviderConfig>())
+            : []);
+        var effectiveAccounts = accounts ?? (File.Exists(_paths.AccountsFile)
+            ? JsonFileStore.LoadOrDefault(_paths.AccountsFile, () => new CliAccountsStoreData())
+            : new CliAccountsStoreData());
+
         _redactor.ClearRegistered();
-        foreach (var p in providers)
+        foreach (var p in effectiveProviders)
         {
             if (p.HasApiKey)
             {
@@ -189,10 +297,43 @@ public sealed class WorkspaceStore : IDisposable
                 _redactor.RegisterSecret(plain);
             }
         }
+        foreach (var acc in effectiveAccounts.CopilotAccounts)
+        {
+            if (acc.HasPat)
+            {
+                var plain = DpapiSecretStore.Decrypt(acc.EncryptedPat);
+                _redactor.RegisterSecret(plain);
+            }
+        }
     }
+
+    public static ProviderConfig CreateDefaultAntigravityProvider() => new()
+    {
+        Id = "antigravity-cli",
+        Name = "Antigravity CLI",
+        Kind = ProviderKind.AntigravityCli,
+        BaseUrl = "Antigravity CLI (agy acp)",
+        DefaultModel = AgyAcpClient.AutoModelId,
+        Enabled = true,
+        CachedModels =
+        [
+            new()
+            {
+                Id = AgyAcpClient.AutoModelId,
+                DisplayName = AgyAcpClient.AutoModelDisplayName,
+                ProviderId = "antigravity-cli",
+                ProviderName = "Antigravity CLI",
+                ProviderKind = ProviderKind.AntigravityCli,
+                ContextWindow = 1_000_000,
+                SupportsTools = true,
+                Badge = "Auto"
+            }
+        ]
+    };
 
     public static List<ProviderConfig> CreateDefaultProviders() =>
     [
+        CreateDefaultAntigravityProvider(),
         new()
         {
             Id = "openai",

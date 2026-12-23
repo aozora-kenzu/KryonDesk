@@ -11,6 +11,7 @@ public enum ProviderKind
     Anthropic,
     Gemini,
     GitHubModels,
+    AntigravityCli,
     CustomOpenAi
 }
 
@@ -31,6 +32,9 @@ public sealed class ProviderConfig
 
     [JsonIgnore]
     public bool HasApiKey => !string.IsNullOrWhiteSpace(EncryptedApiKey);
+
+    [JsonIgnore]
+    public bool IsAccountBased => Kind is ProviderKind.AntigravityCli or ProviderKind.GitHubModels;
 }
 
 // Tingkat kedalaman reasoning/thinking yang dapat dipilih per model
@@ -41,7 +45,8 @@ public enum ThinkingEffort
     Low,
     Medium,
     High,
-    ExtraHigh
+    ExtraHigh,
+    Max
 }
 
 // Metadata satu model AI dari provider tertentu

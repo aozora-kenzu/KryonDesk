@@ -9,11 +9,63 @@ using Avalonia.Platform;
 
 namespace KryonDesk.App.Controls;
 
-// Kontrol vektor ringan untuk merender ikon SVG Hugeicons dari Assets/Icons/{IconName}.svg
+// Kontrol vektor ringan untuk merender ikon SVG Hugeicons (outline) serta ikon brand (Claude & Gemini 4-warna) dari Assets/Icons/{IconName}.svg
 public sealed class SvgIcon : Control
 {
-    private static readonly ConcurrentDictionary<string, IReadOnlyList<Geometry>> GeometryCache =
+    private sealed class ParsedSvgIcon
+    {
+        public double ViewBoxWidth { get; init; } = 24.0;
+        public double ViewBoxHeight { get; init; } = 24.0;
+        public bool IsFilled { get; init; }
+        public bool IsGeminiMultiColor { get; init; }
+        public IBrush? BrandFillBrush { get; init; }
+        public IReadOnlyList<Geometry> Geometries { get; init; } = [];
+    }
+
+    private static readonly ConcurrentDictionary<string, ParsedSvgIcon> IconCache =
         new(StringComparer.OrdinalIgnoreCase);
+
+    // Brush gradasi 4-warna resmi Gemini (biru #3689FF, merah #FA4340, kuning #F6C013, hijau #14BB69)
+    private static readonly IBrush GeminiBlueBase = new SolidColorBrush(Color.Parse("#3689FF"));
+    private static readonly IBrush GeminiRedGlow = new RadialGradientBrush
+    {
+        Center = new RelativePoint(0.36, 0.14, RelativeUnit.Relative),
+        GradientOrigin = new RelativePoint(0.36, 0.14, RelativeUnit.Relative),
+        RadiusX = new RelativeScalar(0.62, RelativeUnit.Relative),
+        RadiusY = new RelativeScalar(0.58, RelativeUnit.Relative),
+        GradientStops =
+        [
+            new GradientStop(Color.FromArgb(245, 250, 67, 64), 0.0),
+            new GradientStop(Color.FromArgb(140, 250, 67, 64), 0.45),
+            new GradientStop(Color.FromArgb(0, 250, 67, 64), 1.0)
+        ]
+    };
+    private static readonly IBrush GeminiYellowGlow = new RadialGradientBrush
+    {
+        Center = new RelativePoint(0.08, 0.50, RelativeUnit.Relative),
+        GradientOrigin = new RelativePoint(0.08, 0.50, RelativeUnit.Relative),
+        RadiusX = new RelativeScalar(0.50, RelativeUnit.Relative),
+        RadiusY = new RelativeScalar(0.46, RelativeUnit.Relative),
+        GradientStops =
+        [
+            new GradientStop(Color.FromArgb(255, 246, 192, 19), 0.0),
+            new GradientStop(Color.FromArgb(180, 246, 192, 19), 0.45),
+            new GradientStop(Color.FromArgb(0, 246, 192, 19), 1.0)
+        ]
+    };
+    private static readonly IBrush GeminiGreenGlow = new RadialGradientBrush
+    {
+        Center = new RelativePoint(0.36, 0.88, RelativeUnit.Relative),
+        GradientOrigin = new RelativePoint(0.36, 0.88, RelativeUnit.Relative),
+        RadiusX = new RelativeScalar(0.62, RelativeUnit.Relative),
+        RadiusY = new RelativeScalar(0.58, RelativeUnit.Relative),
+        GradientStops =
+        [
+            new GradientStop(Color.FromArgb(245, 20, 187, 105), 0.0),
+            new GradientStop(Color.FromArgb(145, 20, 187, 105), 0.45),
+            new GradientStop(Color.FromArgb(0, 20, 187, 105), 1.0)
+        ]
+    };
 
     public static readonly StyledProperty<string> IconNameProperty =
         AvaloniaProperty.Register<SvgIcon, string>(nameof(IconName), defaultValue: "chat");
@@ -57,46 +109,125 @@ public sealed class SvgIcon : Control
             return;
         }
 
-        var geometries = GeometryCache.GetOrAdd(IconName.Trim(), LoadIconGeometries);
-        if (geometries.Count == 0)
+        var parsed = IconCache.GetOrAdd(IconName.Trim(), LoadIcon);
+        if (parsed.Geometries.Count == 0)
         {
             return;
         }
 
-        var brush = Foreground ?? Brushes.White;
-        var scale = Math.Min(Bounds.Width / 24.0, Bounds.Height / 24.0);
-        var offsetX = (Bounds.Width - 24.0 * scale) / 2.0;
-        var offsetY = (Bounds.Height - 24.0 * scale) / 2.0;
-
+        var vw = parsed.ViewBoxWidth > 0 ? parsed.ViewBoxWidth : 24.0;
+        var vh = parsed.ViewBoxHeight > 0 ? parsed.ViewBoxHeight : 24.0;
+        var scale = Math.Min(Bounds.Width / vw, Bounds.Height / vh);
+        var offsetX = (Bounds.Width - vw * scale) / 2.0;
+        var offsetY = (Bounds.Height - vh * scale) / 2.0;
         var matrix = Matrix.CreateScale(scale, scale) * Matrix.CreateTranslation(offsetX, offsetY);
-        var pen = new Pen(brush, StrokeThickness, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
 
         using (context.PushTransform(matrix))
         {
-            foreach (var geo in geometries)
+            if (parsed.IsGeminiMultiColor)
+            {
+                var starGeo = parsed.Geometries[0];
+                var rect = new Rect(0, 0, vw, vh);
+                using (context.PushGeometryClip(starGeo))
+                {
+                    context.DrawRectangle(GeminiBlueBase, null, rect);
+                    context.DrawRectangle(GeminiRedGlow, null, rect);
+                    context.DrawRectangle(GeminiGreenGlow, null, rect);
+                    context.DrawRectangle(GeminiYellowGlow, null, rect);
+                }
+                return;
+            }
+
+            if (parsed.IsFilled)
+            {
+                var fillBrush = parsed.BrandFillBrush ?? Foreground ?? Brushes.White;
+                foreach (var geo in parsed.Geometries)
+                {
+                    context.DrawGeometry(fillBrush, null, geo);
+                }
+                return;
+            }
+
+            var brush = Foreground ?? Brushes.White;
+            var pen = new Pen(brush, StrokeThickness, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
+            foreach (var geo in parsed.Geometries)
             {
                 context.DrawGeometry(null, pen, geo);
             }
         }
     }
 
-    private static IReadOnlyList<Geometry> LoadIconGeometries(string iconName)
+    private static ParsedSvgIcon LoadIcon(string iconName)
     {
         var list = new List<Geometry>();
         var uri = new Uri($"avares://KryonDesk/Assets/Icons/{iconName}.svg");
+        double vw = 24.0;
+        double vh = 24.0;
+        bool isFilled = false;
+        bool isGemini = iconName.Equals("gemini", StringComparison.OrdinalIgnoreCase);
+        IBrush? brandFill = null;
 
         try
         {
             if (!AssetLoader.Exists(uri))
             {
-                return list;
+                return new ParsedSvgIcon();
             }
 
             using var stream = AssetLoader.Open(uri);
             var doc = XDocument.Load(stream);
             if (doc.Root is null)
             {
-                return list;
+                return new ParsedSvgIcon();
+            }
+
+            var viewBox = doc.Root.Attribute("viewBox")?.Value;
+            if (!string.IsNullOrWhiteSpace(viewBox))
+            {
+                var parts = viewBox.Split([' ', ','], StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length == 4)
+                {
+                    var w = ParseDouble(parts[2]);
+                    var h = ParseDouble(parts[3]);
+                    if (w > 0 && h > 0)
+                    {
+                        vw = w;
+                        vh = h;
+                    }
+                }
+            }
+
+            if (isGemini)
+            {
+                var maskPath = doc.Root.Descendants()
+                    .FirstOrDefault(e => e.Name.LocalName.Equals("mask", StringComparison.OrdinalIgnoreCase))
+                    ?.Descendants()
+                    .FirstOrDefault(e => e.Name.LocalName.Equals("path", StringComparison.OrdinalIgnoreCase))
+                    ?.Attribute("d")?.Value;
+
+                if (!string.IsNullOrWhiteSpace(maskPath))
+                {
+                    list.Add(Geometry.Parse(maskPath));
+                    return new ParsedSvgIcon
+                    {
+                        ViewBoxWidth = vw,
+                        ViewBoxHeight = vh,
+                        IsFilled = true,
+                        IsGeminiMultiColor = true,
+                        Geometries = list
+                    };
+                }
+            }
+
+            var rootFill = doc.Root.Attribute("fill")?.Value?.Trim();
+            if (!string.IsNullOrWhiteSpace(rootFill) &&
+                !rootFill.Equals("none", StringComparison.OrdinalIgnoreCase))
+            {
+                isFilled = true;
+                if (rootFill.StartsWith('#'))
+                {
+                    try { brandFill = SolidColorBrush.Parse(rootFill); } catch { }
+                }
             }
 
             foreach (var el in doc.Root.Descendants())
@@ -175,10 +306,18 @@ public sealed class SvgIcon : Control
         }
         catch
         {
-            // Kembalikan list kosong bila SVG gagal diparse
+            // Kembalikan ikon kosong bila SVG gagal diparse
         }
 
-        return list;
+        return new ParsedSvgIcon
+        {
+            ViewBoxWidth = vw,
+            ViewBoxHeight = vh,
+            IsFilled = isFilled,
+            IsGeminiMultiColor = false,
+            BrandFillBrush = brandFill,
+            Geometries = list
+        };
     }
 
     private static double ParseDouble(string? raw) =>

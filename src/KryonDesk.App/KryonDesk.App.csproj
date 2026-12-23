@@ -13,15 +13,15 @@
     <AssemblyName>KryonDesk</AssemblyName>
     <RootNamespace>KryonDesk.App</RootNamespace>
     <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
-    <Version>1.0.8</Version>
-    <AssemblyVersion>1.0.8.0</AssemblyVersion>
-    <FileVersion>1.0.8.0</FileVersion>
+    <Version>1.1.0</Version>
+    <AssemblyVersion>1.1.0.0</AssemblyVersion>
+    <FileVersion>1.1.0.0</FileVersion>
     <Authors>Aozora Kenzu</Authors>
     <Company>AKZ Team</Company>
     <Product>KryonDesk</Product>
     <Copyright>Copyright (c) 2026 Aozora Kenzu / AKZ Team</Copyright>
     <PackageProjectUrl>https://github.com/aozora-kenzu/KryonDesk</PackageProjectUrl>
-    <Description>Portable Windows desktop AI workspace for OpenAI, OpenRouter, Anthropic, Gemini, GitHub Models (PAT), and custom OpenAI-compatible APIs.</Description>
+    <Description>Portable Windows desktop AI workspace for Antigravity CLI (agy), GitHub Copilot CLI (PAT), OpenAI, OpenRouter, Anthropic, Gemini, and custom OpenAI-compatible APIs.</Description>
   </PropertyGroup>
 
   <ItemGroup>

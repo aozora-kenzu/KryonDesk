@@ -10,15 +10,24 @@ public sealed class ContextRingControl : Control
     public static readonly StyledProperty<double> RatioProperty =
         AvaloniaProperty.Register<ContextRingControl, double>(nameof(Ratio), defaultValue: 0);
 
+    public static readonly StyledProperty<IBrush?> ArcBrushProperty =
+        AvaloniaProperty.Register<ContextRingControl, IBrush?>(nameof(ArcBrush));
+
     public double Ratio
     {
         get => GetValue(RatioProperty);
         set => SetValue(RatioProperty, Math.Clamp(value, 0, 1));
     }
 
+    public IBrush? ArcBrush
+    {
+        get => GetValue(ArcBrushProperty);
+        set => SetValue(ArcBrushProperty, value);
+    }
+
     static ContextRingControl()
     {
-        AffectsRender<ContextRingControl>(RatioProperty);
+        AffectsRender<ContextRingControl>(RatioProperty, ArcBrushProperty);
         WidthProperty.OverrideDefaultValue<ContextRingControl>(18);
         HeightProperty.OverrideDefaultValue<ContextRingControl>(18);
     }
@@ -38,13 +47,13 @@ public sealed class ContextRingControl : Control
         var clamped = Math.Clamp(Ratio, 0, 1);
         if (clamped <= 0.005) return;
 
-        var color = clamped switch
+        var brush = ArcBrush ?? new SolidColorBrush(Color.Parse(clamped switch
         {
             >= 0.85 => "#f87171",
             >= 0.65 => "#fbbf24",
             _ => "#9a9aa6"
-        };
-        var arcPen = new Pen(new SolidColorBrush(Color.Parse(color)), 2.0, lineCap: PenLineCap.Round);
+        }));
+        var arcPen = new Pen(brush, 2.0, lineCap: PenLineCap.Round);
 
         if (clamped >= 0.999)
         {

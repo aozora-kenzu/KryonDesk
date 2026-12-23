@@ -20,6 +20,8 @@ public sealed partial class ChatView : UserControl
 {
     private bool _isPointerInUsageArea;
     private int _usageHoverCloseVersion;
+    private bool _isPointerInOrchestratorArea;
+    private int _orchestratorHoverCloseVersion;
     private bool _isPointerInEffortArea;
     private int _effortHoverCloseVersion;
     private bool _isScrollNavActive;
@@ -350,11 +352,16 @@ public sealed partial class ChatView : UserControl
         }
     }
 
+    private bool HasHigherWindowOverlayOpen()
+        => Vm is not null &&
+           (Vm.IsRewindModalOpen || Vm.IsRenameModalOpen || Vm.IsConfirmOpen ||
+            Vm.IsSearchOpen || Vm.IsAboutOpen || Vm.IsSettingsOpen);
+
     private void OnChatViewKeyDown(object? sender, KeyEventArgs e)
     {
         if (Vm is null) return;
 
-        if (e.Key == Key.Escape && Vm.IsImagePreviewOpen)
+        if (e.Key == Key.Escape && Vm.IsImagePreviewOpen && !HasHigherWindowOverlayOpen())
         {
             e.Handled = true;
             Vm.CloseImagePreviewCommand.Execute(null);
@@ -374,7 +381,7 @@ public sealed partial class ChatView : UserControl
     {
         if (Vm is null) return;
 
-        if (e.Key == Key.Escape && Vm.IsImagePreviewOpen)
+        if (e.Key == Key.Escape && Vm.IsImagePreviewOpen && !HasHigherWindowOverlayOpen())
         {
             e.Handled = true;
             Vm.CloseImagePreviewCommand.Execute(null);
@@ -937,8 +944,10 @@ public sealed partial class ChatView : UserControl
     private void OnModelFlyoutClosed(object? sender, EventArgs e)
     {
         _isPointerInUsageArea = false;
+        _isPointerInOrchestratorArea = false;
         _isPointerInEffortArea = false;
         UsageHoverPopup.IsOpen = false;
+        OrchestratorHoverPopup.IsOpen = false;
         EffortHoverPopup.IsOpen = false;
     }
 
@@ -958,6 +967,7 @@ public sealed partial class ChatView : UserControl
         if (sender is Button { Tag: ModelListItemViewModel item } && Vm is not null)
         {
             Vm.SelectModelWithEffort(item.Model, item.ActiveEffort);
+            OrchestratorHoverPopup.IsOpen = false;
             EffortHoverPopup.IsOpen = false;
             UsageHoverPopup.IsOpen = false;
             ModelSelectorButton.Flyout?.Hide();
@@ -971,6 +981,29 @@ public sealed partial class ChatView : UserControl
             _isPointerInUsageArea = false;
             UsageHoverPopup.IsOpen = false;
 
+            if (item.IsOrchestratorGroup)
+            {
+                _isPointerInEffortArea = false;
+                EffortHoverPopup.IsOpen = false;
+
+                _isPointerInOrchestratorArea = true;
+                _orchestratorHoverCloseVersion++;
+                Vm.PrepareOrchestratorHover(item);
+                OrchestratorHoverPopup.PlacementTarget = (Control)sender;
+                OrchestratorHoverPopup.IsOpen = true;
+                return;
+            }
+
+            _isPointerInOrchestratorArea = false;
+            OrchestratorHoverPopup.IsOpen = false;
+
+            if (!item.HasMultipleEfforts)
+            {
+                _isPointerInEffortArea = false;
+                EffortHoverPopup.IsOpen = false;
+                return;
+            }
+
             _isPointerInEffortArea = true;
             _effortHoverCloseVersion++;
             Vm.PrepareEffortHover(item);
@@ -981,18 +1014,87 @@ public sealed partial class ChatView : UserControl
 
     private void OnModelRowPointerExited(object? sender, PointerEventArgs e)
     {
+        if (sender is Button { Tag: ModelListItemViewModel { IsOrchestratorGroup: true } })
+        {
+            ScheduleCloseOrchestratorPopup();
+        }
+        else
+        {
+            ScheduleCloseEffortPopup();
+        }
+    }
+
+    private void OnOrchestratorPopupPointerEntered(object? sender, PointerEventArgs e)
+    {
+        _isPointerInOrchestratorArea = true;
+        _orchestratorHoverCloseVersion++;
+    }
+
+    private void OnOrchestratorPopupPointerExited(object? sender, PointerEventArgs e)
+    {
+        ScheduleCloseOrchestratorPopup();
+    }
+
+    private void OnOrchestratorSubModelClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: ModelListItemViewModel subItem } && Vm is not null)
+        {
+            Vm.SelectModelWithEffort(subItem.Model, subItem.ActiveEffort);
+            _isPointerInOrchestratorArea = false;
+            _isPointerInEffortArea = false;
+            OrchestratorHoverPopup.IsOpen = false;
+            EffortHoverPopup.IsOpen = false;
+            UsageHoverPopup.IsOpen = false;
+            ModelSelectorButton.Flyout?.Hide();
+        }
+    }
+
+    private void OnOrchestratorSubModelPointerEntered(object? sender, PointerEventArgs e)
+    {
+        if (sender is Button { Tag: ModelListItemViewModel subItem } && Vm is not null)
+        {
+            _isPointerInOrchestratorArea = true;
+            _orchestratorHoverCloseVersion++;
+
+            if (!subItem.HasMultipleEfforts)
+            {
+                _isPointerInEffortArea = false;
+                EffortHoverPopup.IsOpen = false;
+                return;
+            }
+
+            _isPointerInEffortArea = true;
+            _effortHoverCloseVersion++;
+            Vm.PrepareEffortHover(subItem);
+            EffortHoverPopup.PlacementTarget = (Control)sender;
+            EffortHoverPopup.IsOpen = true;
+        }
+    }
+
+    private void OnOrchestratorSubModelPointerExited(object? sender, PointerEventArgs e)
+    {
         ScheduleCloseEffortPopup();
+        ScheduleCloseOrchestratorPopup();
     }
 
     private void OnEffortPopupPointerEntered(object? sender, PointerEventArgs e)
     {
         _isPointerInEffortArea = true;
         _effortHoverCloseVersion++;
+        if (OrchestratorHoverPopup.IsOpen)
+        {
+            _isPointerInOrchestratorArea = true;
+            _orchestratorHoverCloseVersion++;
+        }
     }
 
     private void OnEffortPopupPointerExited(object? sender, PointerEventArgs e)
     {
         ScheduleCloseEffortPopup();
+        if (OrchestratorHoverPopup.IsOpen)
+        {
+            ScheduleCloseOrchestratorPopup();
+        }
     }
 
     private void OnEffortOptionClick(object? sender, RoutedEventArgs e)
@@ -1000,11 +1102,30 @@ public sealed partial class ChatView : UserControl
         if (sender is Button { Tag: EffortOptionViewModel option } && Vm?.HoveredModelForEffort is { } item)
         {
             Vm.SelectModelWithEffort(item.Model, option.Effort);
+            _isPointerInOrchestratorArea = false;
             _isPointerInEffortArea = false;
+            OrchestratorHoverPopup.IsOpen = false;
             EffortHoverPopup.IsOpen = false;
             UsageHoverPopup.IsOpen = false;
             ModelSelectorButton.Flyout?.Hide();
         }
+    }
+
+    private void ScheduleCloseOrchestratorPopup()
+    {
+        _isPointerInOrchestratorArea = false;
+        var version = ++_orchestratorHoverCloseVersion;
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(200);
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (!_isPointerInOrchestratorArea && !_isPointerInEffortArea && version == _orchestratorHoverCloseVersion)
+                {
+                    OrchestratorHoverPopup.IsOpen = false;
+                }
+            });
+        });
     }
 
     private void ScheduleCloseEffortPopup()
@@ -1019,6 +1140,10 @@ public sealed partial class ChatView : UserControl
                 if (!_isPointerInEffortArea && version == _effortHoverCloseVersion)
                 {
                     EffortHoverPopup.IsOpen = false;
+                    if (!_isPointerInOrchestratorArea)
+                    {
+                        OrchestratorHoverPopup.IsOpen = false;
+                    }
                 }
             });
         });
@@ -1026,14 +1151,26 @@ public sealed partial class ChatView : UserControl
 
     private void OnOpenUsageFromModelFlyoutClick(object? sender, RoutedEventArgs e)
     {
+        OrchestratorHoverPopup.IsOpen = false;
         EffortHoverPopup.IsOpen = false;
         UsageHoverPopup.IsOpen = false;
         ModelSelectorButton.Flyout?.Hide();
         Vm?.OpenSettingsCommand.Execute("Usage");
     }
 
+    private void OnOpenActiveSettingsFromModelFlyoutClick(object? sender, RoutedEventArgs e)
+    {
+        var tab = Vm?.ActiveAccountSettingsTab ?? "Accounts";
+        OrchestratorHoverPopup.IsOpen = false;
+        EffortHoverPopup.IsOpen = false;
+        UsageHoverPopup.IsOpen = false;
+        ModelSelectorButton.Flyout?.Hide();
+        Vm?.OpenSettingsCommand.Execute(tab);
+    }
+
     private void OnOpenProvidersFromModelFlyoutClick(object? sender, RoutedEventArgs e)
     {
+        OrchestratorHoverPopup.IsOpen = false;
         EffortHoverPopup.IsOpen = false;
         UsageHoverPopup.IsOpen = false;
         ModelSelectorButton.Flyout?.Hide();
@@ -1042,7 +1179,9 @@ public sealed partial class ChatView : UserControl
 
     private void OnViewUsagePointerEntered(object? sender, PointerEventArgs e)
     {
+        _isPointerInOrchestratorArea = false;
         _isPointerInEffortArea = false;
+        OrchestratorHoverPopup.IsOpen = false;
         EffortHoverPopup.IsOpen = false;
         _isPointerInUsageArea = true;
         _usageHoverCloseVersion++;

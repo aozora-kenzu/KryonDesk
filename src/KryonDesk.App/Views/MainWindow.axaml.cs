@@ -19,6 +19,7 @@ public sealed partial class MainWindow : Window
     private bool _isResizingRightPanel;
     private double _rightResizeStartX;
     private double _rightResizeStartWidth;
+    private long _lastIdleEscapeTickMs;
 
     public MainWindow()
     {
@@ -102,11 +103,68 @@ public sealed partial class MainWindow : Window
         }
         else if (e.Key == Key.Escape)
         {
-            if (Vm.IsSearchOpen) Vm.IsSearchOpen = false;
-            else if (Vm.IsAboutOpen) Vm.IsAboutOpen = false;
-            else if (Vm.IsSettingsOpen) Vm.IsSettingsOpen = false;
-            else if (Vm.IsRenameModalOpen) Vm.CancelRenameConversationCommand.Execute(null);
-            else if (Vm.IsConfirmOpen) Vm.CancelConfirmCommand.Execute(null);
+            // Ikuti urutan z-order overlay dari paling atas ke bawah agar modal teratas tertutup lebih dulu
+            if (Vm.IsRewindModalOpen)
+            {
+                _lastIdleEscapeTickMs = 0;
+                e.Handled = true;
+                Vm.CancelRewindCommand.Execute(null);
+            }
+            else if (Vm.IsRenameModalOpen)
+            {
+                _lastIdleEscapeTickMs = 0;
+                e.Handled = true;
+                Vm.CancelRenameConversationCommand.Execute(null);
+            }
+            else if (Vm.IsConfirmOpen)
+            {
+                _lastIdleEscapeTickMs = 0;
+                e.Handled = true;
+                Vm.CancelConfirmCommand.Execute(null);
+            }
+            else if (Vm.IsSearchOpen)
+            {
+                _lastIdleEscapeTickMs = 0;
+                e.Handled = true;
+                Vm.IsSearchOpen = false;
+            }
+            else if (Vm.IsAboutOpen)
+            {
+                _lastIdleEscapeTickMs = 0;
+                e.Handled = true;
+                Vm.IsAboutOpen = false;
+            }
+            else if (Vm.IsSettingsOpen)
+            {
+                _lastIdleEscapeTickMs = 0;
+                e.Handled = true;
+                Vm.IsSettingsOpen = false;
+            }
+            else if (Vm.IsImagePreviewOpen)
+            {
+                _lastIdleEscapeTickMs = 0;
+                e.Handled = true;
+                Vm.CloseImagePreviewCommand.Execute(null);
+            }
+            else if (Vm.IsChatView && !Vm.IsGenerating && Vm.Messages.Count > 0)
+            {
+                // Double-Esc dalam 450ms membuka picker /rewind untuk semua provider
+                var now = Environment.TickCount64;
+                if (_lastIdleEscapeTickMs > 0 && now - _lastIdleEscapeTickMs <= 450)
+                {
+                    _lastIdleEscapeTickMs = 0;
+                    e.Handled = true;
+                    Vm.OpenRewindModalCommand.Execute(null);
+                }
+                else
+                {
+                    _lastIdleEscapeTickMs = now;
+                }
+            }
+            else
+            {
+                _lastIdleEscapeTickMs = 0;
+            }
         }
     }
 

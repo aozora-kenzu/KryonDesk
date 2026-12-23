@@ -11,6 +11,7 @@ public static class ModelEffortDetector
         ThinkingEffort.Medium => "Medium",
         ThinkingEffort.High => "High",
         ThinkingEffort.ExtraHigh => "Extra High",
+        ThinkingEffort.Max => "Max",
         _ => "Standard"
     };
 
@@ -19,7 +20,8 @@ public static class ModelEffortDetector
         ThinkingEffort.Low => "Faster responses, light reasoning",
         ThinkingEffort.Medium => "Balanced speed and depth",
         ThinkingEffort.High => "Deep reasoning for complex tasks",
-        ThinkingEffort.ExtraHigh => "Maximum thinking budget",
+        ThinkingEffort.ExtraHigh => "Extended reasoning budget",
+        ThinkingEffort.Max => "Maximum thinking depth",
         _ => "Single default mode"
     };
 
@@ -28,7 +30,15 @@ public static class ModelEffortDetector
         var id = (model.Id ?? string.Empty).ToLowerInvariant();
         var name = (model.DisplayName ?? string.Empty).ToLowerInvariant();
 
-        // Prioritas 1: metadata asli dari API provider (mis. supported_parameters OpenRouter)
+        // Prioritas 1A: opsi thought_level dari handshake `agy acp` yang sudah terisi eksplisit
+        if (model.SupportedParameters.Any(p => p.Equals("thought_level", StringComparison.OrdinalIgnoreCase)) &&
+            model.SupportedEfforts.Count > 0)
+        {
+            model.SupportsReasoning = model.SupportedEfforts.Any(e => e != ThinkingEffort.Standard);
+            return;
+        }
+
+        // Prioritas 1B: metadata asli dari API provider (mis. supported_parameters OpenRouter)
         if (model.SupportedParameters.Count > 0)
         {
             var hasReasoningParam = model.SupportedParameters.Any(p =>
@@ -85,6 +95,35 @@ public static class ModelEffortDetector
                     return;
                 }
                 goto default;
+
+            case ProviderKind.AntigravityCli:
+                if (string.IsNullOrWhiteSpace(id) || id.Equals("auto", StringComparison.OrdinalIgnoreCase))
+                {
+                    SetStandard(model, "Auto mode — Antigravity CLI selects the best available model for your account.");
+                    return;
+                }
+                if (id.Contains("orchestrator", StringComparison.OrdinalIgnoreCase))
+                {
+                    SetStandard(model, "Orchestrator automatically manages its own thinking budget (no separate thought_level option in agy acp).");
+                    return;
+                }
+                if (ContainsAny(id, "gemini-2.5", "gemini-3", "gemini-4", "gemini-helium", "claude-sonnet-4", "claude-opus-4", "claude-4", "claude-5", "gpt-5", "o3", "o4", "thinking", "reason"))
+                {
+                    model.SupportsReasoning = true;
+                    model.SupportedEfforts =
+                    [
+                        ThinkingEffort.Standard,
+                        ThinkingEffort.Low,
+                        ThinkingEffort.Medium,
+                        ThinkingEffort.High,
+                        ThinkingEffort.ExtraHigh,
+                        ThinkingEffort.Max
+                    ];
+                    model.EffortDetectionNote = "Supports Antigravity CLI thought_level (Low / Medium / High / Extra / Max).";
+                    return;
+                }
+                SetStandard(model, "Standard model (single default mode).");
+                return;
 
             default:
                 if (ContainsAny(id, "o4", "o3-pro", "gpt-5", "claude-sonnet-4", "claude-opus-4", "gemini-2.5", "gemini-3"))

@@ -7,6 +7,7 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using KryonDesk.Core.Agent;
+using KryonDesk.Core.Agy;
 using KryonDesk.Core.Copilot;
 using KryonDesk.Core.Git;
 using KryonDesk.Core.Mcp;
@@ -70,7 +71,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private double _rightPanelWidth = 420;
     [ObservableProperty] private string _rightPanelTab = "Diff"; // Diff | Logs
     [ObservableProperty] private bool _isSettingsOpen;
-    [ObservableProperty] private string _settingsTab = "Providers"; // Providers | Ssh | Agent | General | Usage
+    [ObservableProperty] private string _settingsTab = "Accounts"; // Accounts | Providers | Ssh | Agent | General | Usage
     [ObservableProperty] private bool _isAboutOpen;
     [ObservableProperty] private bool _isSearchOpen;
     [ObservableProperty] private string _searchQuery = string.Empty;
@@ -275,12 +276,25 @@ public sealed partial class MainWindowViewModel : ObservableObject
         get
         {
             if (SelectedModel is null) return "Select Model";
-            var providerPrefix = string.IsNullOrWhiteSpace(SelectedProvider?.Name)
-                ? string.Empty
-                : $"{SelectedProvider.Name} · ";
             var effortSuffix = SelectedThinkingEffort == ThinkingEffort.Standard
                 ? string.Empty
                 : $" · {ModelEffortDetector.GetDisplayLabel(SelectedThinkingEffort)}";
+
+            if (SelectedModel.ProviderKind == ProviderKind.AntigravityCli)
+            {
+                if (IsOrchestratorModel(SelectedModel))
+                {
+                    var subName = FormatOrchestratorSubModelName(SelectedModel);
+                    return string.IsNullOrWhiteSpace(effortSuffix)
+                        ? $"Orchestrator {subName}"
+                        : $"Orchestrator {subName}{effortSuffix}";
+                }
+                return $"{SelectedModel.DisplayName}{effortSuffix}";
+            }
+
+            var providerPrefix = string.IsNullOrWhiteSpace(SelectedProvider?.Name)
+                ? string.Empty
+                : $"{SelectedProvider.Name} · ";
             return $"{providerPrefix}{SelectedModel.DisplayName}{effortSuffix}";
         }
     }
@@ -327,7 +341,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         GitHubUpdateService updater,
         WindowStateService windowStateService,
         CopilotCliBinaryService? copilotBinary = null,
-        CopilotQuotaService? copilotQuota = null)
+        CopilotQuotaService? copilotQuota = null,
+        AgyCliBinaryService? agyBinary = null,
+        AgyUsageService? agyUsage = null)
     {
         _store = store;
         _log = log;
@@ -339,9 +355,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _windowStateService = windowStateService;
         _copilotBinary = copilotBinary;
         _copilotQuota = copilotQuota;
+        _agyBinary = agyBinary;
+        _agyUsage = agyUsage;
 
         _settings = _store.LoadSettings();
         _providers = _store.LoadProviders();
+        _accounts = _store.LoadAccounts(_providers);
         _projects = _store.LoadProjects();
         _sshHosts = _store.LoadSshHosts();
         _conversations = _store.LoadConversations();
@@ -351,6 +370,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _activeConversation = new ConversationRecord();
 
         ApplySettingsToVm();
+        RebuildAccountCollections();
         RebuildProviderCollections();
         _activeConversation = CreateFreshConversation(project: null);
         RebuildSidebarCollections();
@@ -377,6 +397,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         _ = RefreshCopilotStatusAsync();
         _ = RefreshCopilotQuotaAsync(force: false);
+        _ = RefreshAgyStatusAsync();
+        _ = RefreshAgyQuotaAsync(force: false);
     }
 
     partial void OnActiveViewChanged(string value)
@@ -398,12 +420,23 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     partial void OnSettingsTabChanged(string value)
     {
+        OnPropertyChanged(nameof(IsSettingsAccounts));
         OnPropertyChanged(nameof(IsSettingsProviders));
         OnPropertyChanged(nameof(IsSettingsSsh));
         OnPropertyChanged(nameof(IsSettingsAgent));
         OnPropertyChanged(nameof(IsSettingsGeneral));
         OnPropertyChanged(nameof(IsSettingsUsage));
-        if (value == "Usage") RefreshUsageSummary();
+        if (value == "Usage")
+        {
+            RefreshUsageSummary();
+            _ = RefreshAgyQuotaAsync(force: false);
+            _ = RefreshCopilotQuotaAsync(force: false);
+        }
+        else if (value == "Accounts")
+        {
+            _ = RefreshAgyStatusAsync();
+            _ = RefreshCopilotStatusAsync();
+        }
     }
 
     partial void OnDisplayNameChanged(string value)
@@ -437,7 +470,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     partial void OnSelectedHostModeChanged(HostMode value) => OnPropertyChanged(nameof(HostPillText));
     partial void OnSelectedSshHostChanged(SshHostConfig? value) => OnPropertyChanged(nameof(HostPillText));
-    partial void OnSelectedProviderChanged(ProviderConfig? value) => OnPropertyChanged(nameof(ActiveModelLabel));
+    partial void OnSelectedProviderChanged(ProviderConfig? value)
+    {
+        OnPropertyChanged(nameof(ActiveModelLabel));
+        NotifyActiveAccountFooterChanged();
+    }
     partial void OnSelectedModelChanged(ModelDescriptor? value)
     {
         if (value is not null)
@@ -445,6 +482,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             SelectedThinkingEffort = GetModelEffort(value);
         }
         OnPropertyChanged(nameof(ActiveModelLabel));
+        NotifyActiveAccountFooterChanged();
         UpdateContextRing();
     }
 
@@ -627,16 +665,21 @@ public sealed partial class MainWindowViewModel : ObservableObject
         RightPanelWidth = _settings.RightPanelWidth >= 300 ? Math.Clamp(_settings.RightPanelWidth, 300, 780) : 420;
         SelectedWorkspaceMode = _settings.DefaultWorkspaceMode;
         SelectedPermissionMode = _settings.DefaultPermissionMode;
+        AgyExecutablePath = _settings.AgyExecutablePath ?? string.Empty;
+        AgyUseSandbox = _settings.AgyUseSandbox;
+        AgyDisableTelemetry = _settings.AgyDisableTelemetry;
     }
 
     private void RebuildProviderCollections()
     {
+        // Tab API Providers hanya menampilkan penyedia berbasis API Key; Antigravity CLI & GitHub Copilot dikelola di tab Accounts
         ProviderEditors.Clear();
-        foreach (var p in _providers)
+        foreach (var p in _providers.Where(x => !x.IsAccountBased))
         {
             ProviderEditors.Add(new ProviderEditorViewModel(p, OnProviderEnabledToggled));
         }
 
+        SyncAccountProviderToggleStates();
         RefreshAvailableModels();
     }
 
@@ -661,6 +704,42 @@ public sealed partial class MainWindowViewModel : ObservableObject
         ShowToast($"{editor.Name} {(editor.Enabled ? "enabled" : "disabled")}.", "info");
     }
 
+    private bool IsProviderConfigured(ProviderConfig provider) => provider.Kind switch
+    {
+        ProviderKind.AntigravityCli => _accounts.GetActiveAgyAccount()?.IsAuthenticated == true,
+        ProviderKind.GitHubModels => _accounts.GetActiveCopilotAccount()?.HasPat == true,
+        ProviderKind.CustomOpenAi => true,
+        _ => provider.HasApiKey
+    };
+
+    private static bool IsOrchestratorModel(ModelDescriptor model)
+        => model.ProviderKind == ProviderKind.AntigravityCli &&
+           (model.Id.Contains("orchestrator", StringComparison.OrdinalIgnoreCase) ||
+            model.DisplayName.StartsWith("Orchestrator", StringComparison.OrdinalIgnoreCase));
+
+    private static string FormatOrchestratorSubModelName(ModelDescriptor model)
+    {
+        var name = AgyAcpClient.NormalizeModelDisplayName(model.Id, model.DisplayName);
+        var openIdx = name.IndexOf('(');
+        var closeIdx = name.LastIndexOf(')');
+        if (openIdx >= 0 && closeIdx > openIdx)
+        {
+            var inner = name[(openIdx + 1)..closeIdx].Trim();
+            if (!string.IsNullOrWhiteSpace(inner))
+            {
+                if (!inner.StartsWith("Gemini", StringComparison.OrdinalIgnoreCase) &&
+                    !inner.StartsWith("Claude", StringComparison.OrdinalIgnoreCase) &&
+                    !inner.StartsWith("GPT", StringComparison.OrdinalIgnoreCase) &&
+                    model.Id.StartsWith("gemini", StringComparison.OrdinalIgnoreCase))
+                {
+                    return $"Gemini {inner}";
+                }
+                return inner;
+            }
+        }
+        return name;
+    }
+
     private void RefreshAvailableModels()
     {
         AvailableModels.Clear();
@@ -672,6 +751,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 m.ProviderId = p.Id;
                 m.ProviderName = p.Name;
                 m.ProviderKind = p.Kind;
+                if (p.Kind == ProviderKind.AntigravityCli)
+                {
+                    m.DisplayName = AgyAcpClient.NormalizeModelDisplayName(m.Id, m.DisplayName);
+                }
                 ModelEffortDetector.Apply(m);
                 AvailableModels.Add(m);
             }
@@ -680,7 +763,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (SelectedProvider is null || !_providers.Any(p => p.Id == SelectedProvider.Id && p.Enabled))
         {
             SelectedProvider = _providers.FirstOrDefault(p => p.Id == _settings.DefaultProviderId && p.Enabled)
-                               ?? _providers.FirstOrDefault(p => p.Enabled && p.HasApiKey)
+                               ?? _providers.FirstOrDefault(p => p.Enabled && IsProviderConfigured(p))
                                ?? _providers.FirstOrDefault(p => p.Enabled);
         }
 
@@ -692,6 +775,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         RebuildFilteredModels();
+        NotifyActiveAccountFooterChanged();
     }
 
     private void RebuildFilteredModels()
@@ -722,14 +806,94 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 TotalCount = grp.Count(),
                 IsExpanded = isExpanded
             };
-            foreach (var model in grp)
+
+            if (first.ProviderKind == ProviderKind.AntigravityCli)
             {
-                var activeEffort = GetModelEffort(model);
-                var isSelected = SelectedModel is not null
-                                 && SelectedModel.Id.Equals(model.Id, StringComparison.OrdinalIgnoreCase)
-                                 && SelectedModel.ProviderId.Equals(model.ProviderId, StringComparison.OrdinalIgnoreCase);
-                vm.Models.Add(new ModelListItemViewModel(model, activeEffort, isSelected));
+                var agyList = grp.ToList();
+                var orchestratorModels = agyList.Where(IsOrchestratorModel).ToList();
+                var addedOrchGroup = false;
+                ModelDescriptor? autoModel = null;
+
+                foreach (var model in agyList)
+                {
+                    if (AgyAcpClient.IsAutoModel(model.Id))
+                    {
+                        autoModel = model;
+                        continue;
+                    }
+
+                    if (IsOrchestratorModel(model))
+                    {
+                        if (addedOrchGroup) continue;
+                        addedOrchGroup = true;
+
+                        var activeOrch = orchestratorModels.FirstOrDefault(m =>
+                            SelectedModel is not null &&
+                            m.Id.Equals(SelectedModel.Id, StringComparison.OrdinalIgnoreCase) &&
+                            m.ProviderId.Equals(SelectedModel.ProviderId, StringComparison.OrdinalIgnoreCase))
+                            ?? orchestratorModels[0];
+                        var activeOrchEffort = GetModelEffort(activeOrch);
+                        var isOrchSelected = SelectedModel is not null && IsOrchestratorModel(SelectedModel);
+                        var subName = FormatOrchestratorSubModelName(activeOrch);
+                        var effLabel = activeOrchEffort == ThinkingEffort.Standard
+                            ? string.Empty
+                            : $" {ModelEffortDetector.GetDisplayLabel(activeOrchEffort)}";
+
+                        var orchGroupItem = new ModelListItemViewModel(activeOrch, activeOrchEffort, isOrchSelected)
+                        {
+                            IsOrchestratorGroup = true,
+                            DisplayNameOverride = "Orchestrator",
+                            SecondaryLabelOverride = $"{subName}{effLabel}"
+                        };
+
+                        foreach (var sub in orchestratorModels)
+                        {
+                            var subEffort = GetModelEffort(sub);
+                            var subSelected = SelectedModel is not null &&
+                                              SelectedModel.Id.Equals(sub.Id, StringComparison.OrdinalIgnoreCase) &&
+                                              SelectedModel.ProviderId.Equals(sub.ProviderId, StringComparison.OrdinalIgnoreCase);
+                            orchGroupItem.SubModels.Add(new ModelListItemViewModel(sub, subEffort, subSelected)
+                            {
+                                IsSubModel = true,
+                                DisplayNameOverride = FormatOrchestratorSubModelName(sub)
+                            });
+                        }
+
+                        vm.Models.Add(orchGroupItem);
+                        continue;
+                    }
+
+                    var activeEffort = GetModelEffort(model);
+                    var isSelected = SelectedModel is not null
+                                     && SelectedModel.Id.Equals(model.Id, StringComparison.OrdinalIgnoreCase)
+                                     && SelectedModel.ProviderId.Equals(model.ProviderId, StringComparison.OrdinalIgnoreCase);
+                    vm.Models.Add(new ModelListItemViewModel(model, activeEffort, isSelected));
+                }
+
+                if (autoModel is not null &&
+                    (vm.Models.Count == 0 || hasQuery ||
+                     (SelectedModel is not null &&
+                      SelectedModel.ProviderId.Equals(autoModel.ProviderId, StringComparison.OrdinalIgnoreCase) &&
+                      AgyAcpClient.IsAutoModel(SelectedModel.Id))))
+                {
+                    var isAutoSelected = SelectedModel is not null
+                                         && SelectedModel.ProviderId.Equals(autoModel.ProviderId, StringComparison.OrdinalIgnoreCase)
+                                         && AgyAcpClient.IsAutoModel(SelectedModel.Id);
+                    vm.Models.Add(new ModelListItemViewModel(autoModel, ThinkingEffort.Standard, isAutoSelected));
+                }
             }
+            else
+            {
+                foreach (var model in grp)
+                {
+                    var activeEffort = GetModelEffort(model);
+                    var isSelected = SelectedModel is not null
+                                     && SelectedModel.Id.Equals(model.Id, StringComparison.OrdinalIgnoreCase)
+                                     && SelectedModel.ProviderId.Equals(model.ProviderId, StringComparison.OrdinalIgnoreCase);
+                    vm.Models.Add(new ModelListItemViewModel(model, activeEffort, isSelected));
+                }
+            }
+
             ModelGroups.Add(vm);
         }
 
@@ -774,6 +938,33 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             foreach (var item in group.Models)
             {
+                if (item.IsOrchestratorGroup)
+                {
+                    var activeSub = item.SubModels.FirstOrDefault(s =>
+                        SelectedModel is not null &&
+                        s.ModelId.Equals(SelectedModel.Id, StringComparison.OrdinalIgnoreCase) &&
+                        s.ProviderId.Equals(SelectedModel.ProviderId, StringComparison.OrdinalIgnoreCase))
+                        ?? item.SubModels.FirstOrDefault();
+
+                    item.IsSelected = SelectedModel is not null && IsOrchestratorModel(SelectedModel);
+                    if (activeSub is not null)
+                    {
+                        var eff = GetModelEffort(activeSub.Model);
+                        var effLabel = eff == ThinkingEffort.Standard
+                            ? string.Empty
+                            : $" {ModelEffortDetector.GetDisplayLabel(eff)}";
+                        item.SecondaryLabelOverride = $"{activeSub.DisplayName}{effLabel}";
+                    }
+                    foreach (var sub in item.SubModels)
+                    {
+                        sub.ActiveEffort = GetModelEffort(sub.Model);
+                        sub.IsSelected = SelectedModel is not null
+                                         && SelectedModel.Id.Equals(sub.ModelId, StringComparison.OrdinalIgnoreCase)
+                                         && SelectedModel.ProviderId.Equals(sub.ProviderId, StringComparison.OrdinalIgnoreCase);
+                    }
+                    continue;
+                }
+
                 item.ActiveEffort = GetModelEffort(item.Model);
                 item.IsSelected = SelectedModel is not null
                                   && SelectedModel.Id.Equals(item.ModelId, StringComparison.OrdinalIgnoreCase)
@@ -1682,7 +1873,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void OpenSettings(string tab = "Providers")
+    private void OpenSettings(string tab = "Accounts")
     {
         SettingsTab = tab;
         IsSettingsOpen = true;
@@ -1927,11 +2118,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
             AutocompleteMode = "/";
             var cmds = new (string Cmd, string Desc, string Icon)[]
             {
+                ("/rewind", "Rewind conversation & files to an earlier turn (Esc×2)", "refresh"),
+                ("/undo", "Undo recent turn(s) — alias for /rewind", "refresh"),
                 ("/clear", "Clear active conversation", "trash"),
                 ("/diff", "Open Diff Review panel", "file-edit"),
                 ("/git", "Attach active Git diff", "git-branch"),
-                ("/usage", "View token usage & estimated cost", "cpu"),
-                ("/settings", "Open Providers & API settings", "settings"),
+                ("/usage", "View token usage & live quotas", "cpu"),
+                ("/settings", "Open Accounts & API settings", "settings"),
                 ("/review", "Ask AI to review code & find bugs", "search"),
                 ("/help", "Show available slash commands", "info")
             };
@@ -2027,14 +2220,40 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         if (SelectedProvider is null || SelectedModel is null)
         {
-            ShowToast("Please configure an AI provider and model in Settings.", "warn");
-            OpenSettings("Providers");
+            ShowToast("Please configure an account or AI provider in Settings.", "warn");
+            OpenSettings("Accounts");
             return;
         }
 
-        if (SelectedProvider.Kind != ProviderKind.CustomOpenAi && !SelectedProvider.HasApiKey)
+        if (SelectedProvider.Kind == ProviderKind.AntigravityCli)
         {
-            ShowToast($"Add an API key for {SelectedProvider.Name} in Settings first.", "warn");
+            var activeAgy = _accounts.GetActiveAgyAccount();
+            if (activeAgy is null)
+            {
+                ShowToast("Add and sign in to an Antigravity CLI account in Settings -> Accounts first.", "warn");
+                OpenSettings("Accounts");
+                return;
+            }
+            if (!activeAgy.IsAuthenticated)
+            {
+                ShowToast($"Sign in to Antigravity account '{activeAgy.DisplayTitle}' in Settings -> Accounts first.", "warn");
+                OpenSettings("Accounts");
+                return;
+            }
+        }
+        else if (SelectedProvider.Kind == ProviderKind.GitHubModels)
+        {
+            var activeCopilot = _accounts.GetActiveCopilotAccount();
+            if (activeCopilot is null || !activeCopilot.HasPat)
+            {
+                ShowToast("Configure a Fine-Grained PAT for the active GitHub Copilot account in Settings -> Accounts first.", "warn");
+                OpenSettings("Accounts");
+                return;
+            }
+        }
+        else if (SelectedProvider.Kind != ProviderKind.CustomOpenAi && !SelectedProvider.HasApiKey)
+        {
+            ShowToast($"Add an API key for {SelectedProvider.Name} in Settings -> API Providers first.", "warn");
             OpenSettings("Providers");
             return;
         }
@@ -2273,6 +2492,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
             {
                 _ = RefreshCopilotQuotaAsync(force: true);
             }
+            else if (targetProvider.Kind == ProviderKind.AntigravityCli)
+            {
+                _ = RefreshAgyQuotaAsync(force: true);
+            }
         }
     }
 
@@ -2324,9 +2547,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private async Task<bool> HandleSlashCommandAsync(string cmd)
     {
-        var lower = cmd.Split(' ')[0].ToLowerInvariant();
+        var parts = cmd.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var lower = parts[0].ToLowerInvariant();
         switch (lower)
         {
+            case "/rewind":
+            case "/undo":
+                var stepsBack = parts.Length >= 2 && int.TryParse(parts[1], out var n) && n > 0 ? n : 1;
+                OpenRewindModalCore(targetMessage: null, stepsBackFromLatest: stepsBack);
+                return true;
             case "/clear":
                 NewConversation();
                 return true;
@@ -2341,13 +2570,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 OpenSettings("Usage");
                 return true;
             case "/settings":
-                OpenSettings("Providers");
+                OpenSettings("Accounts");
                 return true;
             case "/review":
                 PromptText = "Review the current project changes and code for bugs, security risks, and maintainability issues.";
                 return false;
             case "/help":
-                ShowToast("Commands: /clear /diff /git /usage /settings /review /help", "info");
+                ShowToast("Commands: /rewind /undo /clear /diff /git /usage /settings /review /help", "info");
                 return true;
             default:
                 return false;
@@ -3070,6 +3299,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public void OnHoverUsageTriggered()
     {
+        _ = RefreshAgyQuotaAsync(force: false);
         _ = RefreshCopilotQuotaAsync(force: false);
     }
 
@@ -3082,15 +3312,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (!force && (DateTimeOffset.UtcNow - _lastQuotaRefresh).TotalSeconds < 20) return;
 
         var ghProvider = _providers.FirstOrDefault(p => p.Kind == ProviderKind.GitHubModels);
-        if (ghProvider is null || !ghProvider.HasApiKey)
+        var activeCopilot = _accounts.GetActiveCopilotAccount();
+        if (ghProvider is null || activeCopilot is null || !activeCopilot.HasPat)
         {
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
                 HasCopilotQuota = false;
-                CopilotCreditsSummary = "Configure Fine-Grained PAT";
+                CopilotPlanLabel = "GitHub Copilot";
+                CopilotCreditsSummary = activeCopilot is null
+                    ? "Add a Copilot PAT account in Settings -> Accounts"
+                    : "Configure Fine-Grained PAT";
                 CopilotCreditsPercentText = "-";
                 CopilotQuotaRatio = 0;
                 CopilotCreditsProgressValue = 0;
+                NotifyActiveAccountFooterChanged();
             });
             return;
         }
@@ -3099,7 +3334,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _lastQuotaRefresh = DateTimeOffset.UtcNow;
         try
         {
-            var pat = _router.ResolveApiKey(ghProvider);
+            var pat = _router.ResolveApiKey(ghProvider, activeCopilot.Id);
             var quota = await _copilotQuota.TryFetchRealtimeQuotaAsync(pat);
             if (quota is null) return;
 
@@ -3114,6 +3349,29 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 CopilotCreditsDetail = quota.CreditsCountSummary;
                 CopilotResetLabel = quota.ResetLabel;
                 CopilotQuotaSource = quota.SourceLabel;
+
+                var changed = false;
+                if (!string.IsNullOrWhiteSpace(quota.AccountLogin) &&
+                    !string.Equals(activeCopilot.AccountLogin, quota.AccountLogin, StringComparison.Ordinal))
+                {
+                    activeCopilot.AccountLogin = quota.AccountLogin;
+                    changed = true;
+                }
+                if (!string.IsNullOrWhiteSpace(quota.PlanLabel) &&
+                    !string.Equals(activeCopilot.PlanLabel, quota.PlanLabel, StringComparison.Ordinal))
+                {
+                    activeCopilot.PlanLabel = quota.PlanLabel;
+                    changed = true;
+                }
+                if (changed)
+                {
+                    _store.SaveAccounts(_accounts);
+                    RebuildAccountCollections();
+                }
+                else
+                {
+                    NotifyActiveAccountFooterChanged();
+                }
             });
         }
         finally

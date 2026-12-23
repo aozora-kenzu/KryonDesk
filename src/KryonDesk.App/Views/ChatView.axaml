@@ -380,10 +380,15 @@
                       </StackPanel>
                     </Border>
 
-                    <!-- Message Action Bar (Copy, Fork, Thumbs Up/Down, Time, Usage) -->
+                    <!-- Message Action Bar (Copy, Rewind, Fork, Thumbs Up/Down, Time, Usage) -->
                     <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,2,0,0" IsVisible="{Binding !IsStreaming}">
                       <Button Classes="IconBtn" ToolTip.Tip="Copy message" Click="OnCopyMessageClick" Tag="{Binding Content}">
                         <controls:SvgIcon IconName="copy" Width="13" Height="13" Foreground="#71717a" />
+                      </Button>
+                      <Button Classes="IconBtn" ToolTip.Tip="Rewind conversation here (/rewind)"
+                              Command="{Binding $parent[UserControl].DataContext.OpenRewindModalCommand}"
+                              CommandParameter="{Binding}">
+                        <controls:SvgIcon IconName="refresh" Width="13" Height="13" Foreground="#71717a" />
                       </Button>
                       <Button Classes="IconBtn" ToolTip.Tip="Fork conversation here"
                               Command="{Binding $parent[UserControl].DataContext.ForkConversationCommand}"
@@ -795,7 +800,7 @@
                 <!-- 5. MODEL & PROVIDER SELECTOR POPOVER -->
                 <Button x:Name="ModelSelectorButton" Classes="ComposerPill">
                   <StackPanel Orientation="Horizontal" Spacing="6">
-                    <controls:SvgIcon IconName="sparkles" Width="13" Height="13" Foreground="#a78bfa" />
+                    <controls:SvgIcon IconName="{Binding ActiveModelIconName}" Width="13" Height="13" Foreground="{Binding ActiveModelIconBrush}" />
                     <TextBlock Text="{Binding ActiveModelLabel}" FontSize="12" Foreground="#e5e7eb" MaxWidth="320" TextTrimming="CharacterEllipsis" />
                     <controls:SvgIcon IconName="chevron-down" Width="11" Height="11" Foreground="#666672" />
                   </StackPanel>
@@ -808,7 +813,7 @@
                             <Button Classes="IconBtn" ToolTip.Tip="Search models" Click="OnModelSearchToggleClick">
                               <controls:SvgIcon IconName="search" Width="13" Height="13" Foreground="#9a9aa6" />
                             </Button>
-                            <Button Classes="IconBtn" ToolTip.Tip="Configure providers" Click="OnOpenProvidersFromModelFlyoutClick">
+                            <Button Classes="IconBtn" ToolTip.Tip="Manage accounts &amp; providers" Click="OnOpenActiveSettingsFromModelFlyoutClick">
                               <controls:SvgIcon IconName="settings" Width="13" Height="13" Foreground="#9a9aa6" />
                             </Button>
                           </StackPanel>
@@ -858,7 +863,7 @@
                                     </DockPanel>
                                   </Button>
 
-                                  <!-- Indented Model Items with active effort label & hover submenu -->
+                                  <!-- Indented Model Items with brand icons, Orchestrator group & hover submenu -->
                                   <ItemsControl ItemsSource="{Binding Models}" IsVisible="{Binding IsExpanded}" Margin="16,0,0,0">
                                     <ItemsControl.ItemTemplate>
                                       <DataTemplate DataType="vm:ModelListItemViewModel">
@@ -867,12 +872,18 @@
                                                 PointerEntered="OnModelRowPointerEntered"
                                                 PointerExited="OnModelRowPointerExited"
                                                 Tag="{Binding}">
-                                          <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="7">
-                                            <controls:SvgIcon Grid.Column="0" IconName="sparkles" Width="12" Height="12" Foreground="#60a5fa" />
+                                          <Grid ColumnDefinitions="16,*,Auto,Auto,Auto" ColumnSpacing="7">
+                                            <controls:SvgIcon Grid.Column="0"
+                                                              IconName="{Binding IconName}"
+                                                              IsVisible="{Binding ShowIcon}"
+                                                              Width="13" Height="13"
+                                                              Foreground="{Binding IconBrush}"
+                                                              HorizontalAlignment="Center"
+                                                              VerticalAlignment="Center" />
                                             <TextBlock Grid.Column="1" Text="{Binding DisplayName}" FontSize="12" Foreground="#f3f4f6" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                            <TextBlock Grid.Column="2" Text="{Binding ActiveEffortLabel}" FontSize="11" Foreground="#71717a" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="2" Text="{Binding ActiveEffortLabel}" IsVisible="{Binding HasActiveEffortLabel}" FontSize="11" Foreground="#71717a" TextTrimming="CharacterEllipsis" MaxWidth="130" VerticalAlignment="Center" />
                                             <controls:SvgIcon Grid.Column="3" IconName="check" Width="12" Height="12" Foreground="#f3f4f6" IsVisible="{Binding IsSelected}" VerticalAlignment="Center" />
-                                            <controls:SvgIcon Grid.Column="4" IconName="chevron-right" Width="11" Height="11" Foreground="#666672" VerticalAlignment="Center" />
+                                            <controls:SvgIcon Grid.Column="4" IconName="chevron-right" Width="11" Height="11" Foreground="#666672" IsVisible="{Binding ShowChevron}" VerticalAlignment="Center" />
                                           </Grid>
                                         </Button>
                                       </DataTemplate>
@@ -884,7 +895,45 @@
                           </ItemsControl>
                         </ScrollViewer>
 
-                        <!-- Hover Thinking Effort Submenu (Gambar 4) -->
+                        <!-- Hover Orchestrator Sub-Model Menu (Antigravity CLI) -->
+                        <Popup x:Name="OrchestratorHoverPopup"
+                               PlacementTarget="{Binding #ModelListScrollViewer}"
+                               Placement="RightEdgeAlignedTop"
+                               HorizontalOffset="10"
+                               IsLightDismissEnabled="False">
+                          <Border Width="250"
+                                  Background="#16161a"
+                                  BorderBrush="#2f2f38"
+                                  BorderThickness="1"
+                                  CornerRadius="12"
+                                  Padding="6"
+                                  PointerEntered="OnOrchestratorPopupPointerEntered"
+                                  PointerExited="OnOrchestratorPopupPointerExited">
+                            <ItemsControl ItemsSource="{Binding HoveredOrchestratorModels}">
+                              <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="vm:ModelListItemViewModel">
+                                  <Button Classes="ListRow" Padding="10,7"
+                                          Click="OnOrchestratorSubModelClick"
+                                          PointerEntered="OnOrchestratorSubModelPointerEntered"
+                                          PointerExited="OnOrchestratorSubModelPointerExited"
+                                          Tag="{Binding}">
+                                    <Grid ColumnDefinitions="16,*,Auto,Auto" ColumnSpacing="8">
+                                      <controls:SvgIcon Grid.Column="0" IconName="{Binding IconName}" Width="13" Height="13" Foreground="{Binding IconBrush}" VerticalAlignment="Center" />
+                                      <Grid Grid.Column="1" ColumnDefinitions="*,Auto" ColumnSpacing="6" VerticalAlignment="Center">
+                                        <TextBlock Grid.Column="0" Text="{Binding DisplayName}" FontSize="12" FontWeight="Medium" Foreground="#f3f4f6" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1" Text="{Binding ActiveEffortLabel}" IsVisible="{Binding HasActiveEffortLabel}" FontSize="11" Foreground="#71717a" VerticalAlignment="Center" />
+                                      </Grid>
+                                      <controls:SvgIcon Grid.Column="2" IconName="check" Width="12" Height="12" Foreground="#34d399" IsVisible="{Binding IsSelected}" VerticalAlignment="Center" />
+                                      <controls:SvgIcon Grid.Column="3" IconName="chevron-right" Width="11" Height="11" Foreground="#666672" IsVisible="{Binding ShowChevron}" VerticalAlignment="Center" />
+                                    </Grid>
+                                  </Button>
+                                </DataTemplate>
+                              </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                          </Border>
+                        </Popup>
+
+                        <!-- Hover Thinking Effort Submenu -->
                         <Popup x:Name="EffortHoverPopup"
                                PlacementTarget="{Binding #ModelListScrollViewer}"
                                Placement="RightEdgeAlignedTop"
@@ -933,7 +982,7 @@
                         </Popup>
                         <Border Height="1" Background="#24242a" Margin="6,2" />
 
-                        <!-- Hover View Usage Row + Floating Usage Card (Gambar 3) -->
+                        <!-- Hover View Usage Row + Floating Usage Card -->
                         <Grid>
                           <Button x:Name="ViewUsageButton"
                                   Classes="ListRow"
@@ -955,7 +1004,7 @@
                                  Placement="RightEdgeAlignedBottom"
                                  HorizontalOffset="10"
                                  IsLightDismissEnabled="False">
-                            <Border Width="290"
+                            <Border Width="310"
                                     Background="#16161a"
                                     BorderBrush="#2f2f38"
                                     BorderThickness="1"
@@ -966,15 +1015,49 @@
                               <StackPanel Spacing="9">
                                 <DockPanel LastChildFill="True">
                                   <Button DockPanel.Dock="Right" Classes="IconBtn" Padding="2" MinWidth="20" MinHeight="20"
-                                          ToolTip.Tip="Refresh Copilot quota"
-                                          Command="{Binding RefreshCopilotQuotaCommand}">
+                                          ToolTip.Tip="Refresh live quotas"
+                                          Command="{Binding RefreshLiveQuotasCommand}">
                                     <controls:SvgIcon IconName="refresh" Width="12" Height="12" Foreground="#9a9aa6" />
                                   </Button>
                                   <TextBlock Text="Usage" FontSize="11.5" FontWeight="SemiBold" Foreground="#9a9aa6" VerticalAlignment="Center" />
                                 </DockPanel>
 
+                                <!-- Live Antigravity CLI Grouped Quotas -->
+                                <Border IsVisible="{Binding ShowAgyQuotaInUsageCard}"
+                                        Background="#101015"
+                                        BorderBrush="#24242f"
+                                        BorderThickness="1"
+                                        CornerRadius="9"
+                                        Padding="10,8">
+                                  <ItemsControl ItemsSource="{Binding AgyQuotaGroups}">
+                                    <ItemsControl.ItemTemplate>
+                                      <DataTemplate DataType="vm:AgyQuotaGroupViewModel">
+                                        <StackPanel Spacing="4" Margin="0,1,0,6">
+                                          <TextBlock Text="{Binding Name}" FontSize="11.5" FontWeight="SemiBold" Foreground="#f3f4f6" />
+                                          <ItemsControl ItemsSource="{Binding Buckets}">
+                                            <ItemsControl.ItemTemplate>
+                                              <DataTemplate DataType="vm:AgyQuotaBucketViewModel">
+                                                <DockPanel Margin="0,1,0,3" LastChildFill="True">
+                                                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="8,0,0,0">
+                                                    <TextBlock Text="{Binding RemainingText}" FontSize="11" FontWeight="Medium" Foreground="{Binding RemainingTextBrush}" VerticalAlignment="Center" />
+                                                    <controls:ContextRingControl Width="15" Height="15" Ratio="{Binding RemainingRatio}" ArcBrush="{Binding RingBrush}" VerticalAlignment="Center" />
+                                                  </StackPanel>
+                                                  <StackPanel Spacing="1" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Label}" FontSize="11" Foreground="#9a9aa6" />
+                                                    <TextBlock Text="{Binding ResetLabel}" IsVisible="{Binding HasResetLabel}" FontSize="10" Foreground="#71717a" />
+                                                  </StackPanel>
+                                                </DockPanel>
+                                              </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                          </ItemsControl>
+                                        </StackPanel>
+                                      </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                  </ItemsControl>
+                                </Border>
+
                                 <!-- Live GitHub Copilot Quota (%) Block -->
-                                <Border IsVisible="{Binding HasCopilotQuota}"
+                                <Border IsVisible="{Binding ShowCopilotQuotaInUsageCard}"
                                         Background="#101015"
                                         BorderBrush="#24242f"
                                         BorderThickness="1"
@@ -996,7 +1079,7 @@
                                 <ItemsControl ItemsSource="{Binding HoverUsageItems}">
                                   <ItemsControl.ItemTemplate>
                                     <DataTemplate DataType="vm:ProviderUsageHoverItem">
-                                      <DockPanel Margin="0,0,0,7" LastChildFill="True">
+                                      <DockPanel Margin="0,0,0,6" LastChildFill="True">
                                         <controls:ContextRingControl DockPanel.Dock="Right" Ratio="{Binding UsageRatio}" VerticalAlignment="Center" Margin="8,0,0,0" />
                                         <StackPanel Spacing="1">
                                           <TextBlock Text="{Binding ProviderName}" FontSize="11.5" FontWeight="Medium" Foreground="#f3f4f6" TextTrimming="CharacterEllipsis" />
@@ -1025,12 +1108,17 @@
                           </Popup>
                         </Grid>
 
-                        <Button Classes="ListRow" Padding="10,7" Click="OnOpenProvidersFromModelFlyoutClick">
-                          <StackPanel Orientation="Horizontal" Spacing="8">
-                            <controls:SvgIcon IconName="key" Width="13" Height="13" Foreground="#60a5fa" />
-                            <TextBlock Text="Manage Providers &amp; API Keys..." FontSize="12" Foreground="#60a5fa" />
+                        <Border Height="1" Background="#24242a" Margin="6,2" />
+                        <!-- Active Account / Provider Footer (pemilihan akun dilakukan manual di Settings -> Accounts) -->
+                        <DockPanel Margin="10,4,6,4" LastChildFill="True">
+                          <Button DockPanel.Dock="Right" Classes="OutlineBtn" Padding="9,4" Click="OnOpenActiveSettingsFromModelFlyoutClick">
+                            <TextBlock Text="{Binding ActiveAccountFooterButtonText}" FontSize="11" Foreground="#60a5fa" />
+                          </Button>
+                          <StackPanel VerticalAlignment="Center" Spacing="1" Margin="0,0,8,0">
+                            <TextBlock Text="{Binding ActiveAccountFooterTitle}" FontSize="12" FontWeight="SemiBold" Foreground="#f3f4f6" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding ActiveAccountFooterSubtitle}" FontSize="10" Foreground="#71717a" TextTrimming="CharacterEllipsis" MaxWidth="225" />
                           </StackPanel>
-                        </Button>
+                        </DockPanel>
                       </StackPanel>
                     </Flyout>
                   </Button.Flyout>

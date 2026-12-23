@@ -10,11 +10,15 @@ public sealed class PortablePaths
     public string UpdatesDirectory { get; }
     public string BinDirectory { get; }
     public string CopilotHomeDirectory { get; }
+    public string AccountsDirectory { get; }
+    public string AgyAccountsDirectory { get; }
     public string AttachmentsDirectory { get; }
     public string PortableCopilotExecutablePath => Path.Combine(BinDirectory, "copilot.exe");
+    public string PortableAgyExecutablePath => Path.Combine(BinDirectory, "agy.exe");
 
     public string SettingsFile => Path.Combine(DataDirectory, "settings.json");
     public string ProvidersFile => Path.Combine(DataDirectory, "providers.json");
+    public string AccountsFile => Path.Combine(DataDirectory, "accounts.json");
     public string ProjectsFile => Path.Combine(DataDirectory, "projects.json");
     public string SshHostsFile => Path.Combine(DataDirectory, "ssh-hosts.json");
     public string AutomationsFile => Path.Combine(DataDirectory, "automations.json");
@@ -36,6 +40,8 @@ public sealed class PortablePaths
         UpdatesDirectory = Path.Combine(DataDirectory, "updates");
         BinDirectory = Path.Combine(DataDirectory, "bin");
         CopilotHomeDirectory = Path.Combine(DataDirectory, "copilot-home");
+        AccountsDirectory = Path.Combine(DataDirectory, "accounts");
+        AgyAccountsDirectory = Path.Combine(AccountsDirectory, "agy");
         AttachmentsDirectory = Path.Combine(DataDirectory, "attachments");
     }
 
@@ -47,8 +53,20 @@ public sealed class PortablePaths
         Directory.CreateDirectory(UpdatesDirectory);
         Directory.CreateDirectory(BinDirectory);
         Directory.CreateDirectory(CopilotHomeDirectory);
+        Directory.CreateDirectory(AccountsDirectory);
+        Directory.CreateDirectory(AgyAccountsDirectory);
         Directory.CreateDirectory(AttachmentsDirectory);
     }
+
+    public string GetAgyAccountHomeDirectory(string? accountId)
+    {
+        var safe = SanitizeFileName(string.IsNullOrWhiteSpace(accountId) ? "default" : accountId.Trim());
+        if (string.IsNullOrWhiteSpace(safe)) safe = "default";
+        return Path.Combine(AgyAccountsDirectory, safe);
+    }
+
+    public string GetAgyAccountGeminiDirectory(string? accountId)
+        => Path.Combine(GetAgyAccountHomeDirectory(accountId), ".gemini");
 
     public string GetConversationFile(string conversationId)
     {

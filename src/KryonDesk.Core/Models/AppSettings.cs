@@ -23,6 +23,12 @@ public sealed class AppSettings
     public bool EnableDesktopNotifications { get; set; } = true;
     public bool EnableNotificationSound { get; set; } = true;
     public bool NotifyOnlyWhenUnfocused { get; set; }
+
+    // Konfigurasi runtime global Antigravity CLI (agy.exe dipakai bersama oleh seluruh profil akun)
+    public string AgyExecutablePath { get; set; } = string.Empty;
+    public bool AgyUseSandbox { get; set; }
+    public bool AgyDisableTelemetry { get; set; }
+    public bool AgySetupBannerDismissed { get; set; }
 }
 
 // State ukuran & posisi jendela di data/window-state.json

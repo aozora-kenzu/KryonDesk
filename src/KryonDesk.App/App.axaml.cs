@@ -6,6 +6,7 @@ using KryonDesk.App.Services;
 using KryonDesk.App.ViewModels;
 using KryonDesk.App.Views;
 using KryonDesk.Core.Agent;
+using KryonDesk.Core.Agy;
 using KryonDesk.Core.Automations;
 using KryonDesk.Core.Copilot;
 using KryonDesk.Core.Git;
@@ -44,15 +45,19 @@ public sealed class App : Application
             var copilotQuota = new CopilotQuotaService(_httpClient, log);
             var copilotAcp = new CopilotAcpClient(paths, copilotBinary, redactor, log);
 
-            var router = new ProviderRouter(_httpClient, store, log, copilotBinary, copilotQuota, copilotAcp);
+            var agyBinary = new AgyCliBinaryService(paths, log, _httpClient);
+            var agyUsage = new AgyUsageService(agyBinary, log);
+            var agyAcp = new AgyAcpClient(paths, agyBinary, redactor, log);
+
+            var router = new ProviderRouter(_httpClient, store, log, copilotBinary, copilotQuota, copilotAcp, agyBinary, agyUsage, agyAcp);
             var sshPool = new SshSessionPool();
             var tools = new WorkspaceTools(redactor, sshPool);
             var mcp = new McpClientService(_httpClient, log);
-            var orchestrator = new AgentOrchestrator(router, tools, mcp, log, copilotAcp);
+            var orchestrator = new AgentOrchestrator(router, tools, mcp, log, copilotAcp, agyAcp);
             var git = new GitService();
             var updater = new GitHubUpdateService(_httpClient, paths, log);
 
-            var mainVm = new MainWindowViewModel(store, log, router, orchestrator, git, mcp, updater, windowStateService, copilotBinary, copilotQuota);
+            var mainVm = new MainWindowViewModel(store, log, router, orchestrator, git, mcp, updater, windowStateService, copilotBinary, copilotQuota, agyBinary, agyUsage);
             var mainWindow = new MainWindow { DataContext = mainVm };
             desktop.MainWindow = mainWindow;
 

@@ -936,6 +936,7 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
     public int ModelCount => Config.CachedModels.Count;
     public string KindLabel => Kind switch
     {
+        ProviderKind.AntigravityCli => "agy acp",
         ProviderKind.GitHubModels => "Copilot CLI",
         ProviderKind.CustomOpenAi => "Custom API",
         _ => Kind.ToString()
@@ -1009,15 +1010,71 @@ public sealed partial class ModelListItemViewModel : ObservableObject
 
     [ObservableProperty] private ThinkingEffort _activeEffort;
     [ObservableProperty] private bool _isSelected;
+    [ObservableProperty] private string _displayNameOverride = string.Empty;
+    [ObservableProperty] private string _secondaryLabelOverride = string.Empty;
 
-    public string DisplayName => Model.DisplayName;
+    public bool IsOrchestratorGroup { get; init; }
+    public bool IsSubModel { get; init; }
+    public System.Collections.ObjectModel.ObservableCollection<ModelListItemViewModel> SubModels { get; } = [];
+
+    public string DisplayName => !string.IsNullOrWhiteSpace(DisplayNameOverride) ? DisplayNameOverride : Model.DisplayName;
     public string ModelId => Model.Id;
     public string ProviderId => Model.ProviderId;
     public string ProviderName => Model.ProviderName;
+    public ProviderKind ProviderKind => Model.ProviderKind;
     public bool SupportsReasoning => Model.SupportsReasoning;
     public string EffortDetectionNote => Model.EffortDetectionNote;
     public IReadOnlyList<ThinkingEffort> SupportedEfforts => Model.SupportedEfforts;
-    public string ActiveEffortLabel => KryonDesk.Core.Providers.ModelEffortDetector.GetDisplayLabel(ActiveEffort);
+    public bool HasMultipleEfforts => SupportedEfforts.Count > 1;
+    public bool ShowChevron => IsOrchestratorGroup || HasMultipleEfforts;
+    public bool ShowIcon => !IsOrchestratorGroup;
+
+    public string ActiveEffortLabel
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(SecondaryLabelOverride))
+            {
+                return SecondaryLabelOverride;
+            }
+            if (!HasMultipleEfforts && ActiveEffort == ThinkingEffort.Standard)
+            {
+                return string.Empty;
+            }
+            return KryonDesk.Core.Providers.ModelEffortDetector.GetDisplayLabel(ActiveEffort);
+        }
+    }
+
+    public bool HasActiveEffortLabel => !string.IsNullOrWhiteSpace(ActiveEffortLabel);
+
+    public string IconName
+    {
+        get
+        {
+            var probe = $"{Model.Id} {DisplayName}".ToLowerInvariant();
+            if (probe.Contains("claude")) return "claude";
+            if (Model.Id.Equals("auto", StringComparison.OrdinalIgnoreCase)) return "bot";
+            if (probe.Contains("gemini") || probe.Contains("neon") || probe.Contains("carbon") || probe.Contains("helium") || probe.Contains("hydrogen"))
+            {
+                return "gemini";
+            }
+            return "sparkles";
+        }
+    }
+
+    public IBrush IconBrush
+    {
+        get
+        {
+            var probe = $"{Model.Id} {DisplayName}".ToLowerInvariant();
+            if (probe.Contains("claude")) return SolidColorBrush.Parse("#D97757");
+            if (probe.Contains("gemini") || probe.Contains("neon") || probe.Contains("carbon") || probe.Contains("helium") || probe.Contains("hydrogen"))
+            {
+                return SolidColorBrush.Parse("#3689FF");
+            }
+            return SolidColorBrush.Parse("#a78bfa");
+        }
+    }
 
     public ModelListItemViewModel(ModelDescriptor model, ThinkingEffort activeEffort, bool isSelected)
     {
@@ -1029,7 +1086,184 @@ public sealed partial class ModelListItemViewModel : ObservableObject
     partial void OnActiveEffortChanged(ThinkingEffort value)
     {
         OnPropertyChanged(nameof(ActiveEffortLabel));
+        OnPropertyChanged(nameof(HasActiveEffortLabel));
     }
+
+    partial void OnSecondaryLabelOverrideChanged(string value)
+    {
+        OnPropertyChanged(nameof(ActiveEffortLabel));
+        OnPropertyChanged(nameof(HasActiveEffortLabel));
+    }
+}
+
+public sealed class AgyQuotaBucketViewModel
+{
+    public string Label { get; init; } = string.Empty;
+    public string ResetLabel { get; init; } = string.Empty;
+    public bool HasResetLabel => !string.IsNullOrWhiteSpace(ResetLabel);
+    public string RemainingText { get; init; } = string.Empty;
+    public double RemainingRatio { get; init; }
+    public IBrush RemainingTextBrush { get; init; } = SolidColorBrush.Parse("#9a9aa6");
+    public IBrush RingBrush { get; init; } = SolidColorBrush.Parse("#34d399");
+
+    public static AgyQuotaBucketViewModel FromModel(AgyQuotaBucket bucket) => new()
+    {
+        Label = bucket.Label,
+        ResetLabel = bucket.ResetLabel,
+        RemainingText = bucket.RemainingText,
+        RemainingRatio = bucket.RemainingRatio,
+        RemainingTextBrush = SolidColorBrush.Parse(bucket.RemainingTextColorHex),
+        RingBrush = SolidColorBrush.Parse(bucket.RingColorHex)
+    };
+}
+
+public sealed class AgyQuotaGroupViewModel
+{
+    public string Name { get; init; } = string.Empty;
+    public string Description { get; init; } = string.Empty;
+    public System.Collections.ObjectModel.ObservableCollection<AgyQuotaBucketViewModel> Buckets { get; } = [];
+
+    public static AgyQuotaGroupViewModel FromModel(AgyQuotaGroup group)
+    {
+        var vm = new AgyQuotaGroupViewModel
+        {
+            Name = group.Name,
+            Description = group.Description
+        };
+        foreach (var b in group.Buckets)
+        {
+            vm.Buckets.Add(AgyQuotaBucketViewModel.FromModel(b));
+        }
+        return vm;
+    }
+}
+
+// Item multi-akun Google Antigravity CLI di tab Settings -> Accounts
+public sealed partial class AgyAccountItemViewModel : ObservableObject
+{
+    public AgyAccountProfile Profile { get; }
+
+    [ObservableProperty] private string _label = string.Empty;
+    [ObservableProperty] private string _email = string.Empty;
+    [ObservableProperty] private string _planLabel = "Antigravity CLI";
+    [ObservableProperty] private bool _isAuthenticated;
+    [ObservableProperty] private bool _isActive;
+    [ObservableProperty] private bool _isBusy;
+    [ObservableProperty] private string _statusText = "Not signed in";
+    [ObservableProperty] private string _statusColorHex = "#9a9aa6";
+
+    public string Id => Profile.Id;
+    public string DisplayTitle => !string.IsNullOrWhiteSpace(Email) ? Email : (string.IsNullOrWhiteSpace(Label) ? Id : Label);
+    public string Subtitle => IsAuthenticated
+        ? $"{PlanLabel} · Isolated profile ({Id})"
+        : $"Not signed in · Isolated profile ({Id})";
+    public bool CanSetActive => !IsActive && !IsBusy;
+    public IBrush StatusBrush => SolidColorBrush.Parse(string.IsNullOrWhiteSpace(StatusColorHex) ? "#9a9aa6" : StatusColorHex);
+    public IBrush CardBorderBrush => SolidColorBrush.Parse(IsActive ? "#3b82f6" : "#24242c");
+    public IBrush CardBackground => SolidColorBrush.Parse(IsActive ? "#161b29" : "#111116");
+
+    public AgyAccountItemViewModel(AgyAccountProfile profile, bool isActive)
+    {
+        Profile = profile;
+        Label = profile.Label;
+        Email = profile.Email;
+        PlanLabel = string.IsNullOrWhiteSpace(profile.PlanLabel) ? "Antigravity CLI" : profile.PlanLabel;
+        IsAuthenticated = profile.IsAuthenticated;
+        IsActive = isActive;
+        StatusText = profile.IsAuthenticated
+            ? $"Signed in ({profile.DisplayTitle})"
+            : "Not signed in";
+        StatusColorHex = profile.IsAuthenticated ? "#34d399" : "#fbbf24";
+    }
+
+    partial void OnEmailChanged(string value)
+    {
+        OnPropertyChanged(nameof(DisplayTitle));
+        OnPropertyChanged(nameof(Subtitle));
+    }
+
+    partial void OnLabelChanged(string value)
+    {
+        OnPropertyChanged(nameof(DisplayTitle));
+        OnPropertyChanged(nameof(Subtitle));
+    }
+
+    partial void OnPlanLabelChanged(string value) => OnPropertyChanged(nameof(Subtitle));
+    partial void OnIsAuthenticatedChanged(bool value) => OnPropertyChanged(nameof(Subtitle));
+    partial void OnStatusColorHexChanged(string value) => OnPropertyChanged(nameof(StatusBrush));
+
+    partial void OnIsActiveChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanSetActive));
+        OnPropertyChanged(nameof(CardBorderBrush));
+        OnPropertyChanged(nameof(CardBackground));
+    }
+
+    partial void OnIsBusyChanged(bool value) => OnPropertyChanged(nameof(CanSetActive));
+}
+
+// Item multi-akun GitHub Copilot (Fine-Grained PAT) di tab Settings -> Accounts
+public sealed partial class CopilotAccountItemViewModel : ObservableObject
+{
+    public CopilotAccountProfile Profile { get; }
+
+    [ObservableProperty] private string _label = string.Empty;
+    [ObservableProperty] private string _accountLogin = string.Empty;
+    [ObservableProperty] private string _planLabel = "GitHub Copilot";
+    [ObservableProperty] private string _patInput = string.Empty;
+    [ObservableProperty] private bool _isActive;
+    [ObservableProperty] private bool _isBusy;
+    [ObservableProperty] private string _statusText = string.Empty;
+    [ObservableProperty] private string _statusColorHex = "#9a9aa6";
+
+    public string Id => Profile.Id;
+    public bool HasSavedPat => Profile.HasPat;
+    public string DisplayTitle => !string.IsNullOrWhiteSpace(AccountLogin)
+        ? $"{Label} (@{AccountLogin})"
+        : (string.IsNullOrWhiteSpace(Label) ? Id : Label);
+    public string Subtitle => HasSavedPat
+        ? $"{PlanLabel} · DPAPI-encrypted PAT"
+        : "No PAT configured";
+    public string KeyHint => HasSavedPat
+        ? "Saved (DPAPI encrypted) — enter new PAT to replace"
+        : "Paste Fine-Grained PAT (github_pat_...)";
+    public bool CanSetActive => !IsActive && !IsBusy;
+    public IBrush StatusBrush => SolidColorBrush.Parse(string.IsNullOrWhiteSpace(StatusColorHex) ? "#9a9aa6" : StatusColorHex);
+    public IBrush CardBorderBrush => SolidColorBrush.Parse(IsActive ? "#3b82f6" : "#24242c");
+    public IBrush CardBackground => SolidColorBrush.Parse(IsActive ? "#161b29" : "#111116");
+
+    public CopilotAccountItemViewModel(CopilotAccountProfile profile, bool isActive)
+    {
+        Profile = profile;
+        Label = string.IsNullOrWhiteSpace(profile.Label) ? "GitHub Account" : profile.Label;
+        AccountLogin = profile.AccountLogin;
+        PlanLabel = string.IsNullOrWhiteSpace(profile.PlanLabel) ? "GitHub Copilot" : profile.PlanLabel;
+        IsActive = isActive;
+        StatusText = profile.HasPat ? "PAT configured" : "Awaiting Fine-Grained PAT";
+        StatusColorHex = profile.HasPat ? "#34d399" : "#fbbf24";
+    }
+
+    public void NotifyPatUpdated()
+    {
+        OnPropertyChanged(nameof(HasSavedPat));
+        OnPropertyChanged(nameof(KeyHint));
+        OnPropertyChanged(nameof(Subtitle));
+        OnPropertyChanged(nameof(DisplayTitle));
+    }
+
+    partial void OnLabelChanged(string value) => OnPropertyChanged(nameof(DisplayTitle));
+    partial void OnAccountLoginChanged(string value) => OnPropertyChanged(nameof(DisplayTitle));
+    partial void OnPlanLabelChanged(string value) => OnPropertyChanged(nameof(Subtitle));
+    partial void OnStatusColorHexChanged(string value) => OnPropertyChanged(nameof(StatusBrush));
+
+    partial void OnIsActiveChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanSetActive));
+        OnPropertyChanged(nameof(CardBorderBrush));
+        OnPropertyChanged(nameof(CardBackground));
+    }
+
+    partial void OnIsBusyChanged(bool value) => OnPropertyChanged(nameof(CanSetActive));
 }
 
 public sealed partial class ProviderModelGroupViewModel : ObservableObject
@@ -1059,4 +1293,53 @@ public sealed class ProviderUsageHoverItem
     public string TokensText { get; set; } = "0 tok";
     public string CostText { get; set; } = "$0.0000";
     public double UsageRatio { get; set; }
+}
+
+// Item pilihan titik /rewind & /undo dalam modal Rewind Conversation
+public sealed partial class RewindCheckpointViewModel : ObservableObject
+{
+    public RewindCheckpoint Checkpoint { get; }
+
+    [ObservableProperty] private bool _isSelected;
+
+    public int MessageIndex => Checkpoint.MessageIndex;
+    public int TurnNumber => Checkpoint.TurnNumber;
+    public string TurnBadge => $"#{Checkpoint.TurnNumber}";
+    public string PromptPreview => Checkpoint.PromptPreview;
+    public int MessagesToRemove => Checkpoint.MessagesToRemove;
+    public int RevertibleFileCount => Checkpoint.RevertibleFileCount;
+    public int BinaryFileCount => Checkpoint.BinaryFileCount;
+    public bool HasAffectedFiles => RevertibleFileCount > 0 || BinaryFileCount > 0;
+    public string RelativeTimeText => Checkpoint.Timestamp.ToLocalTime().ToString("HH:mm");
+
+    public string FileImpactSummary
+    {
+        get
+        {
+            var parts = new List<string> { $"{MessagesToRemove} {(MessagesToRemove == 1 ? "message" : "messages")}" };
+            if (RevertibleFileCount > 0)
+            {
+                parts.Add($"{RevertibleFileCount} {(RevertibleFileCount == 1 ? "file" : "files")} modified");
+            }
+            if (BinaryFileCount > 0)
+            {
+                parts.Add($"{BinaryFileCount} binary");
+            }
+            return string.Join(" · ", parts);
+        }
+    }
+
+    public IBrush RowBackground => IsSelected ? SolidColorBrush.Parse("#1d2436") : SolidColorBrush.Parse("#121217");
+    public IBrush RowBorderBrush => IsSelected ? SolidColorBrush.Parse("#3b82f6") : SolidColorBrush.Parse("#24242c");
+
+    partial void OnIsSelectedChanged(bool value)
+    {
+        OnPropertyChanged(nameof(RowBackground));
+        OnPropertyChanged(nameof(RowBorderBrush));
+    }
+
+    public RewindCheckpointViewModel(RewindCheckpoint checkpoint)
+    {
+        Checkpoint = checkpoint;
+    }
 }

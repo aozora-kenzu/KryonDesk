@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-23
+Antigravity CLI (`agy`) integration, separated Accounts & API Providers settings, manual multi-account profiles, and universal `/rewind` & `/undo`.
+
+### Added
+- **Google Antigravity CLI (`agy acp`) Integration (`AgyCliBinaryService`, `AgyAcpClient`, `AgyUsageService`):** Full native ACP runtime support with one-click SHA-512-verified portable binary installation/updating (`data/bin/agy.exe`), optional Windows User PATH registration, `--sandbox` and `--disable-telemetry` runtime flags, TSV `agy models` parsing with cache display-name healing, `ThinkingEffort.Max` level support, grouped live quota rings (`Weekly limit` / `5h limit` across Gemini & Claude/GPT groups), and explicit HTTP 429 quota messaging.
+- **Separated `Accounts` & `API Providers` Settings with Strictly Manual Multi-Account Profiles (`AccountModels`, `WorkspaceStore`, `MainWindowViewModel.Accounts`, `MainWindow.axaml`):**
+  - Dedicated **Accounts** tab managing CLI/login/PAT integrations (**Antigravity CLI** and **GitHub Copilot**) independently from the **API Providers** tab (OpenAI, OpenRouter, Anthropic, Gemini API, and Custom OpenAI-compatible endpoints).
+  - Isolated per-profile Antigravity CLI Google OAuth directories under `data/accounts/agy/<accountId>/.gemini/` (`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, `AGY_UNIFIED_LOGIN=0`) so multiple profiles and any existing Antigravity App session stay strictly separated.
+  - Multi-account GitHub Copilot Fine-Grained PAT profiles encrypted with Windows DPAPI (`CurrentUser`) in `data/accounts.json`, with automatic migration of legacy Copilot PATs from `data/providers.json` and unified `SecretRedactor` registration.
+  - Strictly manual account selection via **Settings → Accounts** (`Use` / `Active` badge) with **zero automatic account rotation** on quota limits to respect provider Terms of Service.
+- **Model Picker Brand Icons, Orchestrator Submenu & Active Account Footer (`SvgIcon`, `ChatView.axaml`, `ChatView.axaml.cs`):** Added 4-color Gemini and Claude brand SVGs, collapsible **Orchestrator** hover submenu for Antigravity CLI sub-models, unified live quota hover card (`Antigravity CLI` + `GitHub Copilot` + local token usage), and an active account/provider status footer with a quick jump button to `Accounts` or `API Settings`.
+- **Universal `/rewind` & `/undo` Conversation and Workspace Rollback (`ConversationRewindHelper`, `MainWindowViewModel.Rewind`, `MainWindow.axaml`, `ChatView.axaml`):** Works across all providers via `/rewind [N]`, `/undo [N]`, the message action bar Rewind button, or double-`Esc` when idle. Displays a checkpoint modal with per-turn impact counts, restores the selected prompt and attachments into the composer for editing, and optionally reverts local workspace files back to their earliest pre-turn state (skipping binary files, enforcing workspace path containment, and safely disabling file rollback in SSH mode).
+
+### Changed
+- **Settings Navigation & Slash Commands:** Default Settings entry (`Settings` button and `/settings` slash command) now opens the **Accounts** tab; `/help` and slash autocomplete now include `/rewind` and `/undo`; **Token Usage** now displays both Antigravity CLI and GitHub Copilot live quota cards above local token history.
+- **Documentation & Disclaimer:** Updated `README.md` with Antigravity CLI, multi-account portable layout (`data/accounts.json` & `data/accounts/agy/`), `/rewind` & `/undo`, and expanded non-affiliation / manual-only compliance disclaimers.
+
 ## [1.0.8] - 2026-12-22
 Add Reverse Infinite Scroll and Sliding Window for long chat sessions.
 

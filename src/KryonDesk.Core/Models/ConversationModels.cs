@@ -166,6 +166,7 @@ public sealed class ChatMessage
     public double DurationSeconds { get; set; }
     public DateTimeOffset Timestamp { get; set; } = DateTimeOffset.UtcNow;
     public MessageFeedback Feedback { get; set; } = MessageFeedback.None;
+    public bool IsError { get; set; }
 }
 
 // Dokumen percakapan lengkap yang disimpan ke data/conversations/{id}.json
