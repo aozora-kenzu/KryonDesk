@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ## [1.1.0] - 2026-12-23
-Antigravity CLI (`agy`) integration, separated Accounts & API Providers settings, manual multi-account profiles, and universal `/rewind` & `/undo`.
+Antigravity CLI (agy), manual multi-account Accounts tab, and /rewind.
 
 ### Added
 - **Google Antigravity CLI (`agy acp`) Integration (`AgyCliBinaryService`, `AgyAcpClient`, `AgyUsageService`):** Full native ACP runtime support with one-click SHA-512-verified portable binary installation/updating (`data/bin/agy.exe`), optional Windows User PATH registration, `--sandbox` and `--disable-telemetry` runtime flags, TSV `agy models` parsing with cache display-name healing, `ThinkingEffort.Max` level support, grouped live quota rings (`Weekly limit` / `5h limit` across Gemini & Claude/GPT groups), and explicit HTTP 429 quota messaging.
