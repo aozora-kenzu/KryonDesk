@@ -60,7 +60,7 @@ public sealed partial class MainWindowViewModel
     }
 
     private List<ConnectorConfig> GetActiveConnectorsSnapshot()
-        => [.. _connectors.Where(c => c.IsInstalled && c.Enabled && c.IsConnected)];
+        => [.. _connectors.Where(c => !ConnectorManagerService.IsComingSoon(c.Kind) && c.IsInstalled && c.Enabled && c.IsConnected)];
 
     private void RefreshConnectorCollections()
     {
@@ -85,7 +85,7 @@ public sealed partial class MainWindowViewModel
                 MarketplaceConnectors.Add(card);
             }
 
-            if (cfg.IsInstalled && matches)
+            if (cfg.IsInstalled && !card.IsComingSoon && matches)
             {
                 InstalledConnectors.Add(card);
             }
@@ -120,12 +120,23 @@ public sealed partial class MainWindowViewModel
     [RelayCommand]
     private void OpenConnectorDetail(ConnectorCardViewModel? card)
     {
-        if (card is null || card.Provider is null) return;
+        if (card is null || card.Provider is null || card.IsComingSoon) return;
 
+        var changed = false;
         if (!card.Config.IsInstalled)
         {
             card.Config.IsInstalled = true;
             card.Config.Enabled = true;
+            changed = true;
+        }
+
+        if (ConnectorManagerService.ApplySharedGoogleOAuthIfMissing(_connectors, card.Config))
+        {
+            changed = true;
+        }
+
+        if (changed)
+        {
             PersistConnectors();
         }
 
@@ -160,7 +171,7 @@ public sealed partial class MainWindowViewModel
     [RelayCommand]
     private void ToggleConnectorCardEnabled(ConnectorCardViewModel? card)
     {
-        if (card is null) return;
+        if (card is null || card.IsComingSoon) return;
         card.Config.Enabled = !card.Config.Enabled;
         PersistConnectors();
     }
@@ -331,6 +342,7 @@ public sealed partial class MainWindowViewModel
                     cfg.Settings.Remove("token_expires_utc");
                     detail.ManualAccessTokenInput = string.Empty;
                 }
+                ConnectorManagerService.SyncSharedGoogleOAuthCredentials(_connectors, cfg);
             }
 
             var test = await _connectorManager.TestConnectionAsync(cfg);
@@ -359,9 +371,11 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
-        var clientSecret = !string.IsNullOrWhiteSpace(detail.OAuthClientSecretInput)
-            ? detail.OAuthClientSecretInput.Trim()
-            : OAuthPkceHelper.GetDecryptedSecret(detail.BuiltInConfig, "client_secret");
+        var clientSecret = detail.ShowClientSecretField
+            ? (!string.IsNullOrWhiteSpace(detail.OAuthClientSecretInput)
+                ? detail.OAuthClientSecretInput.Trim()
+                : OAuthPkceHelper.GetDecryptedSecret(detail.BuiltInConfig, "client_secret"))
+            : null;
 
         IsConnectorBusy = true;
         try
@@ -369,6 +383,7 @@ public sealed partial class MainWindowViewModel
             ShowToast($"Opening browser to sign in to {detail.Name}...", "info");
             var res = await _connectorManager.ConnectWithOAuthPkceAsync(detail.BuiltInConfig, clientId, clientSecret);
             detail.OAuthClientSecretInput = string.Empty;
+            ConnectorManagerService.SyncSharedGoogleOAuthCredentials(_connectors, detail.BuiltInConfig);
             PersistConnectors();
             ShowToast($"{detail.Name}: {res.Message}", res.Success ? "success" : "error");
         }

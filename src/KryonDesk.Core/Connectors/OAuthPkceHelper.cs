@@ -21,7 +21,9 @@ public sealed record OAuthProviderEndpoints(
     string TokenEndpoint,
     string Scopes,
     bool RequiresClientSecret = false,
-    string ExtraAuthQuery = "");
+    string ExtraAuthQuery = "",
+    string RedirectHost = "127.0.0.1",
+    string RedirectPath = "/");
 
 // Helper OAuth2 PKCE (S256) portable dengan loopback lokal tanpa dependency pihak ketiga
 public static class OAuthPkceHelper
@@ -47,8 +49,14 @@ public static class OAuthPkceHelper
         return port;
     }
 
-    public static string BuildLoopbackRedirectUri(int port)
-        => new UriBuilder(Uri.UriSchemeHttp, IPAddress.Loopback.ToString(), port, "/callback/").Uri.AbsoluteUri;
+    public static string BuildLoopbackRedirectUri(int port, string host = "127.0.0.1", string path = "/")
+    {
+        var safeHost = string.IsNullOrWhiteSpace(host) ? IPAddress.Loopback.ToString() : host.Trim();
+        var safePath = string.IsNullOrWhiteSpace(path) ? "/" : path.Trim();
+        if (!safePath.StartsWith('/')) safePath = "/" + safePath;
+        if (!safePath.EndsWith('/')) safePath += "/";
+        return new UriBuilder(Uri.UriSchemeHttp, safeHost, port, safePath).Uri.AbsoluteUri;
+    }
 
     public static async Task<OAuthTokenResult> AuthorizeInteractiveAsync(
         HttpClient http,
@@ -68,7 +76,7 @@ public static class OAuthPkceHelper
         }
 
         var port = AllocateFreeLoopbackPort();
-        var redirectUri = BuildLoopbackRedirectUri(port);
+        var redirectUri = BuildLoopbackRedirectUri(port, endpoints.RedirectHost, endpoints.RedirectPath);
         var (verifier, challenge) = GeneratePkcePair();
         var state = GenerateState();
 
@@ -88,8 +96,15 @@ public static class OAuthPkceHelper
         var authUrl = $"{endpoints.AuthorizationEndpoint}?{query}";
 
         using var listener = new HttpListener();
-        listener.Prefixes.Add(redirectUri);
-        listener.Start();
+        try
+        {
+            listener.Prefixes.Add(redirectUri);
+            listener.Start();
+        }
+        catch (Exception ex)
+        {
+            return new OAuthTokenResult(false, "", "", DateTimeOffset.MinValue, $"Failed to start local OAuth callback listener ({redirectUri}): {ex.Message}");
+        }
 
         try
         {
@@ -111,10 +126,33 @@ public static class OAuthPkceHelper
         HttpListenerContext ctx;
         try
         {
-            ctx = await listener.GetContextAsync().WaitAsync(timeoutCts.Token);
+            // Lewati request sampingan browser seperti /favicon.ico agar callback OAuth di root "/" tetap tertangkap bersih
+            while (true)
+            {
+                var incoming = await listener.GetContextAsync().WaitAsync(timeoutCts.Token);
+                var reqPath = incoming.Request.Url?.AbsolutePath ?? string.Empty;
+                var hasOAuthParams = !string.IsNullOrEmpty(incoming.Request.QueryString["code"])
+                                     || !string.IsNullOrEmpty(incoming.Request.QueryString["error"])
+                                     || !string.IsNullOrEmpty(incoming.Request.QueryString["state"]);
+
+                if (!hasOAuthParams && reqPath.Equals("/favicon.ico", StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        incoming.Response.StatusCode = 204;
+                        incoming.Response.OutputStream.Close();
+                    }
+                    catch { }
+                    continue;
+                }
+
+                ctx = incoming;
+                break;
+            }
         }
         catch (OperationCanceledException)
         {
+            try { listener.Stop(); } catch { }
             return new OAuthTokenResult(false, "", "", DateTimeOffset.MinValue, "OAuth login timed out or was cancelled.");
         }
 

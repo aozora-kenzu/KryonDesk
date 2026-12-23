@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-24
+Workspace link guards, clickable chat URLs, OAuth fixes & 5-phase loader.
+
+### Added
+- **Clickable External URLs in Chat View (`MarkdownParser`, `MarkdownView`):** Markdown links (`[label](https://...)`) and bare URLs rendered inside chat messages now show a hand cursor and URL tooltip on hover and open directly in the default external browser on click (`http://`, `https://`, and `mailto:` only, blocking unsafe schemes while preserving drag-select text copying).
+- **Shared Google Workspace OAuth & Simplified Connector Auth UI (`ConnectorManagerService`, `MainWindowViewModel.Connectors`, `ConnectorViewModels`, `PluginsView.axaml`):** OAuth Client ID and DPAPI-encrypted Client Secret configured on any Google Workspace connector automatically sync across **Gmail**, **Google Drive**, **Google Docs**, and **Google Sheets**, while manual access token inputs move into a collapsed **`Advanced / Manual Token`** panel.
+
+### Changed
+- **5-Phase True-Circle Busy AI Loader (`OrbitingDotsLoader`, `ChatView.axaml`):** Replaced the chat busy indicator with a continuous 5-phase animation at `0.80x` tempo (**Orbit Triangle 2× → Wave 2× → Orbiting Comet 2× with wider dot spacing → Breathing 2× → Synchronized Group Flip 1×**) on true circular paths (`rx == ry`).
+- **OneDrive Connector Marked `Coming Soon` (`ConnectorManagerService`, `ConnectorViewModels`, `MainWindowViewModel.Connectors`, `PluginsView.axaml`):** Displayed OneDrive in the Marketplace with a non-clickable **`Coming Soon`** status and excluded it from exposed agent tools until seamless sign-in is finalized.
+
+### Fixed
+- **ACP Sub-Agent Stream Leakage & Mid-Sentence Thought Splitting (`AcpUpdateGuard`, `CopilotAcpClient`, `AgyAcpClient`, `UiModels`):** Filtered incoming ACP `session/update` notifications by `sessionId` and sub-agent markers so parallel sub-agent text/thought chunks cannot interleave with the main reply, and prevented mid-sentence reasoning chunks from fragmenting active prose into repeated `Thought for 0.1s >` segments.
+- **Locked Workspace Context During Active Generation (`ConversationContextGuard`, `ChatView.axaml`, `MainWindowViewModel`):** Disabled Host, Project, and Branch/Worktree selectors (`IsEnabled="{Binding !IsGenerating}"`) and guarded project/host/branch commands while AI generation is active so conversation metadata never diverges from the running turn's workspace.
+- **Bounded Streaming Reads for Large Files (`WorkspaceTools`):** Replaced full-file `File.ReadAllLines` loading in `read_file` with bounded `StreamReader` scanning (stopping immediately at `end_line` or the 32,000-character output cap, with an 8 MB scan guard) and added a 10 MB safety limit on `edit_file` and `write_file` diff reads.
+- **OAuth2 Loopback Callback Handling (`OAuthPkceHelper`, `OneDriveConnectorProvider`, `GoogleWorkspaceConnectorProviders`):** Updated loopback redirects to `http://localhost:<port>/` for Microsoft and `http://127.0.0.1:<port>/` for Google, and skipped browser `/favicon.ico` requests on the callback listener.
+
+### Security
+- **Symlink, Directory Junction & NTFS Hard Link Workspace Containment (`WorkspaceTools`):** Hardened `TryResolveWithinWorkspace` and `EnumerateWorkspaceFiles` to reject symbolic links, NTFS directory junctions (including dangling links), and NTFS hard links pointing outside the canonical workspace root (via Win32 `GetFileInformationByHandle` & `FindFirstFileNameW` fail-closed verification), while still permitting intra-workspace hard links.
+
 ## [2.0.0] - 2026-12-24
 Connectors Marketplace, Skills, Memory, Terminal, Git Workbench & Diagrams.
 
@@ -27,13 +47,6 @@ Connectors Marketplace, Skills, Memory, Terminal, Git Workbench & Diagrams.
 ### Changed
 - **BYOK-Only Token Usage & Official Account Brand Icons (`ProviderRouter`, `MainWindowViewModel`, `SvgIcon`, `ChatView.axaml`, `MainWindow.axaml`):** Excluded account-quota providers (**Antigravity CLI** and **GitHub Copilot**) from local BYOK token/cost estimates (`Usage` popover and `Settings → Token Usage`) since they track dedicated live quotas, and added official **Google Antigravity** 4-color and **GitHub Copilot** brand SVGs across `Usage`, `Token Usage`, and `Accounts`.
 - **Smooth Streaming & UI Polish (`StreamingDeltaBuffer`, `MarkdownView`, `ChatView`, `SvgIcon`, `ConnectorViewModels`):** Velocity-smoothed streaming pacing (`TakeSmoothFrame`), recursive in-place Markdown block reconciliation, 60 FPS smooth scroll, solid `stop.svg` button icon, dark lightbox backdrop polish, multi-layer color/gradient SVG support in `SvgIcon`, and clearer connector auth badges (`Sign in required` / `Token required` instead of `Setup required`).
-
-### Fixed
-- **ACP Sub-Agent Stream Leakage & Mid-Sentence Thought Splitting (`AcpUpdateGuard`, `CopilotAcpClient`, `AgyAcpClient`, `UiModels`):** Filtered incoming ACP `session/update` notifications by `sessionId` and sub-agent markers so parallel sub-agent text/thought chunks cannot interleave with the main reply, and prevented mid-sentence reasoning chunks from fragmenting active prose into repeated `Thought for 0.1s >` segments.
-- **Bounded Streaming Reads for Large Files (`WorkspaceTools`):** Replaced full-file `File.ReadAllLines` loading in `read_file` with bounded `StreamReader` scanning (stopping immediately at `end_line` or the 32,000-character output cap, with an 8 MB scan guard) and added a 10 MB safety limit on `edit_file` and `write_file` diff reads.
-
-### Security
-- **Symlink & Directory Junction Workspace Containment (`WorkspaceTools`):** Hardened `TryResolveWithinWorkspace` to validate every path component against symbolic links and NTFS directory junctions (including dangling links) and verify canonical root containment, and updated `EnumerateWorkspaceFiles` to skip linked files and directories during search.
 
 ## [1.1.0] - 2026-12-23
 Antigravity CLI (agy), manual multi-account Accounts tab, and /rewind.

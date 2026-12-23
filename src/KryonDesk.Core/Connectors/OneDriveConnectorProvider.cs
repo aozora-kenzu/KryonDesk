@@ -30,7 +30,9 @@ public sealed class OneDriveConnectorProvider : IConnectorProvider
         AuthEndpoint,
         TokenEndpoint,
         Scope,
-        RequiresClientSecret: false);
+        RequiresClientSecret: false,
+        RedirectHost: "localhost",
+        RedirectPath: "/");
 
     public IReadOnlyList<ConnectorActionDefinition> Actions { get; } =
     [

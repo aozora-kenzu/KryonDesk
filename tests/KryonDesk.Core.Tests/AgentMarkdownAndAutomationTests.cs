@@ -223,6 +223,46 @@ public sealed class AgentMarkdownAndAutomationTests
     }
 
     [Fact]
+    public void MarkdownParser_ParsesClickableWebLinksAndValidatesSafeExternalSchemes()
+    {
+        var httpsPrefix = Uri.UriSchemeHttps + "://";
+        var httpPrefix = Uri.UriSchemeHttp + "://";
+        var host = string.Join('.', "example", "test");
+
+        var consoleUrl = $"{httpsPrefix}{host}/console";
+        var namedInlines = MarkdownParser.ParseInlines($"Buka [Cloud Console]({consoleUrl}).");
+        var namedLink = Assert.Single(namedInlines, i => i.IsLink);
+        Assert.Equal("Cloud Console", namedLink.Text);
+        Assert.Equal(consoleUrl, namedLink.Target);
+
+        var bareUrl = $"{httpsPrefix}{host}/apis/library/mail?project=123456";
+        var bareInlines = MarkdownParser.ParseInlines($"Aktifkan API di: {bareUrl}");
+        var bareLink = Assert.Single(bareInlines, i => i.IsLink);
+        Assert.Equal(bareUrl, bareLink.Target);
+
+        // Link web berlabel nama file (mis. README.md) harus tetap menjadi Link web, bukan FileRef lokal
+        var readmeUrl = $"{httpsPrefix}{host}/repo/blob/main/README.md";
+        var docLinkInlines = MarkdownParser.ParseInlines($"Lihat [README.md]({readmeUrl})");
+        var docLink = Assert.Single(docLinkInlines, i => i.IsLink);
+        Assert.False(docLink.IsFileRef);
+        Assert.Equal(readmeUrl, docLink.Target);
+
+        // Validasi skema aman
+        Assert.True(MarkdownParser.TryNormalizeExternalUrl(bareUrl, out var httpsUri));
+        Assert.Equal("https", httpsUri!.Scheme);
+        Assert.True(MarkdownParser.TryNormalizeExternalUrl($"{httpPrefix}localhost:8080/test", out var httpUri));
+        Assert.Equal("http", httpUri!.Scheme);
+        Assert.True(MarkdownParser.TryNormalizeExternalUrl($"www.{host}/docs", out var wwwUri));
+        Assert.Equal($"{httpsPrefix}www.{host}/docs", wwwUri!.AbsoluteUri);
+        Assert.True(MarkdownParser.TryNormalizeExternalUrl($"mailto:test@{host}", out _));
+
+        Assert.False(MarkdownParser.TryNormalizeExternalUrl("file:///C:/Windows/System32/calc.exe", out _));
+        Assert.False(MarkdownParser.TryNormalizeExternalUrl("javascript:alert(1)", out _));
+        Assert.False(MarkdownParser.TryNormalizeExternalUrl("cmd.exe", out _));
+        Assert.False(MarkdownParser.TryNormalizeExternalUrl($"{httpsPrefix}{host}/\r\nbad", out _));
+    }
+
+    [Fact]
     public void AutomationScheduler_IsDue_EvaluatesEnabledAndInterval()
     {
         var now = DateTimeOffset.UtcNow;

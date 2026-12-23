@@ -420,7 +420,8 @@ public static partial class MarkdownParser
                     sawTaskList = false;
                     var url = link.Url ?? string.Empty;
                     var labelPreview = ExtractInlinePlainText(link);
-                    var targetIsFile = url.StartsWith("file://", StringComparison.OrdinalIgnoreCase) || IsLikelyFilePath(labelPreview);
+                    var isExternalWeb = TryNormalizeExternalUrl(url, out _);
+                    var targetIsFile = !isExternalWeb && (url.StartsWith("file://", StringComparison.OrdinalIgnoreCase) || IsLikelyFilePath(labelPreview));
                     var beforeCount = output.Count;
                     CollectInlines(link, output, isBold, isItalic, isStrike, url, targetIsFile, out _);
                     if (output.Count == beforeCount && !string.IsNullOrWhiteSpace(url))
@@ -444,7 +445,8 @@ public static partial class MarkdownParser
                 {
                     sawTaskList = false;
                     var url = auto.Url ?? string.Empty;
-                    var targetIsFile = url.StartsWith("file://", StringComparison.OrdinalIgnoreCase) || IsLikelyFilePath(url);
+                    var isExternalWeb = TryNormalizeExternalUrl(url, out _);
+                    var targetIsFile = !isExternalWeb && (url.StartsWith("file://", StringComparison.OrdinalIgnoreCase) || IsLikelyFilePath(url));
                     output.Add(new MdInline
                     {
                         Kind = targetIsFile ? MdInlineKind.FileRef : MdInlineKind.Link,
@@ -579,6 +581,55 @@ public static partial class MarkdownParser
             sb.Append(item.Kind == MdInlineKind.LineBreak ? "\n" : item.Text);
         }
         return sb.ToString();
+    }
+
+    // Validasi ketat URL eksternal yang aman dibuka di browser default (hanya http, https, dan mailto)
+    public static bool TryNormalizeExternalUrl(string? rawUrl, out Uri? safeUri)
+    {
+        safeUri = null;
+        if (string.IsNullOrWhiteSpace(rawUrl))
+        {
+            return false;
+        }
+
+        var trimmed = rawUrl.Trim();
+        foreach (var ch in trimmed)
+        {
+            if (char.IsControl(ch))
+            {
+                return false;
+            }
+        }
+
+        if (trimmed.StartsWith("www.", StringComparison.OrdinalIgnoreCase))
+        {
+            trimmed = "https://" + trimmed;
+        }
+
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+        {
+            return false;
+        }
+
+        if (uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+            uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrWhiteSpace(uri.Host))
+            {
+                return false;
+            }
+
+            safeUri = uri;
+            return true;
+        }
+
+        if (uri.Scheme.Equals(Uri.UriSchemeMailto, StringComparison.OrdinalIgnoreCase))
+        {
+            safeUri = uri;
+            return true;
+        }
+
+        return false;
     }
 
     private static bool IsLikelyFilePath(string s)

@@ -81,9 +81,59 @@ public sealed class ConnectorRuntimeAndBridgeTests : IDisposable
 
         var port = OAuthPkceHelper.AllocateFreeLoopbackPort();
         Assert.InRange(port, 1024, 65535);
-        var uri = OAuthPkceHelper.BuildLoopbackRedirectUri(port);
-        Assert.StartsWith("http://", uri);
-        Assert.EndsWith($":{port}/callback/", uri);
+        var defaultUri = OAuthPkceHelper.BuildLoopbackRedirectUri(port);
+        Assert.Equal($"http://127.0.0.1:{port}/", defaultUri);
+
+        var msEndpoints = OneDriveConnectorProvider.CreateEndpoints();
+        Assert.Equal("localhost", msEndpoints.RedirectHost);
+        Assert.Equal("/", msEndpoints.RedirectPath);
+        Assert.Equal($"http://localhost:{port}/", OAuthPkceHelper.BuildLoopbackRedirectUri(port, msEndpoints.RedirectHost, msEndpoints.RedirectPath));
+
+        var googleEndpoints = GoogleOAuthSupport.CreateEndpoints(GoogleDriveConnectorProvider.Scope);
+        Assert.Equal("127.0.0.1", googleEndpoints.RedirectHost);
+        Assert.Equal("/", googleEndpoints.RedirectPath);
+        Assert.Equal($"http://127.0.0.1:{port}/", OAuthPkceHelper.BuildLoopbackRedirectUri(port, googleEndpoints.RedirectHost, googleEndpoints.RedirectPath));
+    }
+
+    [Fact]
+    public void ConnectorManager_SharesGoogleOAuthCredentialsAcrossWorkspaceConnectors_WithoutTouchingOneDrive()
+    {
+        var paths = new PortablePaths(_tempDir);
+        using var store = new WorkspaceStore(paths, new SecretRedactor());
+        using var http = new HttpClient();
+        var manager = new ConnectorManagerService(http, store);
+        var catalog = manager.LoadCatalogWithState();
+
+        var drive = catalog.Single(c => c.Kind == ConnectorKind.GoogleDrive);
+        var gmail = catalog.Single(c => c.Kind == ConnectorKind.Gmail);
+        var docs = catalog.Single(c => c.Kind == ConnectorKind.GoogleDocs);
+        var sheets = catalog.Single(c => c.Kind == ConnectorKind.GoogleSheets);
+        var onedrive = catalog.Single(c => c.Kind == ConnectorKind.OneDrive);
+
+        const string sharedClientId = "test-google-client-id-123";
+        drive.Settings["client_id"] = sharedClientId;
+        drive.EncryptedSecrets["client_secret"] = DpapiSecretStore.Encrypt("g-secret-123");
+
+        var updated = ConnectorManagerService.SyncSharedGoogleOAuthCredentials(catalog, drive);
+        Assert.Equal(3, updated);
+
+        Assert.Equal(sharedClientId, gmail.Settings["client_id"]);
+        Assert.Equal(sharedClientId, docs.Settings["client_id"]);
+        Assert.Equal(sharedClientId, sheets.Settings["client_id"]);
+        Assert.Equal("g-secret-123", OAuthPkceHelper.GetDecryptedSecret(gmail, "client_secret"));
+        Assert.Equal("g-secret-123", OAuthPkceHelper.GetDecryptedSecret(docs, "client_secret"));
+        Assert.Equal("g-secret-123", OAuthPkceHelper.GetDecryptedSecret(sheets, "client_secret"));
+
+        // OneDrive tidak boleh ikut tertimpa kredensial Google
+        Assert.False(onedrive.Settings.ContainsKey("client_id"));
+        Assert.False(onedrive.EncryptedSecrets.ContainsKey("client_secret"));
+
+        // Simulasikan connector Google yang sempat di-reset lalu dibuka lagi -> otomatis mengambil dari donor Google lain
+        sheets.Settings.Remove("client_id");
+        sheets.EncryptedSecrets.Remove("client_secret");
+        Assert.True(ConnectorManagerService.ApplySharedGoogleOAuthIfMissing(catalog, sheets));
+        Assert.Equal(sharedClientId, sheets.Settings["client_id"]);
+        Assert.Equal("g-secret-123", OAuthPkceHelper.GetDecryptedSecret(sheets, "client_secret"));
     }
 
     [Fact]
@@ -111,10 +161,19 @@ public sealed class ConnectorRuntimeAndBridgeTests : IDisposable
         gh.Enabled = true;
         gh.ActionOverrides["delete_file"] = ConnectorActionPermission.Off;
 
+        // OneDrive berstatus Coming Soon -> tidak boleh diekspos sebagai tool meski statusnya dipaksa aktif
+        Assert.True(ConnectorManagerService.IsComingSoon(ConnectorKind.OneDrive));
+        Assert.False(ConnectorManagerService.IsComingSoon(ConnectorKind.GitHub));
+        var od = catalog.Single(c => c.Kind == ConnectorKind.OneDrive);
+        od.IsInstalled = true;
+        od.IsConnected = true;
+        od.Enabled = true;
+
         var exposed = manager.GetExposedTools(catalog);
         Assert.Contains(exposed, t => t.FullToolName == "conn_github__list_repositories");
         Assert.Contains(exposed, t => t.FullToolName == "conn_github__create_issue");
         Assert.DoesNotContain(exposed, t => t.FullToolName == "conn_github__delete_file");
+        Assert.DoesNotContain(exposed, t => t.Config.Kind == ConnectorKind.OneDrive);
     }
 
     [Fact]

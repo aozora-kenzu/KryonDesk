@@ -80,7 +80,7 @@
                             CornerRadius="999"
                             Padding="12,5">
                       <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                        <controls:OrbitingDotsLoader IsVisible="{Binding IsLoadingEarlierMessages}" Width="20" Height="12" VerticalAlignment="Center" />
+                        <controls:OrbitingDotsLoader IsVisible="{Binding IsLoadingEarlierMessages}" Width="20" Height="14" VerticalAlignment="Center" />
                         <TextBlock Text="Loading earlier messages..." FontSize="11.5" Foreground="#9a9aa6" VerticalAlignment="Center" />
                       </StackPanel>
                     </Border>
@@ -166,7 +166,7 @@
                                 Spacing="6"
                                 Margin="4,2,0,0"
                                 VerticalAlignment="Center">
-                      <controls:OrbitingDotsLoader IsVisible="{Binding ShowThinkingPlaceholder}" Width="22" Height="13" VerticalAlignment="Center" />
+                      <controls:OrbitingDotsLoader IsVisible="{Binding ShowThinkingPlaceholder}" Width="24" Height="16" VerticalAlignment="Center" />
                       <TextBlock Text="{Binding StreamingStatusText}" FontSize="12" Foreground="#9a9aa6" VerticalAlignment="Center" />
                     </StackPanel>
 
@@ -184,7 +184,7 @@
                                       Command="{Binding $parent[UserControl].DataContext.ToggleSegmentExpandCommand}"
                                       CommandParameter="{Binding}">
                                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                  <controls:OrbitingDotsLoader IsVisible="{Binding IsWorking}" Width="22" Height="13" VerticalAlignment="Center" />
+                                  <controls:OrbitingDotsLoader IsVisible="{Binding IsWorking}" Width="24" Height="16" VerticalAlignment="Center" />
                                   <TextBlock Text="{Binding HeaderText}" FontSize="12" Foreground="#9a9aa6" MaxWidth="660" TextTrimming="CharacterEllipsis" />
                                   <controls:SvgIcon IconName="{Binding ExpandChevronIcon}" Width="12" Height="12" Foreground="#666672" />
                                 </StackPanel>
@@ -548,7 +548,7 @@
             <StackPanel Orientation="Horizontal" Spacing="4">
 
               <!-- 1. HOST SELECTOR (This computer / SSH Host) -->
-              <Button x:Name="HostSelectorButton" Classes="ComposerPill">
+              <Button x:Name="HostSelectorButton" Classes="ComposerPill" IsEnabled="{Binding !IsGenerating}">
                 <StackPanel Orientation="Horizontal" Spacing="5">
                   <controls:SvgIcon IconName="computer" Width="13" Height="13" Foreground="#9a9aa6" />
                   <TextBlock Text="{Binding HostPillText}" FontSize="12" />
@@ -594,7 +594,7 @@
               </Button>
 
               <!-- 2. PROJECT SELECTOR (No Project / Projects / New Project) -->
-              <Button x:Name="ProjectSelectorButton" Classes="ComposerPill">
+              <Button x:Name="ProjectSelectorButton" Classes="ComposerPill" IsEnabled="{Binding !IsGenerating}">
                 <StackPanel Orientation="Horizontal" Spacing="5">
                   <controls:SvgIcon IconName="folder" Width="13" Height="13" Foreground="#9a9aa6" />
                   <TextBlock Text="{Binding ProjectPillText}" FontSize="12" />
@@ -636,7 +636,7 @@
               </Button>
 
               <!-- 3. GIT BRANCH / WORKTREE SELECTOR (hanya muncul bila project dipilih) -->
-              <Button x:Name="BranchSelectorButton" Classes="ComposerPill" IsVisible="{Binding HasActiveProject}">
+              <Button x:Name="BranchSelectorButton" Classes="ComposerPill" IsVisible="{Binding HasActiveProject}" IsEnabled="{Binding !IsGenerating}">
                 <StackPanel Orientation="Horizontal" Spacing="5">
                   <controls:SvgIcon IconName="git-branch" Width="13" Height="13" Foreground="#9a9aa6" />
                   <TextBlock Text="{Binding ActiveBranchDisplay}" FontSize="12" />

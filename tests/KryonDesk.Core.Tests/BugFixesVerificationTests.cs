@@ -526,6 +526,97 @@ public sealed class BugFixesVerificationTests
         Assert.False(AcpUpdateGuard.ShouldIgnoreSessionUpdate(normalTool.RootElement, "main-1", "tool"));
     }
 
+    [Fact]
+    public async Task WorkspaceTools_BlocksNtfsHardLinkEscapingWorkspace_AllowsIntraWorkspaceHardLink()
+    {
+        var baseDir = Path.Combine(Path.GetTempPath(), "kryon_hlink_" + Guid.NewGuid().ToString("N"));
+        var workspaceDir = Path.Combine(baseDir, "workspace");
+        var outsideDir = Path.Combine(baseDir, "outside");
+        var outsideSecret = Path.Combine(outsideDir, "secret.txt");
+        var escapedHardLink = Path.Combine(workspaceDir, "leaked-hardlink.txt");
+        var internalOriginal = Path.Combine(workspaceDir, "safe.txt");
+        var internalHardLink = Path.Combine(workspaceDir, "safe-alias.txt");
+
+        Directory.CreateDirectory(workspaceDir);
+        Directory.CreateDirectory(outsideDir);
+        File.WriteAllText(outsideSecret, "OUTSIDE_HARDLINK_SECRET");
+        File.WriteAllText(internalOriginal, "INTERNAL_SAFE_CONTENT");
+
+        static void CreateHardLink(string linkPath, string targetPath)
+        {
+            var psi = new ProcessStartInfo("cmd.exe")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            psi.ArgumentList.Add("/c");
+            psi.ArgumentList.Add("mklink");
+            psi.ArgumentList.Add("/H");
+            psi.ArgumentList.Add(linkPath);
+            psi.ArgumentList.Add(targetPath);
+
+            using var proc = Process.Start(psi)!;
+            proc.WaitForExit(5000);
+            Assert.Equal(0, proc.ExitCode);
+        }
+
+        try
+        {
+            CreateHardLink(escapedHardLink, outsideSecret);
+            CreateHardLink(internalHardLink, internalOriginal);
+
+            // Hard link ke file di luar workspace wajib ditolak pada semua operasi sensitif
+            Assert.False(WorkspaceTools.TryResolveWithinWorkspace(workspaceDir, "leaked-hardlink.txt", out _, out var err));
+            Assert.Contains("hard-linked", err, StringComparison.OrdinalIgnoreCase);
+
+            var tools = new WorkspaceTools(new SecretRedactor());
+            var readRes = await tools.ExecuteAsync("read_file", """{"path":"leaked-hardlink.txt"}""", workspaceDir, HostMode.Local, null, CancellationToken.None);
+            Assert.True(readRes.IsError);
+            Assert.Equal("Access denied", readRes.Summary);
+
+            var editRes = await tools.ExecuteAsync("edit_file", """{"path":"leaked-hardlink.txt","target":"OUTSIDE","replacement":"PWNED"}""", workspaceDir, HostMode.Local, null, CancellationToken.None);
+            Assert.True(editRes.IsError);
+            Assert.Equal("OUTSIDE_HARDLINK_SECRET", File.ReadAllText(outsideSecret));
+
+            var writeRes = await tools.ExecuteAsync("write_file", """{"path":"leaked-hardlink.txt","content":"overwritten"}""", workspaceDir, HostMode.Local, null, CancellationToken.None);
+            Assert.True(writeRes.IsError);
+            Assert.Equal("OUTSIDE_HARDLINK_SECRET", File.ReadAllText(outsideSecret));
+
+            var enumerated = WorkspaceTools.EnumerateWorkspaceFiles(workspaceDir).Select(Path.GetFileName).ToList();
+            Assert.DoesNotContain("leaked-hardlink.txt", enumerated);
+            Assert.Contains("safe.txt", enumerated);
+            Assert.Contains("safe-alias.txt", enumerated);
+
+            var searchRes = await tools.ExecuteAsync("search_files", """{"query":"OUTSIDE_HARDLINK_SECRET"}""", workspaceDir, HostMode.Local, null, CancellationToken.None);
+            Assert.False(searchRes.IsError);
+            Assert.Equal("No matches found.", searchRes.Output);
+
+            // Hard link internal yang seluruh tautannya berada di dalam workspace tetap diizinkan
+            Assert.True(WorkspaceTools.TryResolveWithinWorkspace(workspaceDir, "safe-alias.txt", out _, out _));
+            var safeRead = await tools.ExecuteAsync("read_file", """{"path":"safe-alias.txt"}""", workspaceDir, HostMode.Local, null, CancellationToken.None);
+            Assert.False(safeRead.IsError);
+            Assert.Contains("INTERNAL_SAFE_CONTENT", safeRead.Output);
+        }
+        finally
+        {
+            if (Directory.Exists(baseDir)) Directory.Delete(baseDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ConversationContextGuard_LocksWorkspaceMutationsDuringGeneration()
+    {
+        Assert.True(ConversationContextGuard.CanMutateWorkspaceContext(isGenerating: false));
+        Assert.False(ConversationContextGuard.CanMutateWorkspaceContext(isGenerating: true));
+
+        Assert.True(ConversationContextGuard.ShouldSyncConversationProject("conv-1", null));
+        Assert.False(ConversationContextGuard.ShouldSyncConversationProject("conv-1", "conv-1"));
+        Assert.True(ConversationContextGuard.ShouldSyncConversationProject("conv-2", "conv-1"));
+        Assert.False(ConversationContextGuard.ShouldSyncConversationProject("", "conv-1"));
+    }
+
     private sealed class FakeSshClient : ISshSessionClient
     {
         public (bool Handled, bool Exists, string Content, string Error) ReadResult { get; set; }

@@ -116,12 +116,14 @@ public sealed class ConnectorManagerService
         return $"conn_{safeConn}__{safeAction}";
     }
 
+    public static bool IsComingSoon(ConnectorKind kind) => kind == ConnectorKind.OneDrive;
+
     public List<ExposedConnectorTool> GetExposedTools(IEnumerable<ConnectorConfig> connectors)
     {
         var list = new List<ExposedConnectorTool>();
         foreach (var cfg in connectors)
         {
-            if (!cfg.IsInstalled || !cfg.Enabled || !cfg.IsConnected)
+            if (IsComingSoon(cfg.Kind) || !cfg.IsInstalled || !cfg.Enabled || !cfg.IsConnected)
             {
                 continue;
             }
@@ -279,6 +281,95 @@ public sealed class ConnectorManagerService
         ConnectorKind.OneDrive => OneDriveConnectorProvider.CreateEndpoints(),
         _ => null
     };
+
+    // Sinkronkan OAuth Client ID & Client Secret (terenkripsi DPAPI) antar 4 connector Google Workspace agar cukup diisi sekali
+    public static int SyncSharedGoogleOAuthCredentials(IList<ConnectorConfig> connectors, ConnectorConfig source)
+    {
+        if (!GoogleOAuthSupport.IsGoogleWorkspaceConnector(source.Kind))
+        {
+            return 0;
+        }
+
+        var clientId = source.Settings.TryGetValue("client_id", out var cid) ? cid?.Trim() ?? string.Empty : string.Empty;
+        var hasEncryptedSecret = source.EncryptedSecrets.TryGetValue("client_secret", out var encSecret) && !string.IsNullOrWhiteSpace(encSecret);
+
+        if (string.IsNullOrWhiteSpace(clientId) && !hasEncryptedSecret)
+        {
+            return 0;
+        }
+
+        var updated = 0;
+        foreach (var target in connectors)
+        {
+            if (ReferenceEquals(target, source) || !GoogleOAuthSupport.IsGoogleWorkspaceConnector(target.Kind))
+            {
+                continue;
+            }
+
+            var changed = false;
+            if (!string.IsNullOrWhiteSpace(clientId) &&
+                (!target.Settings.TryGetValue("client_id", out var existingCid) || !string.Equals(existingCid, clientId, StringComparison.Ordinal)))
+            {
+                target.Settings["client_id"] = clientId;
+                changed = true;
+            }
+
+            if (hasEncryptedSecret &&
+                (!target.EncryptedSecrets.TryGetValue("client_secret", out var existingSec) || !string.Equals(existingSec, encSecret, StringComparison.Ordinal)))
+            {
+                target.EncryptedSecrets["client_secret"] = encSecret!;
+                changed = true;
+            }
+
+            if (changed)
+            {
+                updated++;
+            }
+        }
+
+        return updated;
+    }
+
+    // Lengkapi connector Google Workspace yang masih kosong dengan kredensial OAuth bersama dari connector Google lainnya
+    public static bool ApplySharedGoogleOAuthIfMissing(IList<ConnectorConfig> connectors, ConnectorConfig target)
+    {
+        if (!GoogleOAuthSupport.IsGoogleWorkspaceConnector(target.Kind))
+        {
+            return false;
+        }
+
+        var needsCid = !target.Settings.TryGetValue("client_id", out var targetCid) || string.IsNullOrWhiteSpace(targetCid);
+        var needsSec = !target.EncryptedSecrets.TryGetValue("client_secret", out var targetSec) || string.IsNullOrWhiteSpace(targetSec);
+        if (!needsCid && !needsSec)
+        {
+            return false;
+        }
+
+        var donor = connectors.FirstOrDefault(c =>
+            !ReferenceEquals(c, target) &&
+            GoogleOAuthSupport.IsGoogleWorkspaceConnector(c.Kind) &&
+            ((needsCid && c.Settings.TryGetValue("client_id", out var dCid) && !string.IsNullOrWhiteSpace(dCid)) ||
+             (needsSec && c.EncryptedSecrets.TryGetValue("client_secret", out var dSec) && !string.IsNullOrWhiteSpace(dSec))));
+
+        if (donor is null)
+        {
+            return false;
+        }
+
+        var applied = false;
+        if (needsCid && donor.Settings.TryGetValue("client_id", out var donorCid) && !string.IsNullOrWhiteSpace(donorCid))
+        {
+            target.Settings["client_id"] = donorCid.Trim();
+            applied = true;
+        }
+        if (needsSec && donor.EncryptedSecrets.TryGetValue("client_secret", out var donorSec) && !string.IsNullOrWhiteSpace(donorSec))
+        {
+            target.EncryptedSecrets["client_secret"] = donorSec;
+            applied = true;
+        }
+
+        return applied;
+    }
 
     private static string SanitizeToolToken(string raw)
     {

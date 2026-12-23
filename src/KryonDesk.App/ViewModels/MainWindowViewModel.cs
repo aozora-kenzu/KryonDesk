@@ -43,6 +43,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private List<McpPluginConfig> _plugins;
     private ConversationRecord _activeConversation;
     private CancellationTokenSource? _generationCts;
+    private string? _generatingConversationId;
 
     private readonly List<string> _navBackStack = [];
     private readonly List<string> _navForwardStack = [];
@@ -469,7 +470,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         OnPropertyChanged(nameof(ProjectPillText));
         OnPropertyChanged(nameof(BreadcrumbText));
         OnPropertyChanged(nameof(HasBreadcrumb));
-        if (_activeConversation is not null)
+        if (_activeConversation is not null &&
+            ConversationContextGuard.ShouldSyncConversationProject(_activeConversation.Id, _generatingConversationId))
         {
             _activeConversation.ProjectId = value?.Id;
         }
@@ -1574,7 +1576,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (existing is not null)
         {
             existing.LastOpenedAt = DateTimeOffset.UtcNow;
-            SelectedProject = existing;
+            if (ConversationContextGuard.CanMutateWorkspaceContext(IsGenerating))
+            {
+                SelectedProject = existing;
+            }
+            else
+            {
+                ShowToast($"Project '{existing.Name}' is already added. Finish or stop generation to switch.", "warn");
+            }
         }
         else
         {
@@ -1586,8 +1595,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 LastOpenedAt = DateTimeOffset.UtcNow
             };
             _projects.Add(proj);
-            SelectedProject = proj;
-            ShowToast($"Added project '{proj.Name}'.", "success");
+            if (ConversationContextGuard.CanMutateWorkspaceContext(IsGenerating))
+            {
+                SelectedProject = proj;
+                ShowToast($"Added project '{proj.Name}'.", "success");
+            }
+            else
+            {
+                ShowToast($"Added project '{proj.Name}' (active project stays locked during generation).", "info");
+            }
         }
         _store.SaveProjects(_projects);
         RebuildSidebarCollections();
@@ -1596,6 +1612,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private void RemoveProject(ProjectGroupViewModel group)
     {
+        if (!ConversationContextGuard.CanMutateWorkspaceContext(IsGenerating) &&
+            SelectedProject?.Id == group.Project.Id)
+        {
+            ShowToast("Wait for the active response to finish or stop it before removing the active project.", "warn");
+            return;
+        }
+
         AskConfirm("Remove Project", $"Remove '{group.Project.Name}' from sidebar? Files on disk will NOT be touched.", () =>
         {
             _projects.RemoveAll(p => p.Id == group.Project.Id);
@@ -1612,6 +1635,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private void SelectProject(ProjectItem? project)
     {
+        if (!ConversationContextGuard.CanMutateWorkspaceContext(IsGenerating))
+        {
+            ShowToast("Wait for the active response to finish or stop it before switching projects.", "warn");
+            return;
+        }
+
         SelectedProject = project;
         if (project is not null)
         {
@@ -1623,6 +1652,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private void SelectLocalHost()
     {
+        if (!ConversationContextGuard.CanMutateWorkspaceContext(IsGenerating))
+        {
+            ShowToast("Wait for the active response to finish or stop it before switching hosts.", "warn");
+            return;
+        }
+
         SelectedHostMode = HostMode.Local;
         SelectedSshHost = null;
         _activeConversation.HostMode = HostMode.Local;
@@ -1633,6 +1668,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private void SelectSshHost(SshHostConfig host)
     {
+        if (!ConversationContextGuard.CanMutateWorkspaceContext(IsGenerating))
+        {
+            ShowToast("Wait for the active response to finish or stop it before switching hosts.", "warn");
+            return;
+        }
+
         SelectedHostMode = HostMode.Ssh;
         SelectedSshHost = host;
         _activeConversation.HostMode = HostMode.Ssh;
@@ -1643,6 +1684,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private async Task CheckoutBranchAsync(string branch)
     {
+        if (!ConversationContextGuard.CanMutateWorkspaceContext(IsGenerating))
+        {
+            ShowToast("Wait for the active response to finish or stop it before switching branches.", "warn");
+            return;
+        }
+
         if (SelectedProject is null || string.IsNullOrWhiteSpace(branch)) return;
         var (ok, msg) = await _git.CheckoutBranchAsync(SelectedProject.LocalPath, branch);
         if (ok)
@@ -1660,6 +1707,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private async Task CreateWorktreeAsync()
     {
+        if (!ConversationContextGuard.CanMutateWorkspaceContext(IsGenerating))
+        {
+            ShowToast("Wait for the active response to finish or stop it before creating a worktree.", "warn");
+            return;
+        }
+
         if (SelectedProject is null || !IsActiveProjectGitRepo)
         {
             ShowToast("Worktrees are available for Git repositories.", "warn");
@@ -2383,6 +2436,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         ScrollToBottomRequested?.Invoke(true);
 
         IsGenerating = true;
+        _generatingConversationId = targetConversation.Id;
         using var turnCts = new CancellationTokenSource();
         _generationCts = turnCts;
 
@@ -2555,6 +2609,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             if (ReferenceEquals(_generationCts, turnCts))
             {
                 _generationCts = null;
+                _generatingConversationId = null;
                 IsGenerating = false;
                 PendingApproval = null;
             }

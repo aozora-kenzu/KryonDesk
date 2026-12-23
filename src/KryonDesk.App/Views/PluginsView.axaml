@@ -97,10 +97,14 @@
               </ItemsControl.ItemsPanel>
               <ItemsControl.ItemTemplate>
                 <DataTemplate DataType="vm:ConnectorCardViewModel">
-                  <Border Background="#121216" BorderBrush="#24242a" BorderThickness="1" CornerRadius="12" Padding="15" Margin="0,0,12,12">
+                  <Border Background="#121216" BorderBrush="#24242a" BorderThickness="1" CornerRadius="12" Padding="15" Margin="0,0,12,12"
+                          Opacity="{Binding CardOpacity}"
+                          IsHitTestVisible="{Binding IsInteractive}">
                     <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
                       <DockPanel Grid.Row="0" LastChildFill="True">
                         <Button DockPanel.Dock="Right" Classes="OutlineBtn" Padding="10,5" VerticalAlignment="Top"
+                                IsEnabled="{Binding IsInteractive}"
+                                IsVisible="{Binding IsInteractive}"
                                 Command="{Binding $parent[UserControl].DataContext.OpenConnectorDetailCommand}"
                                 CommandParameter="{Binding}">
                           <StackPanel Orientation="Horizontal" Spacing="5">
@@ -426,33 +430,61 @@
                 <!-- OAuth2 PKCE Flow (Google Workspace / OneDrive) -->
                 <StackPanel IsVisible="{Binding IsOAuthAuth}" Spacing="10">
                   <TextBlock Text="{Binding OAuthSetupHint}" FontSize="11.5" Foreground="#9a9aa6" TextWrapping="Wrap" />
-                  <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+
+                  <!-- Google Workspace: Client ID + optional Client Secret (dibagikan otomatis ke 4 connector Google) -->
+                  <Grid IsVisible="{Binding ShowClientSecretField}" ColumnDefinitions="*,*" ColumnSpacing="10">
                     <StackPanel Grid.Column="0" Spacing="4">
                       <TextBlock Text="OAuth Client ID" FontSize="11.5" Foreground="#9a9aa6" />
-                      <TextBox Text="{Binding OAuthClientIdInput, Mode=TwoWay}" PlaceholderText="Paste OAuth Client ID..." />
+                      <TextBox Text="{Binding OAuthClientIdInput, Mode=TwoWay}" PlaceholderText="{Binding OAuthClientIdPlaceholder}" />
                     </StackPanel>
                     <StackPanel Grid.Column="1" Spacing="4">
                       <TextBlock Text="OAuth Client Secret (optional)" FontSize="11.5" Foreground="#9a9aa6" />
-                      <TextBox Text="{Binding OAuthClientSecretInput, Mode=TwoWay}" PasswordChar="•" PlaceholderText="Optional for public PKCE clients" />
+                      <TextBox Text="{Binding OAuthClientSecretInput, Mode=TwoWay}" PasswordChar="•" PlaceholderText="{Binding OAuthClientSecretPlaceholder}" />
                     </StackPanel>
                   </Grid>
-                  <StackPanel Spacing="4">
-                    <TextBlock Text="Or paste Manual OAuth Access Token (optional)" FontSize="11.5" Foreground="#9a9aa6" />
-                    <TextBox Text="{Binding ManualAccessTokenInput, Mode=TwoWay}" PasswordChar="•" PlaceholderText="ya29.... or eyJ..." />
+
+                  <!-- OneDrive: Public PKCE client (hanya Application Client ID) -->
+                  <StackPanel IsVisible="{Binding IsOneDrive}" Spacing="4">
+                    <TextBlock Text="Application (client) ID" FontSize="11.5" Foreground="#9a9aa6" />
+                    <TextBox Text="{Binding OAuthClientIdInput, Mode=TwoWay}" PlaceholderText="{Binding OAuthClientIdPlaceholder}" />
                   </StackPanel>
-                  <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button Classes="PrimaryBtn"
+
+                  <TextBlock Text="{Binding OAuthRedirectHint}" FontSize="10.5" Foreground="#71717a" TextWrapping="Wrap" />
+
+                  <DockPanel LastChildFill="False">
+                    <Button DockPanel.Dock="Left" Classes="PrimaryBtn"
                             Command="{Binding $parent[UserControl].DataContext.ConnectConnectorOAuthCommand}">
                       <StackPanel Orientation="Horizontal" Spacing="6">
                         <controls:SvgIcon IconName="external-link" Width="13" Height="13" Foreground="#ffffff" />
                         <TextBlock Text="Sign in with Browser (OAuth2)" FontSize="12" />
                       </StackPanel>
                     </Button>
-                    <Button Classes="OutlineBtn"
-                            Command="{Binding $parent[UserControl].DataContext.SaveAndTestConnectorCommand}">
-                      <TextBlock Text="Save &amp; Test Token" FontSize="12" />
+                    <Button DockPanel.Dock="Right" Padding="8,4" CornerRadius="7"
+                            Command="{Binding ToggleAdvancedAuthExpandedCommand}">
+                      <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                        <TextBlock Text="Advanced / Manual Token" FontSize="11" Foreground="#9a9aa6" />
+                        <controls:SvgIcon IconName="{Binding AdvancedAuthChevronIcon}" Width="11" Height="11" Foreground="#71717a" />
+                      </StackPanel>
                     </Button>
-                  </StackPanel>
+                  </DockPanel>
+
+                  <!-- Collapsible Advanced Section: Manual OAuth Access Token (terlipat default agar tampilan utama bersih) -->
+                  <Border IsVisible="{Binding IsAdvancedAuthExpanded}"
+                          Background="#0d0d12" BorderBrush="#22222c" BorderThickness="1" CornerRadius="9" Padding="12">
+                    <StackPanel Spacing="8">
+                      <StackPanel Spacing="4">
+                        <TextBlock Text="Manual OAuth Access Token (optional fallback)" FontSize="11.5" Foreground="#9a9aa6" />
+                        <TextBox Text="{Binding ManualAccessTokenInput, Mode=TwoWay}" PasswordChar="•" PlaceholderText="ya29.... or eyJ..." />
+                      </StackPanel>
+                      <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Classes="OutlineBtn" Padding="10,5"
+                                Command="{Binding $parent[UserControl].DataContext.SaveAndTestConnectorCommand}">
+                          <TextBlock Text="Save &amp; Test Token" FontSize="11.5" />
+                        </Button>
+                        <TextBlock Text="Useful if you prefer testing with a short-lived token directly." FontSize="10.5" Foreground="#71717a" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </StackPanel>
+                  </Border>
                 </StackPanel>
               </StackPanel>
             </Border>

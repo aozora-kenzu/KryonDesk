@@ -12,12 +12,20 @@ public static class GoogleOAuthSupport
     public const string AuthEndpoint = "https://accounts.google.com/o/oauth2/v2/auth";
     public const string TokenEndpoint = "https://oauth2.googleapis.com/token";
 
+    public static bool IsGoogleWorkspaceConnector(ConnectorKind kind) => kind is
+        ConnectorKind.Gmail or
+        ConnectorKind.GoogleDrive or
+        ConnectorKind.GoogleDocs or
+        ConnectorKind.GoogleSheets;
+
     public static OAuthProviderEndpoints CreateEndpoints(string scope) => new(
         AuthEndpoint,
         TokenEndpoint,
         $"openid email {scope}",
         RequiresClientSecret: false,
-        ExtraAuthQuery: "access_type=offline&prompt=consent");
+        ExtraAuthQuery: "access_type=offline&prompt=consent",
+        RedirectHost: "127.0.0.1",
+        RedirectPath: "/");
 
     public static async Task<(bool Ok, string Body, int StatusCode)> SendJsonAsync(
         HttpClient http,

@@ -1,10 +1,14 @@
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Animation;
 using Avalonia.Animation.Easings;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input;
 using Avalonia.Input.Platform;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -81,6 +85,20 @@ public sealed class MarkdownView : UserControl
         public List<RenderedBlockNode>? ChildNodes { get; set; }
         public RenderedTableState? TableState { get; set; }
     }
+
+    private readonly record struct InlineLinkRange(int Start, int End, string Url);
+
+    private sealed class InlineLinkState
+    {
+        public List<InlineLinkRange> Links { get; } = [];
+        public string? PressedUrl { get; set; }
+        public Point PressedPoint { get; set; }
+        public string? HoverUrl { get; set; }
+        public bool HandlersAttached { get; set; }
+    }
+
+    private static readonly ConditionalWeakTable<SelectableTextBlock, InlineLinkState> InlineLinkStates = new();
+    private static readonly Cursor LinkHandCursor = new(StandardCursorType.Hand);
 
     private readonly StackPanel _root = new() { Spacing = 10 };
     private readonly List<RenderedBlockNode> _renderedBlocks = [];
@@ -927,6 +945,205 @@ public sealed class MarkdownView : UserControl
             }
 
             inlines.Add(run);
+        }
+
+        SyncInlineLinkTargets(tb, nextParts);
+    }
+
+    private static void SyncInlineLinkTargets(SelectableTextBlock tb, IReadOnlyList<MdInline> parts)
+    {
+        var hasAnyLink = false;
+        for (var i = 0; i < parts.Count; i++)
+        {
+            if (parts[i].IsLink && !string.IsNullOrWhiteSpace(parts[i].Target))
+            {
+                hasAnyLink = true;
+                break;
+            }
+        }
+
+        if (!hasAnyLink)
+        {
+            if (InlineLinkStates.TryGetValue(tb, out var existing))
+            {
+                existing.Links.Clear();
+                existing.PressedUrl = null;
+                if (existing.HoverUrl is not null)
+                {
+                    existing.HoverUrl = null;
+                    tb.ClearValue(CursorProperty);
+                    ToolTip.SetTip(tb, null);
+                }
+            }
+            return;
+        }
+
+        var state = InlineLinkStates.GetOrCreateValue(tb);
+        state.Links.Clear();
+
+        var offset = 0;
+        for (var i = 0; i < parts.Count; i++)
+        {
+            var part = parts[i];
+            if (part.Kind == MdInlineKind.LineBreak)
+            {
+                offset += 1;
+                continue;
+            }
+
+            var len = FormatInlineText(part).Length;
+            if (part.IsLink && len > 0 && MarkdownParser.TryNormalizeExternalUrl(part.Target, out var safeUri) && safeUri is not null)
+            {
+                state.Links.Add(new InlineLinkRange(offset, offset + len, safeUri.AbsoluteUri));
+            }
+            offset += len;
+        }
+
+        if (state.Links.Count > 0 && !state.HandlersAttached)
+        {
+            state.HandlersAttached = true;
+            tb.AddHandler(InputElement.PointerMovedEvent, (_, e) => OnInlinePointerMoved(tb, state, e), RoutingStrategies.Tunnel | RoutingStrategies.Bubble, handledEventsToo: true);
+            tb.AddHandler(InputElement.PointerExitedEvent, (_, _) => OnInlinePointerExited(tb, state), RoutingStrategies.Bubble, handledEventsToo: true);
+            tb.AddHandler(InputElement.PointerPressedEvent, (_, e) => OnInlinePointerPressed(tb, state, e), RoutingStrategies.Tunnel, handledEventsToo: true);
+            tb.AddHandler(InputElement.PointerReleasedEvent, (_, e) => OnInlinePointerReleased(tb, state, e), RoutingStrategies.Bubble, handledEventsToo: true);
+        }
+    }
+
+    private static bool TryGetLinkAtPoint(SelectableTextBlock tb, InlineLinkState state, Point point, out string url)
+    {
+        url = string.Empty;
+        if (state.Links.Count == 0)
+        {
+            return false;
+        }
+
+        var layout = tb.TextLayout;
+        if (layout is null)
+        {
+            return false;
+        }
+
+        var pad = tb.Padding;
+        var textPoint = new Point(point.X - pad.Left, point.Y - pad.Top);
+        if (textPoint.X < 0 || textPoint.Y < 0)
+        {
+            return false;
+        }
+
+        var hit = layout.HitTestPoint(textPoint);
+        if (!hit.IsInside)
+        {
+            return false;
+        }
+
+        var charIndex = hit.CharacterHit.FirstCharacterIndex;
+        foreach (var link in state.Links)
+        {
+            if (charIndex >= link.Start && charIndex < link.End)
+            {
+                url = link.Url;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static void OnInlinePointerMoved(SelectableTextBlock tb, InlineLinkState state, PointerEventArgs e)
+    {
+        if (TryGetLinkAtPoint(tb, state, e.GetPosition(tb), out var url))
+        {
+            if (!string.Equals(state.HoverUrl, url, StringComparison.Ordinal))
+            {
+                state.HoverUrl = url;
+                tb.Cursor = LinkHandCursor;
+                ToolTip.SetTip(tb, url);
+            }
+        }
+        else if (state.HoverUrl is not null)
+        {
+            state.HoverUrl = null;
+            tb.ClearValue(CursorProperty);
+            ToolTip.SetTip(tb, null);
+        }
+    }
+
+    private static void OnInlinePointerExited(SelectableTextBlock tb, InlineLinkState state)
+    {
+        if (state.HoverUrl is not null)
+        {
+            state.HoverUrl = null;
+            tb.ClearValue(CursorProperty);
+            ToolTip.SetTip(tb, null);
+        }
+    }
+
+    private static void OnInlinePointerPressed(SelectableTextBlock tb, InlineLinkState state, PointerPressedEventArgs e)
+    {
+        state.PressedUrl = null;
+        if (e.ClickCount != 1)
+        {
+            return;
+        }
+
+        var pt = e.GetCurrentPoint(tb);
+        if (!pt.Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+
+        if (TryGetLinkAtPoint(tb, state, pt.Position, out var url))
+        {
+            state.PressedUrl = url;
+            state.PressedPoint = pt.Position;
+        }
+    }
+
+    private static void OnInlinePointerReleased(SelectableTextBlock tb, InlineLinkState state, PointerReleasedEventArgs e)
+    {
+        var pressedUrl = state.PressedUrl;
+        var pressedPoint = state.PressedPoint;
+        state.PressedUrl = null;
+
+        if (string.IsNullOrWhiteSpace(pressedUrl) || e.InitialPressMouseButton != MouseButton.Left)
+        {
+            return;
+        }
+
+        var releasePoint = e.GetPosition(tb);
+        if (Math.Abs(releasePoint.X - pressedPoint.X) > 6.0 || Math.Abs(releasePoint.Y - pressedPoint.Y) > 6.0)
+        {
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(tb.SelectedText))
+        {
+            return;
+        }
+
+        if (TryGetLinkAtPoint(tb, state, releasePoint, out var releasedUrl))
+        {
+            OpenExternalUrl(releasedUrl);
+        }
+    }
+
+    private static void OpenExternalUrl(string rawUrl)
+    {
+        if (!MarkdownParser.TryNormalizeExternalUrl(rawUrl, out var safeUri) || safeUri is null)
+        {
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(safeUri.AbsoluteUri)
+            {
+                UseShellExecute = true
+            });
+        }
+        catch
+        {
+            // Abaikan error saat membuka browser default sistem
         }
     }
 

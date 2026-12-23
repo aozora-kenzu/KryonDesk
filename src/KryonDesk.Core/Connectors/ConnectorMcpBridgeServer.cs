@@ -83,7 +83,7 @@ public sealed class ConnectorMcpBridgeServer
                 ["serverInfo"] = new JsonObject
                 {
                     ["name"] = "kryondesk-connectors",
-                    ["version"] = "2.0.0"
+                    ["version"] = SystemServices.GitHubUpdateService.CurrentVersion
                 }
             }),
             "ping" => BuildResult(idNode, new JsonObject()),

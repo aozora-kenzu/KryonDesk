@@ -1,10 +1,12 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using KryonDesk.Core.Models;
 using KryonDesk.Core.Providers;
 using KryonDesk.Core.Security;
+using Microsoft.Win32.SafeHandles;
 
 namespace KryonDesk.Core.Agent;
 
@@ -939,6 +941,7 @@ public sealed class WorkspaceTools : IDisposable
             foreach (var f in files)
             {
                 if (IsSymbolicLinkOrJunction(f)) continue;
+                if (HasHardLinkOutsideWorkspace(f, canonicalRoot)) continue;
                 yield return f;
             }
         }
@@ -1053,11 +1056,199 @@ public sealed class WorkspaceTools : IDisposable
                     errorMessage = $"Access denied: path '{rawPath}' resolves outside the active workspace.";
                     return false;
                 }
+
+                if (File.Exists(probe) && HasHardLinkOutsideWorkspace(probe, canonicalRoot))
+                {
+                    errorMessage = $"Access denied: path '{rawPath}' is hard-linked to a file outside the active workspace.";
+                    return false;
+                }
             }
         }
 
         fullPath = candidate;
         return true;
+    }
+
+    private const uint FileShareAll = 0x00000001 | 0x00000002 | 0x00000004;
+    private const uint OpenExisting = 3;
+    private const uint FileFlagBackupSemantics = 0x02000000;
+    private const int ErrorMoreData = 234;
+    private const int ErrorHandleEof = 38;
+    private static readonly IntPtr InvalidHandleValue = new(-1);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ByHandleFileInformation
+    {
+        public uint FileAttributes;
+        public uint CreationTimeLow;
+        public uint CreationTimeHigh;
+        public uint LastAccessTimeLow;
+        public uint LastAccessTimeHigh;
+        public uint LastWriteTimeLow;
+        public uint LastWriteTimeHigh;
+        public uint VolumeSerialNumber;
+        public uint FileSizeHigh;
+        public uint FileSizeLow;
+        public uint NumberOfLinks;
+        public uint FileIndexHigh;
+        public uint FileIndexLow;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(
+        string lpFileName,
+        uint dwDesiredAccess,
+        uint dwShareMode,
+        IntPtr lpSecurityAttributes,
+        uint dwCreationDisposition,
+        uint dwFlagsAndAttributes,
+        IntPtr hTemplateFile);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetFileInformationByHandle(
+        SafeFileHandle hFile,
+        out ByHandleFileInformation lpFileInformation);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr FindFirstFileNameW(
+        string lpFileName,
+        uint dwFlags,
+        ref uint stringLength,
+        [Out] char[] linkName);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool FindNextFileNameW(
+        IntPtr hFindStream,
+        ref uint stringLength,
+        [Out] char[] linkName);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool FindClose(IntPtr hFindFile);
+
+    // Mendeteksi NTFS hard link yang memiliki tautan di luar workspace (hard link internal dalam workspace tetap diizinkan)
+    internal static bool HasHardLinkOutsideWorkspace(string fullFilePath, string canonicalRoot)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+
+        try
+        {
+            using var handle = CreateFileW(
+                fullFilePath,
+                0,
+                FileShareAll,
+                IntPtr.Zero,
+                OpenExisting,
+                FileFlagBackupSemantics,
+                IntPtr.Zero);
+
+            if (handle.IsInvalid)
+            {
+                return false;
+            }
+
+            if (!GetFileInformationByHandle(handle, out var info))
+            {
+                return false;
+            }
+
+            if (info.NumberOfLinks <= 1)
+            {
+                return false;
+            }
+
+            var pathRoot = Path.GetPathRoot(fullFilePath);
+            if (string.IsNullOrWhiteSpace(pathRoot))
+            {
+                return true;
+            }
+            var drivePrefix = pathRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+            var buffer = new char[1024];
+            var len = (uint)buffer.Length;
+            var findHandle = FindFirstFileNameW(fullFilePath, 0, ref len, buffer);
+
+            if (findHandle == InvalidHandleValue && Marshal.GetLastWin32Error() == ErrorMoreData && len > 0)
+            {
+                buffer = new char[Math.Max((int)len + 16, 2048)];
+                len = (uint)buffer.Length;
+                findHandle = FindFirstFileNameW(fullFilePath, 0, ref len, buffer);
+            }
+
+            if (findHandle == InvalidHandleValue)
+            {
+                // Fail-closed: file memiliki >1 hard link tetapi daftar tautannya tidak dapat diverifikasi
+                return true;
+            }
+
+            try
+            {
+                uint verifiedLinks = 0;
+                while (true)
+                {
+                    var nullIdx = Array.IndexOf(buffer, '\0');
+                    var strLen = nullIdx >= 0 ? nullIdx : (int)Math.Min(len, (uint)buffer.Length);
+                    var relativeToVolume = new string(buffer, 0, strLen);
+                    if (string.IsNullOrWhiteSpace(relativeToVolume))
+                    {
+                        return true;
+                    }
+
+                    var combined = relativeToVolume.StartsWith('\\')
+                        ? drivePrefix + relativeToVolume
+                        : Path.Combine(pathRoot, relativeToVolume);
+
+                    var linkFullPath = ResolveCanonicalPath(Path.GetFullPath(combined));
+                    if (!IsPathWithinRoot(canonicalRoot, linkFullPath))
+                    {
+                        return true;
+                    }
+
+                    verifiedLinks++;
+
+                    len = (uint)buffer.Length;
+                    if (!FindNextFileNameW(findHandle, ref len, buffer))
+                    {
+                        var err = Marshal.GetLastWin32Error();
+                        if (err == ErrorMoreData && len > 0)
+                        {
+                            buffer = new char[Math.Max((int)len + 16, buffer.Length * 2)];
+                            len = (uint)buffer.Length;
+                            if (!FindNextFileNameW(findHandle, ref len, buffer))
+                            {
+                                var retryErr = Marshal.GetLastWin32Error();
+                                if (retryErr == ErrorHandleEof) break;
+                                return true;
+                            }
+                            continue;
+                        }
+
+                        if (err == ErrorHandleEof)
+                        {
+                            break;
+                        }
+
+                        return true;
+                    }
+                }
+
+                // Pastikan seluruh hard link yang dilaporkan NTFS telah terverifikasi berada di dalam workspace
+                return verifiedLinks < info.NumberOfLinks;
+            }
+            finally
+            {
+                FindClose(findHandle);
+            }
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static bool IsPathWithinRoot(string normalizedRoot, string normalizedCandidate)

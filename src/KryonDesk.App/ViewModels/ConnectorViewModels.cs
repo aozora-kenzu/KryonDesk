@@ -94,14 +94,18 @@ public sealed partial class ConnectorCardViewModel : ObservableObject
     public string ConnectedAccountLabel => Config.ConnectedAccountLabel;
     public string LastStatus => Config.LastStatus;
     public int TotalActions => Provider?.Actions.Count ?? 0;
+    public bool IsComingSoon => ConnectorManagerService.IsComingSoon(Config.Kind);
+    public bool IsInteractive => !IsComingSoon;
+    public double CardOpacity => IsComingSoon ? 0.62 : 1.0;
 
-    public string PrimaryButtonText => Config.IsInstalled ? "Configure" : "Add";
+    public string PrimaryButtonText => IsComingSoon ? "Coming Soon" : (Config.IsInstalled ? "Configure" : "Add");
     public string PrimaryButtonIcon => Config.IsInstalled ? "sliders" : "plus";
 
     public string StatusBadgeText
     {
         get
         {
+            if (IsComingSoon) return "Coming Soon";
             if (!Config.IsInstalled) return "Available";
             if (!Config.Enabled) return "Paused";
             if (!Config.IsConnected)
@@ -121,6 +125,7 @@ public sealed partial class ConnectorCardViewModel : ObservableObject
     {
         get
         {
+            if (IsComingSoon) return Brush.Parse("#a78bfa");
             if (!Config.IsInstalled) return Brush.Parse("#9a9aa6");
             if (!Config.Enabled) return Brush.Parse("#71717a");
             return Config.IsConnected ? Brush.Parse("#34d399") : Brush.Parse("#fbbf24");
@@ -131,6 +136,7 @@ public sealed partial class ConnectorCardViewModel : ObservableObject
     {
         get
         {
+            if (IsComingSoon) return Brush.Parse("#1d1a2b");
             if (!Config.IsInstalled) return Brush.Parse("#18181f");
             if (!Config.Enabled) return Brush.Parse("#141418");
             return Config.IsConnected ? Brush.Parse("#0d281f") : Brush.Parse("#291e0b");
@@ -190,6 +196,10 @@ public sealed partial class ConnectorDetailViewModel : ObservableObject
     public bool IsApiTokenAuth => IsBuiltIn && BuiltInConfig!.AuthKind == ConnectorAuthKind.ApiToken;
     public bool IsOAuthAuth => IsBuiltIn && BuiltInConfig!.AuthKind == ConnectorAuthKind.OAuthPkce;
     public bool IsCloudflare => IsBuiltIn && BuiltInConfig!.Kind == ConnectorKind.Cloudflare;
+    public bool IsOneDrive => IsBuiltIn && BuiltInConfig!.Kind == ConnectorKind.OneDrive;
+    public bool IsGoogleWorkspace => IsBuiltIn && GoogleOAuthSupport.IsGoogleWorkspaceConnector(BuiltInConfig!.Kind);
+    public bool ShowClientSecretField => IsOAuthAuth && !IsOneDrive;
+    public bool HasSavedClientSecret => IsBuiltIn && BuiltInConfig!.EncryptedSecrets.TryGetValue("client_secret", out var sec) && !string.IsNullOrWhiteSpace(sec);
 
     public IBrush IconAccentBrush => IsBuiltIn
         ? BuiltInConfig!.Kind switch
@@ -221,9 +231,21 @@ public sealed partial class ConnectorDetailViewModel : ObservableObject
 
     public string OAuthSetupHint => BuiltInConfig?.Kind switch
     {
-        ConnectorKind.OneDrive => "Register a Microsoft Entra / Azure App (Public client, loopback redirect) and paste its Application (client) ID, then click Sign in with Browser — or paste an OAuth access token directly.",
-        _ => "Paste your Google Cloud OAuth Desktop Client ID (and optional Client Secret), then click Sign in with Browser — or paste an OAuth access token directly. Tokens are encrypted locally via Windows DPAPI."
+        ConnectorKind.OneDrive => "Enter your Microsoft Entra / Azure Application (client) ID (Public client, redirect URI: http://localhost) and click Sign in with Browser.",
+        _ => "Enter your Google Cloud Desktop OAuth Client ID once — KryonDesk automatically shares it across Gmail, Google Drive, Google Docs, and Google Sheets."
     };
+
+    public string OAuthRedirectHint => IsOneDrive
+        ? "Redirect URI: http://localhost (dynamic port, PKCE public client — no Client Secret needed)"
+        : "Redirect URI: http://127.0.0.1 (dynamic port, PKCE) · Shared automatically with Gmail, Drive, Docs & Sheets";
+
+    public string OAuthClientIdPlaceholder => IsOneDrive
+        ? "Application (client) ID (GUID)..."
+        : "xxxx.apps.googleusercontent.com";
+
+    public string OAuthClientSecretPlaceholder => HasSavedClientSecret
+        ? "Saved securely (leave blank to keep)"
+        : "Optional (required by some Google Desktop clients)";
 
     [ObservableProperty] private bool _isConnected;
     [ObservableProperty] private bool _enabled;
@@ -237,6 +259,9 @@ public sealed partial class ConnectorDetailViewModel : ObservableObject
     [ObservableProperty] private string _oAuthClientSecretInput = string.Empty;
     [ObservableProperty] private string _manualAccessTokenInput = string.Empty;
     [ObservableProperty] private bool _hasSavedCredentials;
+    [ObservableProperty] private bool _isAdvancedAuthExpanded;
+
+    public string AdvancedAuthChevronIcon => IsAdvancedAuthExpanded ? "chevron-up" : "chevron-down";
 
     // Accordion & root dropdown state
     [ObservableProperty] private bool _isWriteDeleteExpanded = true;
@@ -347,6 +372,7 @@ public sealed partial class ConnectorDetailViewModel : ObservableObject
     [RelayCommand] private void SetReadOff() => _onGroupPermissionSelected(ConnectorActionCategory.Read, ConnectorActionPermission.Off);
     [RelayCommand] private void ToggleWriteDeleteExpanded() => IsWriteDeleteExpanded = !IsWriteDeleteExpanded;
     [RelayCommand] private void ToggleReadExpanded() => IsReadExpanded = !IsReadExpanded;
+    [RelayCommand] private void ToggleAdvancedAuthExpanded() => IsAdvancedAuthExpanded = !IsAdvancedAuthExpanded;
     [RelayCommand] private void ResetPermissions() => _onResetPermissions();
     [RelayCommand] private void Uninstall() => _onUninstall();
 
@@ -394,6 +420,8 @@ public sealed partial class ConnectorDetailViewModel : ObservableObject
             StatusText = BuiltInConfig.LastStatus;
             ConnectedAccountLabel = BuiltInConfig.ConnectedAccountLabel;
             HasSavedCredentials = BuiltInConfig.HasAnySecret;
+            OnPropertyChanged(nameof(HasSavedClientSecret));
+            OnPropertyChanged(nameof(OAuthClientSecretPlaceholder));
         }
         else if (CustomPlugin is not null)
         {
@@ -426,6 +454,7 @@ public sealed partial class ConnectorDetailViewModel : ObservableObject
 
     partial void OnIsWriteDeleteExpandedChanged(bool value) => OnPropertyChanged(nameof(WriteDeleteChevronIcon));
     partial void OnIsReadExpandedChanged(bool value) => OnPropertyChanged(nameof(ReadChevronIcon));
+    partial void OnIsAdvancedAuthExpandedChanged(bool value) => OnPropertyChanged(nameof(AdvancedAuthChevronIcon));
     partial void OnEnabledChanged(bool value) => OnPropertyChanged(nameof(EnabledToggleText));
     partial void OnIsConnectedChanged(bool value)
     {
