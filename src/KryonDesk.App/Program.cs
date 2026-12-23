@@ -1,4 +1,6 @@
 using Avalonia;
+using KryonDesk.Core.Connectors;
+using KryonDesk.Core.Security;
 using KryonDesk.Core.Storage;
 using KryonDesk.Core.SystemServices;
 
@@ -13,6 +15,13 @@ internal static class Program
     {
         var paths = new PortablePaths();
         paths.EnsureDirectories();
+
+        // Mode headless MCP Stdio bridge untuk Antigravity CLI (agy) & GitHub Copilot CLI (tanpa SingleInstanceGuard / GUI)
+        if (args.Length > 0 && args[0].Equals("--mcp-bridge", StringComparison.OrdinalIgnoreCase))
+        {
+            RunMcpBridgeMode(args, paths);
+            return;
+        }
 
         InstanceGuard = new SingleInstanceGuard(paths.AppDirectory);
         if (!InstanceGuard.IsPrimaryInstance)
@@ -46,4 +55,22 @@ internal static class Program
         => AppBuilder.Configure<App>()
             .UsePlatformDetect()
             .LogToTrace();
+
+    private static void RunMcpBridgeMode(string[] args, PortablePaths paths)
+    {
+        string? approvalPipe = null;
+        for (var i = 1; i < args.Length; i++)
+        {
+            if (args[i].Equals("--approval-pipe", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+            {
+                approvalPipe = args[++i];
+            }
+        }
+
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
+        using var store = new WorkspaceStore(paths, new SecretRedactor());
+        var manager = new ConnectorManagerService(http, store);
+        var server = new ConnectorMcpBridgeServer(manager, approvalPipeName: approvalPipe);
+        server.RunAsync(Console.In, Console.Out).GetAwaiter().GetResult();
+    }
 }

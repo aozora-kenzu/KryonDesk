@@ -8,6 +8,7 @@ using KryonDesk.App.Views;
 using KryonDesk.Core.Agent;
 using KryonDesk.Core.Agy;
 using KryonDesk.Core.Automations;
+using KryonDesk.Core.Connectors;
 using KryonDesk.Core.Copilot;
 using KryonDesk.Core.Git;
 using KryonDesk.Core.Mcp;
@@ -52,12 +53,14 @@ public sealed class App : Application
             var router = new ProviderRouter(_httpClient, store, log, copilotBinary, copilotQuota, copilotAcp, agyBinary, agyUsage, agyAcp);
             var sshPool = new SshSessionPool();
             var tools = new WorkspaceTools(redactor, sshPool);
+            var terminal = new InteractiveTerminalService(redactor);
             var mcp = new McpClientService(_httpClient, log);
-            var orchestrator = new AgentOrchestrator(router, tools, mcp, log, copilotAcp, agyAcp);
+            var connectorManager = new ConnectorManagerService(_httpClient, store);
+            var orchestrator = new AgentOrchestrator(router, tools, mcp, log, copilotAcp, agyAcp, connectorManager);
             var git = new GitService();
             var updater = new GitHubUpdateService(_httpClient, paths, log);
 
-            var mainVm = new MainWindowViewModel(store, log, router, orchestrator, git, mcp, updater, windowStateService, copilotBinary, copilotQuota, agyBinary, agyUsage);
+            var mainVm = new MainWindowViewModel(store, log, router, orchestrator, git, mcp, updater, windowStateService, copilotBinary, copilotQuota, agyBinary, agyUsage, connectorManager, terminal);
             var mainWindow = new MainWindow { DataContext = mainVm };
             desktop.MainWindow = mainWindow;
 
@@ -96,6 +99,7 @@ public sealed class App : Application
             {
                 _scheduler?.Dispose();
                 _notifications?.Dispose();
+                terminal.Dispose();
                 sshPool.Dispose();
                 tools.Dispose();
                 store.Dispose();

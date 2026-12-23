@@ -23,6 +23,11 @@ public sealed class McpPluginConfig
     public bool Enabled { get; set; }
     public List<McpToolDefinition> DiscoveredTools { get; set; } = [];
     public string LastStatus { get; set; } = "Not tested";
+
+    // Kebijakan izin granular independen dari Composer (sama dengan Built-in Connectors)
+    public ConnectorActionPermission ReadGroupDefault { get; set; } = ConnectorActionPermission.Allow;
+    public ConnectorActionPermission WriteDeleteGroupDefault { get; set; } = ConnectorActionPermission.Ask;
+    public Dictionary<string, ConnectorActionPermission> ActionOverrides { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 public sealed class McpToolDefinition
@@ -30,4 +35,6 @@ public sealed class McpToolDefinition
     public string Name { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;
     public string InputSchemaJson { get; set; } = "{\"type\":\"object\",\"properties\":{}}";
+    public bool? ReadOnlyHint { get; set; }
+    public bool? DestructiveHint { get; set; }
 }

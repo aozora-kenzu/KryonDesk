@@ -145,4 +145,62 @@ public sealed class StreamingDeltaBufferTests
         collected.Append(rest[0].Delta);
         Assert.Equal("A🚀B", collected.ToString());
     }
+
+    [Fact]
+    public void TakeSmoothFrame_RampsInGentlyAndPreservesAllCharacters()
+    {
+        var buffer = new StreamingDeltaBuffer();
+        const string expected = "Selesai! `favicon.ico` sudah dipasang dan **Your IP Address** sekarang memakai bendera lingkaran.";
+        buffer.AppendText(expected);
+
+        var firstFrame = buffer.TakeSmoothFrame();
+        var firstLen = firstFrame.Sum(c => c.Delta.Length);
+        // Frame awal harus lembut (tidak langsung memuntahkan setengah paragraf)
+        Assert.InRange(firstLen, 1, 12);
+
+        var collected = new StringBuilder();
+        foreach (var (_, delta) in firstFrame) collected.Append(delta);
+
+        var frames = 1;
+        while (buffer.HasPending)
+        {
+            var frame = buffer.TakeSmoothFrame();
+            Assert.NotEmpty(frame);
+            foreach (var (isReasoning, delta) in frame)
+            {
+                Assert.False(isReasoning);
+                collected.Append(delta);
+            }
+            frames++;
+            Assert.True(frames < 200);
+        }
+
+        Assert.True(frames >= 4);
+        Assert.Equal(expected, collected.ToString());
+        Assert.Empty(buffer.TakeSmoothFrame());
+    }
+
+    [Fact]
+    public void TakeSmoothFrame_DoesNotSplitMarkdownDelimitersOrSurrogatePairs()
+    {
+        var buffer = new StreamingDeltaBuffer();
+        buffer.AppendText("AB**bold**🚀ok");
+
+        var frame1 = buffer.TakeSmoothFrame(minChars: 3, maxChars: 3, targetFraction: 1.0, smoothingFactor: 1.0);
+        var text1 = Assert.Single(frame1).Delta;
+        // Karakter ke-3 adalah '*', diikuti '*' -> harus ikut mengambil '*' kedua agar tidak pecah di tengah "**"
+        Assert.Equal("AB**", text1);
+
+        var collected = new StringBuilder(text1);
+        while (buffer.HasPending)
+        {
+            foreach (var (_, delta) in buffer.TakeSmoothFrame(minChars: 2, maxChars: 4))
+            {
+                Assert.False(char.IsHighSurrogate(delta[^1]));
+                collected.Append(delta);
+            }
+        }
+
+        Assert.Equal("AB**bold**🚀ok", collected.ToString());
+    }
 }

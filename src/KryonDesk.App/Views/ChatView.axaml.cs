@@ -38,6 +38,7 @@ public sealed partial class ChatView : UserControl
     private bool _isScrollbarPointerPressed;
     private ScrollViewer? _chatScrollViewer;
     private MainWindowViewModel? _subscribedVm;
+    private DispatcherTimer? _smoothScrollTimer;
 
     public ChatView()
     {
@@ -72,6 +73,7 @@ public sealed partial class ChatView : UserControl
 
     private void DetachChatScrollViewer()
     {
+        StopSmoothScrollChase();
         if (_chatScrollViewer is null) return;
         _chatScrollViewer.ScrollChanged -= OnChatScrollChanged;
         _chatScrollViewer.RemoveHandler(InputElement.PointerWheelChangedEvent, OnChatScrollPointerWheelChanged);
@@ -119,6 +121,10 @@ public sealed partial class ChatView : UserControl
     private void OnChatScrollPointerWheelChanged(object? sender, PointerWheelEventArgs e)
     {
         _lastUserScrollInputTickMs = Environment.TickCount64;
+        if (e.Delta.Y > 0)
+        {
+            StopSmoothScrollChase();
+        }
         if (e.Delta.Y > 0 &&
             _chatScrollViewer is { } sv &&
             sv.Offset.Y <= ChatMessageWindowHelper.TopLoadThresholdPx &&
@@ -134,6 +140,7 @@ public sealed partial class ChatView : UserControl
     {
         if (IsScrollbarSource(e.Source))
         {
+            StopSmoothScrollChase();
             _isScrollbarPointerPressed = true;
             _lastUserScrollInputTickMs = Environment.TickCount64;
         }
@@ -170,6 +177,10 @@ public sealed partial class ChatView : UserControl
         if (e.Key is Key.PageUp or Key.PageDown or Key.Home or Key.End or Key.Up or Key.Down)
         {
             _lastUserScrollInputTickMs = Environment.TickCount64;
+            if (e.Key is Key.PageUp or Key.Home or Key.Up)
+            {
+                StopSmoothScrollChase();
+            }
         }
     }
 
@@ -277,16 +288,128 @@ public sealed partial class ChatView : UserControl
         }
     }
 
+    private bool ShouldUseSmoothStreamScroll()
+        => Vm is { IsGenerating: true, ReducedMotion: false };
+
+    private void StopSmoothScrollChase()
+    {
+        _smoothScrollTimer?.Stop();
+    }
+
+    private void EnsureSmoothScrollChase()
+    {
+        if (!_isAutoScrollPinned || _chatScrollViewer is not { } sv)
+        {
+            StopSmoothScrollChase();
+            return;
+        }
+
+        var targetY = Math.Max(0.0, sv.Extent.Height - sv.Viewport.Height);
+        var gap = targetY - sv.Offset.Y;
+        if (gap <= 0.5)
+        {
+            if (Math.Abs(gap) > 0.5)
+            {
+                ScrollToBottomCore();
+            }
+            return;
+        }
+
+        // Untuk lompatan besar atau mode ReducedMotion/idle, langsung snap agar tidak terasa lambat
+        if (!ShouldUseSmoothStreamScroll() || gap > 420.0)
+        {
+            StopSmoothScrollChase();
+            ScrollToBottomCore();
+            return;
+        }
+
+        if (_smoothScrollTimer is null)
+        {
+            _smoothScrollTimer = new DispatcherTimer(
+                TimeSpan.FromMilliseconds(16),
+                DispatcherPriority.Render,
+                OnSmoothScrollTick);
+        }
+
+        if (!_smoothScrollTimer.IsEnabled)
+        {
+            _smoothScrollTimer.Start();
+        }
+    }
+
+    private void OnSmoothScrollTick(object? sender, EventArgs e)
+    {
+        if (!_isAutoScrollPinned || HasRecentUserScrollInput() || _chatScrollViewer is not { } sv)
+        {
+            StopSmoothScrollChase();
+            return;
+        }
+
+        var targetY = Math.Max(0.0, sv.Extent.Height - sv.Viewport.Height);
+        var currentY = sv.Offset.Y;
+        var gap = targetY - currentY;
+
+        if (Math.Abs(gap) <= 0.75)
+        {
+            if (Math.Abs(gap) > 0.1)
+            {
+                SetProgrammaticScrollOffset(sv, targetY);
+            }
+            StopSmoothScrollChase();
+            return;
+        }
+
+        if (gap < 0 || !ShouldUseSmoothStreamScroll() || gap > 420.0)
+        {
+            SetProgrammaticScrollOffset(sv, targetY);
+            StopSmoothScrollChase();
+            return;
+        }
+
+        // Kejar bagian bawah dengan kurva ease-out lembut (~60 FPS) tanpa lompatan kasar saat baris baru muncul
+        var step = Math.Max(0.85, gap * 0.28);
+        var nextY = Math.Min(targetY, currentY + step);
+        SetProgrammaticScrollOffset(sv, nextY);
+    }
+
+    private void SetProgrammaticScrollOffset(ScrollViewer sv, double targetY)
+    {
+        if (_isProgrammaticScroll) return;
+        _isProgrammaticScroll = true;
+        try
+        {
+            _lastProgrammaticTargetY = targetY;
+            _lastProgrammaticScrollTickMs = Environment.TickCount64;
+            sv.Offset = new Vector(sv.Offset.X, targetY);
+        }
+        finally
+        {
+            _isProgrammaticScroll = false;
+        }
+
+        if (_isScrollNavActive || _isPointerInScrollNav)
+        {
+            UpdateScrollButtonsVisibility();
+        }
+    }
+
     private void OnScrollToBottomRequested(bool force)
     {
         if (force)
         {
+            StopSmoothScrollChase();
             _isAutoScrollPinned = true;
             _isScrollbarPointerPressed = false;
             _lastUserScrollInputTickMs = 0;
         }
         if (!_isAutoScrollPinned)
         {
+            return;
+        }
+
+        if (!force && ShouldUseSmoothStreamScroll())
+        {
+            EnsureSmoothScrollChase();
             return;
         }
 
@@ -318,7 +441,16 @@ public sealed partial class ChatView : UserControl
         Dispatcher.UIThread.Post(() =>
         {
             _postLayoutScrollQueued = false;
-            if (_isAutoScrollPinned)
+            if (!_isAutoScrollPinned)
+            {
+                return;
+            }
+
+            if (ShouldUseSmoothStreamScroll())
+            {
+                EnsureSmoothScrollChase();
+            }
+            else
             {
                 ScrollToBottomCore();
             }
@@ -334,22 +466,7 @@ public sealed partial class ChatView : UserControl
             return;
         }
 
-        _isProgrammaticScroll = true;
-        try
-        {
-            _lastProgrammaticTargetY = targetY;
-            _lastProgrammaticScrollTickMs = Environment.TickCount64;
-            sv.Offset = new Vector(sv.Offset.X, targetY);
-        }
-        finally
-        {
-            _isProgrammaticScroll = false;
-        }
-
-        if (_isScrollNavActive || _isPointerInScrollNav)
-        {
-            UpdateScrollButtonsVisibility();
-        }
+        SetProgrammaticScrollOffset(sv, targetY);
     }
 
     private bool HasHigherWindowOverlayOpen()
@@ -850,15 +967,29 @@ public sealed partial class ChatView : UserControl
         {
             if (_isAutoScrollPinned && (isLayoutChange || e.OffsetDelta.Y < -0.5))
             {
-                // Sinkronkan offset langsung & pasca-layout agar reflow streaming / FinishStreaming tidak melompat naik ke atas
-                ScrollToBottomCore();
-                SchedulePostLayoutScrollToBottom();
+                if (ShouldUseSmoothStreamScroll() && e.ExtentDelta.Y > 0.5 && e.OffsetDelta.Y >= -0.5)
+                {
+                    // Kejar pertumbuhan tinggi saat streaming secara halus tanpa lompatan mendadak
+                    EnsureSmoothScrollChase();
+                }
+                else
+                {
+                    // Sinkronkan offset langsung & pasca-layout agar reflow / FinishStreaming tidak melompat naik ke atas
+                    StopSmoothScrollChase();
+                    ScrollToBottomCore();
+                    SchedulePostLayoutScrollToBottom();
+                }
             }
             else if (_isScrollNavActive || _isPointerInScrollNav)
             {
                 UpdateScrollButtonsVisibility();
             }
             return;
+        }
+
+        if (!_isAutoScrollPinned)
+        {
+            StopSmoothScrollChase();
         }
 
         // Hanya tampilkan tombol saat user benar-benar melakukan scroll manual
@@ -1220,5 +1351,14 @@ public sealed partial class ChatView : UserControl
                 }
             });
         });
+    }
+
+    private void OnImagePreviewBackdropPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        {
+            e.Handled = true;
+            Vm?.CloseImagePreviewCommand.Execute(null);
+        }
     }
 }

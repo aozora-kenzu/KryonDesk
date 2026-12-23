@@ -8,6 +8,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using KryonDesk.Core.Agent;
 using KryonDesk.Core.Agy;
+using KryonDesk.Core.Connectors;
 using KryonDesk.Core.Copilot;
 using KryonDesk.Core.Git;
 using KryonDesk.Core.Mcp;
@@ -158,11 +159,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private string _copilotQuotaSource = string.Empty;
     [ObservableProperty] private bool _isRefreshingCopilotQuota;
 
-    // Usage summary
+    // Usage summary (khusus provider BYOK / API key; provider berbasis akun seperti Agy & Copilot memakai kartu kuota live tersendiri)
     [ObservableProperty] private long _totalUsageRequests;
     [ObservableProperty] private long _totalUsageTokens;
     [ObservableProperty] private string _totalUsageCostText = "$0.0000";
     public ObservableCollection<UsageEntry> UsageEntries { get; } = [];
+    public bool HasByokUsageProviders => HoverUsageItems.Count > 0;
+    public bool HasByokUsageSummary => HoverUsageItems.Count > 0 || UsageEntries.Count > 0;
 
     // SSH editor form
     [ObservableProperty] private string _newSshName = string.Empty;
@@ -315,7 +318,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
     public bool HasBreadcrumb => !string.IsNullOrWhiteSpace(BreadcrumbText);
     public int EnabledAutomationsCount => AutomationsList.Count(a => a.Enabled);
-    public int EnabledPluginsCount => PluginsList.Count(p => p.Enabled);
+    public int EnabledPluginsCount => PluginsList.Count(p => p.Enabled) + _connectors.Count(c => c.IsInstalled && c.Enabled && c.IsConnected);
 
     public bool IsSettingsProviders => SettingsTab == "Providers";
     public bool IsSettingsSsh => SettingsTab == "Ssh";
@@ -343,7 +346,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         CopilotCliBinaryService? copilotBinary = null,
         CopilotQuotaService? copilotQuota = null,
         AgyCliBinaryService? agyBinary = null,
-        AgyUsageService? agyUsage = null)
+        AgyUsageService? agyUsage = null,
+        ConnectorManagerService? connectorManager = null,
+        InteractiveTerminalService? terminal = null)
     {
         _store = store;
         _log = log;
@@ -357,6 +362,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _copilotQuota = copilotQuota;
         _agyBinary = agyBinary;
         _agyUsage = agyUsage;
+        _connectorManager = connectorManager;
+        _terminal = terminal ?? new InteractiveTerminalService(new SecretRedactor());
 
         _settings = _store.LoadSettings();
         _providers = _store.LoadProviders();
@@ -375,6 +382,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _activeConversation = CreateFreshConversation(project: null);
         RebuildSidebarCollections();
         ReloadAuxCollections();
+        InitializeConnectors();
         RefreshUsageSummary();
 
         foreach (var entry in _log.GetRecentEntries())
@@ -411,11 +419,22 @@ public sealed partial class MainWindowViewModel : ObservableObject
     partial void OnRightPanelTabChanged(string value)
     {
         OnPropertyChanged(nameof(IsDiffTab));
+        OnPropertyChanged(nameof(IsGitTab));
+        OnPropertyChanged(nameof(IsTerminalTab));
         OnPropertyChanged(nameof(IsLogsTab));
         OnPropertyChanged(nameof(DiffTabForeground));
+        OnPropertyChanged(nameof(GitTabForeground));
+        OnPropertyChanged(nameof(TerminalTabForeground));
         OnPropertyChanged(nameof(LogsTabForeground));
         OnPropertyChanged(nameof(DiffTabBackground));
+        OnPropertyChanged(nameof(GitTabBackground));
+        OnPropertyChanged(nameof(TerminalTabBackground));
         OnPropertyChanged(nameof(LogsTabBackground));
+
+        if (value == "Git")
+        {
+            _ = RefreshGitWorkbenchAsync();
+        }
     }
 
     partial void OnSettingsTabChanged(string value)
@@ -1159,6 +1178,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         OnPropertyChanged(nameof(EnabledAutomationsCount));
         OnPropertyChanged(nameof(EnabledPluginsCount));
+        OnPropertyChanged(nameof(HasCustomMcpPlugins));
     }
 
     private ConversationRecord CreateFreshConversation(ProjectItem? project)
@@ -2118,15 +2138,21 @@ public sealed partial class MainWindowViewModel : ObservableObject
             AutocompleteMode = "/";
             var cmds = new (string Cmd, string Desc, string Icon)[]
             {
+                ("/compact", "Compact earlier messages into a concise summary to save tokens", "sliders"),
+                ("/remember", "Save a project fact/decision to persistent memory (data/memory/)", "book"),
+                ("/memory", "Inspect or clear persistent project memory (/memory clear)", "book"),
+                ("/rules", "Inspect active project rules (AGENTS.md/.kryonrules) & portable skills", "shield"),
                 ("/rewind", "Rewind conversation & files to an earlier turn (Esc×2)", "refresh"),
                 ("/undo", "Undo recent turn(s) — alias for /rewind", "refresh"),
                 ("/clear", "Clear active conversation", "trash"),
                 ("/diff", "Open Diff Review panel", "file-edit"),
                 ("/git", "Attach active Git diff", "git-branch"),
+                ("/workbench", "Open Interactive Git Workbench panel", "git-commit"),
+                ("/terminal", "Open Built-in Terminal panel", "terminal"),
                 ("/usage", "View token usage & live quotas", "cpu"),
                 ("/settings", "Open Accounts & API settings", "settings"),
                 ("/review", "Ask AI to review code & find bugs", "search"),
-                ("/help", "Show available slash commands", "info")
+                ("/help", "Show available slash commands & portable skills", "info")
             };
             foreach (var c in cmds.Where(x => x.Cmd.StartsWith(lastToken, StringComparison.OrdinalIgnoreCase)))
             {
@@ -2139,28 +2165,71 @@ public sealed partial class MainWindowViewModel : ObservableObject
                     IconName = c.Icon
                 });
             }
+
+            // Tambahkan Portable Skills (data/skills/*.md & .kryondesk/skills/*.md) ke autocomplete slash command
+            var skills = ProjectContextService.LoadSkills(_store.Paths.SkillsDirectory, SelectedProject?.LocalPath);
+            foreach (var skill in skills)
+            {
+                var slashCmd = "/" + skill.Name;
+                if (slashCmd.StartsWith(lastToken, StringComparison.OrdinalIgnoreCase))
+                {
+                    var scopeTag = skill.IsProjectLocal ? "Project skill" : "Portable skill";
+                    AutocompleteSuggestions.Add(new AutocompleteSuggestion
+                    {
+                        Kind = "/",
+                        Title = slashCmd,
+                        Subtitle = $"[{scopeTag}] {skill.Description}",
+                        InsertValue = slashCmd,
+                        IconName = "sparkles"
+                    });
+                }
+            }
             IsAutocompleteOpen = AutocompleteSuggestions.Count > 0;
         }
-        else if (lastToken.StartsWith('@') && SelectedProject is not null && Directory.Exists(SelectedProject.LocalPath))
+        else if (lastToken.StartsWith('@'))
         {
             AutocompleteMode = "@";
             var filter = lastToken[1..];
-            var files = WorkspaceTools.EnumerateWorkspaceFiles(SelectedProject.LocalPath)
-                .Select(f => (Full: f, Rel: Path.GetRelativePath(SelectedProject.LocalPath, f).Replace('\\', '/')))
-                .Where(x => string.IsNullOrEmpty(filter) || x.Rel.Contains(filter, StringComparison.OrdinalIgnoreCase))
-                .Take(10);
 
-            foreach (var f in files)
+            // 1. Active Connectors (@GitHub, @Cloudflare, @Gmail, @GoogleDrive, @OneDrive, ...)
+            foreach (var conn in GetActiveConnectorsSnapshot())
             {
-                AutocompleteSuggestions.Add(new AutocompleteSuggestion
+                var handleNoAt = conn.Handle.TrimStart('@');
+                if (string.IsNullOrEmpty(filter) ||
+                    handleNoAt.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+                    conn.Name.Contains(filter, StringComparison.OrdinalIgnoreCase))
                 {
-                    Kind = "@",
-                    Title = Path.GetFileName(f.Full),
-                    Subtitle = f.Rel,
-                    InsertValue = $"@{f.Rel}",
-                    FullPath = f.Full,
-                    IconName = "file"
-                });
+                    AutocompleteSuggestions.Add(new AutocompleteSuggestion
+                    {
+                        Kind = "@",
+                        Title = conn.Handle,
+                        Subtitle = $"Connector · {conn.Description}",
+                        InsertValue = conn.Handle,
+                        IconName = conn.IconName
+                    });
+                }
+            }
+
+            // 2. Workspace files
+            if (SelectedProject is not null && Directory.Exists(SelectedProject.LocalPath))
+            {
+                var files = WorkspaceTools.EnumerateWorkspaceFiles(SelectedProject.LocalPath)
+                    .Select(f => (Full: f, Rel: Path.GetRelativePath(SelectedProject.LocalPath, f).Replace('\\', '/')))
+                    .Where(x => string.IsNullOrEmpty(filter) || x.Rel.Contains(filter, StringComparison.OrdinalIgnoreCase))
+                    .Take(10);
+
+                foreach (var f in files)
+                {
+                    AutocompleteSuggestions.Add(new AutocompleteSuggestion
+                    {
+                        Kind = "@",
+                        Title = Path.GetFileName(f.Full),
+                        Subtitle = f.Rel,
+                        InsertValue = $"@{f.Rel}",
+                        FullPath = f.Full,
+                        IconName = "file"
+                    });
+                }
             }
             IsAutocompleteOpen = AutocompleteSuggestions.Count > 0;
         }
@@ -2216,6 +2285,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 IsAutocompleteOpen = false;
                 return;
             }
+            // Refresh input bila slash command (mis. /review atau /<skill>) memperluas PromptText
+            input = PromptText.Trim();
         }
 
         if (SelectedProvider is null || SelectedModel is null)
@@ -2354,7 +2425,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         void DrainSmoothFrameOnUi()
         {
             if (!deltaBuffer.HasPending) return;
-            ApplyChunksOnUi(deltaBuffer.TakeAdaptiveFrame());
+            var chunks = ReducedMotion
+                ? deltaBuffer.TakeAdaptiveFrame()
+                : deltaBuffer.TakeSmoothFrame();
+            ApplyChunksOnUi(chunks);
         }
 
         void FlushBufferedDeltasOnUi() => ApplyChunksOnUi(deltaBuffer.Drain());
@@ -2382,7 +2456,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 SshHost = SelectedSshHost,
                 PermissionMode = SelectedPermissionMode,
                 EnabledPlugins = [.. _plugins.Where(p => p.Enabled)],
+                EnabledConnectors = GetActiveConnectorsSnapshot(),
                 SystemPromptOverride = SystemPromptOverride,
+                ProjectContextPrompt = ProjectContextService.BuildCombinedContextPrompt(
+                    workspaceRoot,
+                    _store.Paths.MemoryDirectory,
+                    SelectedProject?.Id,
+                    SelectedProject?.Name),
                 MaxSteps = MaxAgentSteps,
                 SessionApprovedTools = _sessionApprovedTools,
                 OnTextDelta = delta => deltaBuffer.AppendText(delta),
@@ -2551,6 +2631,69 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var lower = parts[0].ToLowerInvariant();
         switch (lower)
         {
+            case "/compact":
+            {
+                var keepCount = parts.Length >= 2 && int.TryParse(parts[1], out var k) && k >= 2 ? Math.Min(k, 20) : 6;
+                var outcome = ProjectContextService.CompactConversation(_activeConversation.Messages, keepCount);
+                if (!outcome.Compacted)
+                {
+                    ShowToast($"Conversation is already concise ({outcome.OriginalMessageCount} messages).", "info");
+                    return true;
+                }
+                _store.SaveConversation(_activeConversation);
+                PopulateWindowedMessages(_activeConversation);
+                UpdateContextRing();
+                ScrollToBottomRequested?.Invoke(true);
+                var saved = Math.Max(0, outcome.EstimatedTokensBefore - outcome.EstimatedTokensAfter);
+                ShowToast($"Compacted {outcome.OriginalMessageCount} -> {outcome.NewMessageCount} messages (~{saved:N0} tokens saved).", "success");
+                return true;
+            }
+            case "/remember":
+            {
+                var note = cmd.Length > "/remember".Length ? cmd["/remember".Length..].Trim() : string.Empty;
+                if (string.IsNullOrWhiteSpace(note))
+                {
+                    ShowToast("Usage: /remember <fact or project decision to save>", "warn");
+                    return true;
+                }
+                var savedPath = ProjectContextService.AppendProjectMemory(
+                    _store.Paths.MemoryDirectory,
+                    SelectedProject?.Id,
+                    SelectedProject?.Name,
+                    note);
+                ShowToast($"Saved to project memory ({Path.GetFileName(savedPath)}).", "success");
+                return true;
+            }
+            case "/memory":
+            {
+                if (parts.Length >= 2 && parts[1].Equals("clear", StringComparison.OrdinalIgnoreCase))
+                {
+                    ProjectContextService.ClearProjectMemory(_store.Paths.MemoryDirectory, SelectedProject?.Id, SelectedProject?.Name);
+                    ShowToast("Cleared persistent memory for this project.", "info");
+                    return true;
+                }
+                var mem = ProjectContextService.LoadProjectMemory(_store.Paths.MemoryDirectory, SelectedProject?.Id, SelectedProject?.Name);
+                var filePath = ProjectContextService.GetMemoryFilePath(_store.Paths.MemoryDirectory, SelectedProject?.Id, SelectedProject?.Name);
+                if (string.IsNullOrWhiteSpace(mem))
+                {
+                    ShowToast($"Project memory is empty. Use '/remember <note>' to save facts to {Path.GetFileName(filePath)}.", "info");
+                }
+                else
+                {
+                    var preview = mem.Length > 220 ? mem[..220] + "..." : mem;
+                    ShowToast($"Memory ({Path.GetFileName(filePath)}): {preview}", "info");
+                }
+                return true;
+            }
+            case "/rules":
+            {
+                var rules = ProjectContextService.LoadProjectRules(SelectedProject?.LocalPath);
+                var skills = ProjectContextService.LoadSkills(_store.Paths.SkillsDirectory, SelectedProject?.LocalPath);
+                var ruleLabel = rules is not null ? Path.GetFileName(rules.SourcePath) : "None";
+                var skillLabel = skills.Count > 0 ? string.Join(", ", skills.Select(s => "/" + s.Name)) : "None (put .md files in data/skills/)";
+                ShowToast($"Rules: {ruleLabel} · Skills ({skills.Count}): {skillLabel}", "info");
+                return true;
+            }
             case "/rewind":
             case "/undo":
                 var stepsBack = parts.Length >= 2 && int.TryParse(parts[1], out var n) && n > 0 ? n : 1;
@@ -2566,6 +2709,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
             case "/git":
                 await AttachGitDiffAsync();
                 return true;
+            case "/workbench":
+                RightPanelTab = "Git";
+                IsRightPanelVisible = true;
+                return true;
+            case "/terminal":
+                RightPanelTab = "Terminal";
+                IsRightPanelVisible = true;
+                return true;
             case "/usage":
                 OpenSettings("Usage");
                 return true;
@@ -2576,10 +2727,22 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 PromptText = "Review the current project changes and code for bugs, security risks, and maintainability issues.";
                 return false;
             case "/help":
-                ShowToast("Commands: /rewind /undo /clear /diff /git /usage /settings /review /help", "info");
+                ShowToast("Commands: /compact /remember /memory /rules /rewind /undo /clear /diff /git /usage /settings /review /help", "info");
                 return true;
             default:
+            {
+                // Cek apakah slash command cocok dengan Portable Skill di data/skills/ atau .kryondesk/skills/
+                var slug = lower.TrimStart('/');
+                var skills = ProjectContextService.LoadSkills(_store.Paths.SkillsDirectory, SelectedProject?.LocalPath);
+                var skill = skills.FirstOrDefault(s => s.Name.Equals(slug, StringComparison.OrdinalIgnoreCase));
+                if (skill is not null)
+                {
+                    var extraArgs = cmd.Length > parts[0].Length ? cmd[parts[0].Length..].Trim() : string.Empty;
+                    PromptText = ProjectContextService.ExpandSkillPrompt(skill, extraArgs);
+                    return false;
+                }
                 return false;
+            }
         }
     }
 
@@ -2859,21 +3022,47 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private void RefreshUsageSummary()
     {
+        var accountBasedProviderIds = new HashSet<string>(
+            _providers.Where(p => p.IsAccountBased).Select(p => p.Id),
+            StringComparer.OrdinalIgnoreCase);
+
+        bool IsAccountBasedUsageEntry(UsageEntry entry)
+        {
+            if (accountBasedProviderIds.Contains(entry.ProviderId))
+            {
+                return true;
+            }
+
+            var pid = entry.ProviderId ?? string.Empty;
+            var pname = entry.ProviderName ?? string.Empty;
+            return pid.Contains("antigravity", StringComparison.OrdinalIgnoreCase)
+                || pid.Contains("copilot", StringComparison.OrdinalIgnoreCase)
+                || pid.Contains("github-models", StringComparison.OrdinalIgnoreCase)
+                || pname.Contains("Antigravity", StringComparison.OrdinalIgnoreCase)
+                || pname.Contains("GitHub Copilot", StringComparison.OrdinalIgnoreCase);
+        }
+
         var usage = _store.LoadUsage();
+        var byokEntries = usage.Entries
+            .Where(e => !IsAccountBasedUsageEntry(e))
+            .OrderByDescending(x => x.LastUsedAt)
+            .ToList();
+
         UsageEntries.Clear();
-        foreach (var e in usage.Entries.OrderByDescending(x => x.LastUsedAt))
+        foreach (var e in byokEntries)
         {
             UsageEntries.Add(e);
         }
-        TotalUsageRequests = usage.TotalRequests;
-        TotalUsageTokens = usage.TotalTokens;
-        TotalUsageCostText = $"${usage.TotalEstimatedCostUsd:0.0000}";
+
+        TotalUsageRequests = byokEntries.Sum(e => (long)e.Requests);
+        TotalUsageTokens = byokEntries.Sum(e => e.TotalTokens);
+        TotalUsageCostText = $"${byokEntries.Sum(e => e.EstimatedCostUsd):0.0000}";
 
         HoverUsageItems.Clear();
-        var maxTokens = Math.Max(1L, usage.Entries.GroupBy(e => e.ProviderId).Select(g => g.Sum(x => x.TotalTokens)).DefaultIfEmpty(0).Max());
-        foreach (var provider in _providers.Where(p => p.Enabled))
+        var maxTokens = Math.Max(1L, byokEntries.GroupBy(e => e.ProviderId).Select(g => g.Sum(x => x.TotalTokens)).DefaultIfEmpty(0).Max());
+        foreach (var provider in _providers.Where(p => p.Enabled && !p.IsAccountBased))
         {
-            var providerEntries = usage.Entries.Where(e => e.ProviderId.Equals(provider.Id, StringComparison.OrdinalIgnoreCase)).ToList();
+            var providerEntries = byokEntries.Where(e => e.ProviderId.Equals(provider.Id, StringComparison.OrdinalIgnoreCase)).ToList();
             var reqs = providerEntries.Sum(e => (long)e.Requests);
             var toks = providerEntries.Sum(e => e.TotalTokens);
             var cost = providerEntries.Sum(e => e.EstimatedCostUsd);
@@ -2886,6 +3075,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 UsageRatio = toks <= 0 ? 0 : Math.Clamp((double)toks / maxTokens, 0.04, 1.0)
             });
         }
+
+        OnPropertyChanged(nameof(HasByokUsageProviders));
+        OnPropertyChanged(nameof(HasByokUsageSummary));
     }
 
     [RelayCommand]
@@ -3047,6 +3239,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 WorkspaceRoot = proj?.LocalPath ?? string.Empty,
                 PermissionMode = task.PermissionMode,
                 EnabledPlugins = [.. _plugins.Where(p => p.Enabled)],
+                EnabledConnectors = GetActiveConnectorsSnapshot(),
                 MaxSteps = 8
             }, ct);
             logEntry.Succeeded = true;
@@ -3089,11 +3282,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
             ShowToast("Plugin name is required.", "warn");
             return;
         }
+        var transport = !string.IsNullOrWhiteSpace(PluginUrl) && string.IsNullOrWhiteSpace(PluginCommand)
+            ? McpTransport.Http
+            : PluginTransport;
         var plugin = new McpPluginConfig
         {
             Name = PluginName.Trim(),
             Description = PluginDesc.Trim(),
-            Transport = PluginTransport,
+            Transport = transport,
             Command = PluginCommand.Trim(),
             Arguments = PluginArgs.Trim(),
             EndpointUrl = PluginUrl.Trim(),

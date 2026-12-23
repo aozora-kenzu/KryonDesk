@@ -9,7 +9,26 @@ public sealed class GitWorktreeInfo
     public string Branch { get; set; } = string.Empty;
 }
 
-// Helper operasi Git lokal (deteksi repo, branch, worktree terisolasi, revert)
+public sealed record GitFileChange(
+    string RelativePath,
+    string StatusCode,
+    bool IsStaged,
+    bool IsUntracked)
+{
+    public string DisplayStatus => IsUntracked ? "U" : StatusCode.Trim();
+}
+
+public sealed record GitCommitSummary(
+    string ShortHash,
+    string Subject,
+    string Author,
+    string RelativeDate);
+
+public sealed record GitStashEntry(
+    string Reference,
+    string Message);
+
+// Helper operasi Git lokal (deteksi repo, branch, worktree terisolasi, revert, & Interactive Git Workbench)
 public sealed class GitService
 {
     public static bool IsGitRepository(string? path)
@@ -105,6 +124,197 @@ public sealed class GitService
     {
         var (code, stdout, stderr) = await RunGitAsync(repoPath, $"checkout -- \"{relativePath}\"", ct);
         return code == 0 ? (true, $"Reverted {relativePath}") : (false, string.IsNullOrWhiteSpace(stderr) ? stdout : stderr.Trim());
+    }
+
+    // ==================== Interactive Git Workbench Operations ====================
+
+    public async Task<List<GitFileChange>> GetStatusEntriesAsync(string repoPath, CancellationToken ct = default)
+    {
+        var (code, stdout, _) = await RunGitAsync(repoPath, "status --porcelain=v1 -uall", ct);
+        return code == 0 ? ParsePorcelainStatus(stdout) : [];
+    }
+
+    internal static List<GitFileChange> ParsePorcelainStatus(string porcelainOutput)
+    {
+        var list = new List<GitFileChange>();
+        if (string.IsNullOrEmpty(porcelainOutput)) return list;
+
+        foreach (var rawLine in porcelainOutput.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (rawLine.Length < 4) continue;
+            var x = rawLine[0];
+            var y = rawLine[1];
+            var path = rawLine[3..].Trim().Trim('"');
+
+            // Format rename: "old -> new"
+            var arrowIdx = path.IndexOf(" -> ", StringComparison.Ordinal);
+            if (arrowIdx >= 0)
+            {
+                path = path[(arrowIdx + 4)..].Trim().Trim('"');
+            }
+
+            if (x == '?' && y == '?')
+            {
+                list.Add(new GitFileChange(path, "??", IsStaged: false, IsUntracked: true));
+                continue;
+            }
+
+            if (x != ' ' && x != '?')
+            {
+                list.Add(new GitFileChange(path, x.ToString(), IsStaged: true, IsUntracked: false));
+            }
+            if (y != ' ' && y != '?')
+            {
+                list.Add(new GitFileChange(path, y.ToString(), IsStaged: false, IsUntracked: false));
+            }
+        }
+
+        return list;
+    }
+
+    public async Task<(bool Success, string Message)> StageFileAsync(string repoPath, string relativePath, CancellationToken ct = default)
+    {
+        var (code, stdout, stderr) = await RunGitAsync(repoPath, $"add -- \"{relativePath}\"", ct);
+        return code == 0 ? (true, $"Staged {relativePath}") : (false, string.IsNullOrWhiteSpace(stderr) ? stdout : stderr.Trim());
+    }
+
+    public async Task<(bool Success, string Message)> UnstageFileAsync(string repoPath, string relativePath, CancellationToken ct = default)
+    {
+        var (code, stdout, stderr) = await RunGitAsync(repoPath, $"restore --staged -- \"{relativePath}\"", ct);
+        if (code != 0)
+        {
+            // Fallback untuk repo awal sebelum commit pertama (HEAD belum ada)
+            (code, stdout, stderr) = await RunGitAsync(repoPath, $"rm --cached -- \"{relativePath}\"", ct);
+        }
+        return code == 0 ? (true, $"Unstaged {relativePath}") : (false, string.IsNullOrWhiteSpace(stderr) ? stdout : stderr.Trim());
+    }
+
+    public async Task<(bool Success, string Message)> StageAllAsync(string repoPath, CancellationToken ct = default)
+    {
+        var (code, stdout, stderr) = await RunGitAsync(repoPath, "add -A", ct);
+        return code == 0 ? (true, "Staged all changes.") : (false, string.IsNullOrWhiteSpace(stderr) ? stdout : stderr.Trim());
+    }
+
+    public async Task<(bool Success, string Message)> UnstageAllAsync(string repoPath, CancellationToken ct = default)
+    {
+        var (code, stdout, stderr) = await RunGitAsync(repoPath, "reset HEAD", ct);
+        return code == 0 ? (true, "Unstaged all changes.") : (false, string.IsNullOrWhiteSpace(stderr) ? stdout : stderr.Trim());
+    }
+
+    public async Task<(bool Success, string Diff)> GetFileDiffAsync(string repoPath, string relativePath, bool staged, CancellationToken ct = default)
+    {
+        var args = staged ? $"diff --cached -- \"{relativePath}\"" : $"diff -- \"{relativePath}\"";
+        var (code, stdout, stderr) = await RunGitAsync(repoPath, args, ct);
+        return code == 0 ? (true, stdout) : (false, string.IsNullOrWhiteSpace(stderr) ? stdout : stderr.Trim());
+    }
+
+    public async Task<(bool Success, string Diff)> GetStagedDiffAsync(string repoPath, CancellationToken ct = default)
+    {
+        var (code, stdout, stderr) = await RunGitAsync(repoPath, "diff --cached", ct);
+        return code == 0 ? (true, stdout) : (false, string.IsNullOrWhiteSpace(stderr) ? stdout : stderr.Trim());
+    }
+
+    public async Task<(bool Success, string Message)> CommitAsync(string repoPath, string commitMessage, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(commitMessage))
+        {
+            return (false, "Commit message cannot be empty.");
+        }
+
+        var (code, stdout, stderr) = await RunGitWithStdinAsync(repoPath, "commit -F -", commitMessage.Trim(), ct);
+        var combined = string.IsNullOrWhiteSpace(stdout) ? stderr : stdout;
+        return code == 0
+            ? (true, combined.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "Committed changes.")
+            : (false, string.IsNullOrWhiteSpace(stderr) ? stdout.Trim() : stderr.Trim());
+    }
+
+    public async Task<List<GitCommitSummary>> GetRecentCommitsAsync(string repoPath, int limit = 15, CancellationToken ct = default)
+    {
+        var safeLimit = Math.Clamp(limit, 1, 50);
+        var (code, stdout, _) = await RunGitAsync(repoPath, $"log -n {safeLimit} --format=\"%h|%s|%an|%ar\"", ct);
+        if (code != 0 || string.IsNullOrWhiteSpace(stdout)) return [];
+
+        var list = new List<GitCommitSummary>();
+        foreach (var line in stdout.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var parts = line.Split('|', 4);
+            if (parts.Length >= 4)
+            {
+                list.Add(new GitCommitSummary(parts[0], parts[1], parts[2], parts[3]));
+            }
+        }
+        return list;
+    }
+
+    public async Task<List<GitStashEntry>> GetStashesAsync(string repoPath, CancellationToken ct = default)
+    {
+        var (code, stdout, _) = await RunGitAsync(repoPath, "stash list --format=\"%gd|%gs\"", ct);
+        if (code != 0 || string.IsNullOrWhiteSpace(stdout)) return [];
+
+        var list = new List<GitStashEntry>();
+        foreach (var line in stdout.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var parts = line.Split('|', 2);
+            if (parts.Length == 2)
+            {
+                list.Add(new GitStashEntry(parts[0], parts[1]));
+            }
+        }
+        return list;
+    }
+
+    public async Task<(bool Success, string Message)> StashPushAsync(string repoPath, string? message = null, CancellationToken ct = default)
+    {
+        var safeMsg = string.IsNullOrWhiteSpace(message) ? "KryonDesk WIP" : message.Trim().Replace("\"", "'");
+        var (code, stdout, stderr) = await RunGitAsync(repoPath, $"stash push -u -m \"{safeMsg}\"", ct);
+        return code == 0
+            ? (true, string.IsNullOrWhiteSpace(stdout) ? "Stashed working changes." : stdout.Trim())
+            : (false, string.IsNullOrWhiteSpace(stderr) ? stdout.Trim() : stderr.Trim());
+    }
+
+    public async Task<(bool Success, string Message)> StashPopAsync(string repoPath, CancellationToken ct = default)
+    {
+        var (code, stdout, stderr) = await RunGitAsync(repoPath, "stash pop", ct);
+        return code == 0
+            ? (true, "Popped latest stash.")
+            : (false, string.IsNullOrWhiteSpace(stderr) ? stdout.Trim() : stderr.Trim());
+    }
+
+    private static async Task<(int ExitCode, string StdOut, string StdErr)> RunGitWithStdinAsync(
+        string workDir,
+        string args,
+        string stdinContent,
+        CancellationToken ct)
+    {
+        if (!Directory.Exists(workDir))
+        {
+            return (-1, string.Empty, "Directory does not exist.");
+        }
+
+        var psi = new ProcessStartInfo("git", args)
+        {
+            WorkingDirectory = workDir,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
+        };
+
+        using var proc = Process.Start(psi);
+        if (proc is null) return (-1, string.Empty, "Failed to start git.");
+
+        await proc.StandardInput.WriteAsync(stdinContent.AsMemory(), ct);
+        proc.StandardInput.Close();
+
+        var stdoutTask = proc.StandardOutput.ReadToEndAsync(ct);
+        var stderrTask = proc.StandardError.ReadToEndAsync(ct);
+        await Task.WhenAll(stdoutTask, stderrTask);
+        await proc.WaitForExitAsync(ct);
+
+        return (proc.ExitCode, await stdoutTask, await stderrTask);
     }
 
     internal static async Task<(int ExitCode, string StdOut, string StdErr)> RunGitAsync(

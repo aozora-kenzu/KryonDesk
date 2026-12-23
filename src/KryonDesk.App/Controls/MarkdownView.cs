@@ -1,4 +1,6 @@
 using Avalonia;
+using Avalonia.Animation;
+using Avalonia.Animation.Easings;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Controls.Primitives;
@@ -10,10 +12,11 @@ using KryonDesk.Core.Markdown;
 
 namespace KryonDesk.App.Controls;
 
-// Renderer Markdown native Avalonia berbasis AST Markdig dengan update inkremental (tanpa flicker/lompat saat streaming)
+// Renderer Markdown native Avalonia berbasis AST Markdig dengan rekonsiliasi in-place rekursif (tanpa flicker/lompat saat streaming)
 public sealed class MarkdownView : UserControl
 {
-    private const int StreamingThrottleMs = 16;
+    // Sedikit di bawah 16ms agar timer 15.6ms Windows pada streamPacerTimer tidak bentrok dengan throttle rebuild
+    private const int StreamingThrottleMs = 12;
 
     public static readonly StyledProperty<string> SourceProperty =
         AvaloniaProperty.Register<MarkdownView, string>(nameof(Source), defaultValue: string.Empty);
@@ -36,22 +39,51 @@ public sealed class MarkdownView : UserControl
     private sealed class CodeBlockState
     {
         public string LatestCodeText { get; set; } = string.Empty;
+        public string Language { get; set; } = string.Empty;
         public int HighlightVersion { get; set; }
         public bool HighlightCompleted { get; set; }
         public bool HighlightInFlight { get; set; }
+        public bool IsPreviewable { get; set; }
+        public bool UserToggledView { get; set; }
+        public bool IsPreviewMode { get; set; }
+        public string LastRenderedSvg { get; set; } = string.Empty;
+        public Action<bool>? ApplyPreviewMode { get; set; }
+        public Action? RefreshDiagramPreview { get; set; }
     }
 
-    private sealed class RenderedRootBlock
+    private sealed class RenderedTableState
+    {
+        public int RowCount { get; init; }
+        public int ColCount { get; init; }
+        public List<List<SelectableTextBlock>> CellBlocks { get; init; } = [];
+        public List<List<List<MdInline>>> CellInlines { get; init; } = [];
+    }
+
+    private sealed class RenderedListItemNode
+    {
+        public MdListItem Item { get; set; } = null!;
+        public Grid RowVisual { get; init; } = null!;
+        public TextBlock MarkerTextBlock { get; init; } = null!;
+        public StackPanel ContentPanel { get; init; } = null!;
+        public List<RenderedBlockNode> ChildNodes { get; } = [];
+    }
+
+    private sealed class RenderedBlockNode
     {
         public MdBlock Block { get; set; } = null!;
         public Control Visual { get; set; } = null!;
         public SelectableTextBlock? InlineTextBlock { get; set; }
+        public List<MdInline>? LastInlines { get; set; }
         public CodeBlockEditorControl? CodeEditor { get; set; }
         public CodeBlockState? CodeState { get; set; }
+        public StackPanel? ContainerPanel { get; set; }
+        public List<RenderedListItemNode>? ListItems { get; set; }
+        public List<RenderedBlockNode>? ChildNodes { get; set; }
+        public RenderedTableState? TableState { get; set; }
     }
 
     private readonly StackPanel _root = new() { Spacing = 10 };
-    private readonly List<RenderedRootBlock> _renderedBlocks = [];
+    private readonly List<RenderedBlockNode> _renderedBlocks = [];
     private DispatcherTimer? _throttleTimer;
     private long _lastRebuildTickMs;
     private bool _rebuildPending;
@@ -83,18 +115,9 @@ public sealed class MarkdownView : UserControl
             return;
         }
 
-        // Pulihkan syntax highlight untuk blok kode yang sempat dibatalkan saat kontrol di-detach oleh virtualisasi
+        // Pulihkan syntax highlight untuk blok kode yang sempat dibatalkan saat kontrol di-detach
         var detachCt = GetDetachToken();
-        for (var i = 0; i < _renderedBlocks.Count; i++)
-        {
-            var entry = _renderedBlocks[i];
-            if (entry.CodeEditor is not null && entry.CodeState is not null && !entry.CodeState.HighlightCompleted)
-            {
-                entry.CodeState.HighlightInFlight = false;
-                var isLastRootBlock = i == _renderedBlocks.Count - 1;
-                TryHighlightCodeBlock(entry, entry.Block.Language, detachCt, isLastRootBlock);
-            }
-        }
+        RecoverCodeBlockHighlights(_renderedBlocks, detachCt, isRoot: true);
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
@@ -102,14 +125,100 @@ public sealed class MarkdownView : UserControl
         _throttleTimer?.Stop();
         _rebuildPending = false;
         CancelDetachCts();
-        foreach (var entry in _renderedBlocks)
+        ResetHighlightInFlight(_renderedBlocks);
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private void RecoverCodeBlockHighlights(List<RenderedBlockNode> nodes, CancellationToken detachCt, bool isRoot)
+    {
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            var entry = nodes[i];
+            if (entry.CodeEditor is not null && entry.CodeState is not null && !entry.CodeState.HighlightCompleted)
+            {
+                entry.CodeState.HighlightInFlight = false;
+                var isLastRootBlock = isRoot && i == nodes.Count - 1;
+                TryHighlightCodeBlock(entry, entry.Block.Language, detachCt, isLastRootBlock);
+            }
+            if (entry.ChildNodes is not null)
+            {
+                RecoverCodeBlockHighlights(entry.ChildNodes, detachCt, isRoot: false);
+            }
+            if (entry.ListItems is not null)
+            {
+                foreach (var li in entry.ListItems)
+                {
+                    RecoverCodeBlockHighlights(li.ChildNodes, detachCt, isRoot: false);
+                }
+            }
+        }
+    }
+
+    private static void ResetHighlightInFlight(List<RenderedBlockNode> nodes)
+    {
+        foreach (var entry in nodes)
         {
             if (entry.CodeState is not null)
             {
                 entry.CodeState.HighlightInFlight = false;
             }
+            if (entry.ChildNodes is not null)
+            {
+                ResetHighlightInFlight(entry.ChildNodes);
+            }
+            if (entry.ListItems is not null)
+            {
+                foreach (var li in entry.ListItems)
+                {
+                    ResetHighlightInFlight(li.ChildNodes);
+                }
+            }
         }
-        base.OnDetachedFromVisualTree(e);
+    }
+
+    private static void InvalidateCodeHighlightsRecursive(RenderedBlockNode node)
+    {
+        if (node.CodeState is not null)
+        {
+            node.CodeState.HighlightVersion++;
+        }
+        if (node.ChildNodes is not null)
+        {
+            foreach (var c in node.ChildNodes) InvalidateCodeHighlightsRecursive(c);
+        }
+        if (node.ListItems is not null)
+        {
+            foreach (var li in node.ListItems)
+            {
+                foreach (var c in li.ChildNodes) InvalidateCodeHighlightsRecursive(c);
+            }
+        }
+    }
+
+    private static void EnsureOpaqueRecursive(List<RenderedBlockNode> nodes)
+    {
+        foreach (var entry in nodes)
+        {
+            if (entry.Visual.Opacity < 0.999)
+            {
+                entry.Visual.Opacity = 1.0;
+            }
+            if (entry.ChildNodes is not null)
+            {
+                EnsureOpaqueRecursive(entry.ChildNodes);
+            }
+            if (entry.ListItems is not null)
+            {
+                foreach (var li in entry.ListItems)
+                {
+                    if (li.RowVisual.Opacity < 0.999)
+                    {
+                        li.RowVisual.Opacity = 1.0;
+                    }
+                    EnsureOpaqueRecursive(li.ChildNodes);
+                }
+            }
+        }
     }
 
     private CancellationToken GetDetachToken()
@@ -151,15 +260,17 @@ public sealed class MarkdownView : UserControl
         _rebuildPending = true;
         if (_throttleTimer is null)
         {
-            _throttleTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(StreamingThrottleMs) };
-            _throttleTimer.Tick += (_, _) =>
-            {
-                _throttleTimer.Stop();
-                if (_rebuildPending)
+            _throttleTimer = new DispatcherTimer(
+                TimeSpan.FromMilliseconds(StreamingThrottleMs),
+                DispatcherPriority.Render,
+                (_, _) =>
                 {
-                    Rebuild();
-                }
-            };
+                    _throttleTimer?.Stop();
+                    if (_rebuildPending)
+                    {
+                        Rebuild();
+                    }
+                });
         }
 
         if (!_throttleTimer.IsEnabled)
@@ -173,6 +284,10 @@ public sealed class MarkdownView : UserControl
         _throttleTimer?.Stop();
         _rebuildPending = false;
         Rebuild();
+        if (!IsStreaming)
+        {
+            EnsureOpaqueRecursive(_renderedBlocks);
+        }
     }
 
     private void Rebuild()
@@ -185,10 +300,7 @@ public sealed class MarkdownView : UserControl
         {
             foreach (var old in _renderedBlocks)
             {
-                if (old.CodeState is not null)
-                {
-                    old.CodeState.HighlightVersion++;
-                }
+                InvalidateCodeHighlightsRecursive(old);
             }
             _renderedBlocks.Clear();
             _root.Children.Clear();
@@ -197,31 +309,52 @@ public sealed class MarkdownView : UserControl
 
         var mono = Application.Current?.FindResource("AppMonoFont") as FontFamily ?? FontFamily.Default;
         var detachCt = GetDetachToken();
+        var allowFade = IsStreaming && VisualRoot is not null;
 
-        // Update inkremental per blok agar blok sebelumnya tidak dihancurkan & posisi scroll tetap stabil
+        ReconcileBlockList(blocks, _root, _renderedBlocks, mono, baseSize: 13.0, detachCt, isRoot: true, allowFade: allowFade);
+    }
+
+    // Rekonsiliasi rekursif in-place untuk root, list bersarang, dan blockquote sehingga blok sebelumnya tidak pernah dihancurkan saat streaming
+    private void ReconcileBlockList(
+        IReadOnlyList<MdBlock> blocks,
+        StackPanel targetPanel,
+        List<RenderedBlockNode> renderedNodes,
+        FontFamily mono,
+        double baseSize,
+        CancellationToken detachCt,
+        bool isRoot,
+        bool allowFade)
+    {
         for (var i = 0; i < blocks.Count; i++)
         {
             var block = blocks[i];
-            var isLastRootBlock = i == blocks.Count - 1;
+            var isLastRootBlock = isRoot && i == blocks.Count - 1;
 
-            if (i < _renderedBlocks.Count)
+            if (i < renderedNodes.Count)
             {
-                var existing = _renderedBlocks[i];
+                var existing = renderedNodes[i];
 
                 // Case A: blok tidak berubah sama sekali
                 if (BlocksEqual(existing.Block, block))
                 {
-                    if (existing.CodeState is not null &&
-                        existing.CodeEditor is not null &&
-                        !existing.CodeState.HighlightCompleted &&
-                        !existing.CodeState.HighlightInFlight)
+                    if (existing.CodeState is not null)
                     {
-                        TryHighlightCodeBlock(existing, block.Language, detachCt, isLastRootBlock);
+                        if (existing.CodeState.IsPreviewable && !IsStreaming && !existing.CodeState.UserToggledView && !existing.CodeState.IsPreviewMode)
+                        {
+                            existing.CodeState.RefreshDiagramPreview?.Invoke();
+                            existing.CodeState.ApplyPreviewMode?.Invoke(true);
+                        }
+                        if (existing.CodeEditor is not null &&
+                            !existing.CodeState.HighlightCompleted &&
+                            !existing.CodeState.HighlightInFlight)
+                        {
+                            TryHighlightCodeBlock(existing, block.Language, detachCt, isLastRootBlock);
+                        }
                     }
                     continue;
                 }
 
-                // Case B: CodeBlock sedang bertambah baris secara in-place via AvaloniaEdit Document.Insert O(1)
+                // Case B: CodeBlock bertambah teks secara in-place via AvaloniaEdit Document.Insert O(1)
                 if (existing.Block.Kind == MdBlockKind.CodeBlock &&
                     block.Kind == MdBlockKind.CodeBlock &&
                     string.Equals(existing.Block.Language, block.Language, StringComparison.OrdinalIgnoreCase) &&
@@ -236,6 +369,18 @@ public sealed class MarkdownView : UserControl
                     existing.CodeState.HighlightInFlight = false;
 
                     existing.CodeEditor.SetCode(block.Text, autoScrollToEnd: IsStreaming);
+                    if (existing.CodeState.IsPreviewable)
+                    {
+                        if (!IsStreaming && !existing.CodeState.UserToggledView)
+                        {
+                            existing.CodeState.RefreshDiagramPreview?.Invoke();
+                            existing.CodeState.ApplyPreviewMode?.Invoke(true);
+                        }
+                        else if (existing.CodeState.IsPreviewMode)
+                        {
+                            existing.CodeState.RefreshDiagramPreview?.Invoke();
+                        }
+                    }
 
                     if (CodeSyntaxHighlighter.TryGetCachedHighlight(block.Text, block.Language, out var cached) &&
                         cached is { Count: > 0 })
@@ -254,7 +399,7 @@ public sealed class MarkdownView : UserControl
                     continue;
                 }
 
-                // Case C: Paragraph atau Heading sedang bertambah teks secara in-place
+                // Case C: Paragraph atau Heading diperbarui in-place (hanya mengubah Run terakhir yang tumbuh)
                 if (existing.Block.Kind == block.Kind &&
                     existing.Block.Level == block.Level &&
                     existing.InlineTextBlock is not null &&
@@ -262,95 +407,251 @@ public sealed class MarkdownView : UserControl
                 {
                     existing.Block = block;
                     var inlines = block.Inlines.Count > 0 ? block.Inlines : MarkdownParser.ParseInlines(block.Text);
-                    var baseSize = block.Kind == MdBlockKind.Heading
-                        ? block.Level switch
-                        {
-                            1 => 17.0,
-                            2 => 15.0,
-                            3 => 13.5,
-                            _ => 13.0
-                        }
-                        : 13.0;
+                    var resolvedSize = ResolveBlockFontSize(block, baseSize);
                     var baseWeight = block.Kind == MdBlockKind.Heading ? FontWeight.SemiBold : FontWeight.Normal;
                     var baseColorHex = block.Kind == MdBlockKind.Heading ? "#f3f4f6" : "#e5e7eb";
-                    PopulateInlines(existing.InlineTextBlock, inlines, mono, baseWeight, baseColorHex);
-                    existing.InlineTextBlock.FontSize = baseSize;
-                    existing.InlineTextBlock.LineHeight = baseSize * 1.55;
+                    UpdateInlinesInPlace(existing.InlineTextBlock, existing.LastInlines, inlines, mono, baseWeight, baseColorHex);
+                    existing.LastInlines = [.. inlines];
+                    existing.InlineTextBlock.FontSize = resolvedSize;
+                    existing.InlineTextBlock.LineHeight = resolvedSize * 1.55;
                     continue;
                 }
 
-                // Case D: struktur blok berubah pada indeks i
-                if (existing.CodeState is not null)
+                // Case D: BulletList / OrderedList diperbarui in-place per item tanpa menghancurkan item sebelumnya
+                if (existing.Block.Kind == block.Kind &&
+                    block.Kind is MdBlockKind.BulletList or MdBlockKind.OrderedList &&
+                    existing.ContainerPanel is not null &&
+                    existing.ListItems is not null)
                 {
-                    existing.CodeState.HighlightVersion++;
+                    existing.Block = block;
+                    ReconcileListInPlace(existing, block, mono, baseSize, detachCt, allowFade);
+                    continue;
                 }
-                var replacement = CreateRootBlock(block, mono, isLastRootBlock, detachCt);
-                _renderedBlocks[i] = replacement;
-                _root.Children[i] = replacement.Visual;
+
+                // Case E: Quote diperbarui in-place secara rekursif
+                if (existing.Block.Kind == MdBlockKind.Quote &&
+                    block.Kind == MdBlockKind.Quote &&
+                    existing.ContainerPanel is not null &&
+                    existing.ChildNodes is not null)
+                {
+                    existing.Block = block;
+                    var quoteChildren = GetNormalizedQuoteChildren(block);
+                    ReconcileBlockList(
+                        quoteChildren,
+                        existing.ContainerPanel,
+                        existing.ChildNodes,
+                        mono,
+                        Math.Max(11.5, baseSize - 0.5),
+                        detachCt,
+                        isRoot: false,
+                        allowFade: allowFade);
+                    continue;
+                }
+
+                // Case F: Table dengan jumlah baris & kolom sama diperbarui in-place per sel
+                if (existing.Block.Kind == MdBlockKind.Table &&
+                    block.Kind == MdBlockKind.Table &&
+                    existing.TableState is { } ts &&
+                    block.TableRows.Count == ts.RowCount &&
+                    (block.TableRows.Count == 0 ? 0 : block.TableRows.Max(r => r.Count)) == ts.ColCount)
+                {
+                    existing.Block = block;
+                    UpdateTableInPlace(ts, block, mono);
+                    continue;
+                }
+
+                // Fallback: jenis blok benar-benar berubah (mis. paragraf berubah menjadi heading/codeblock)
+                InvalidateCodeHighlightsRecursive(existing);
+                var replacement = CreateBlockNode(block, mono, baseSize, isLastRootBlock, detachCt);
+                renderedNodes[i] = replacement;
+                targetPanel.Children[i] = replacement.Visual;
             }
             else
             {
-                var created = CreateRootBlock(block, mono, isLastRootBlock, detachCt);
-                _renderedBlocks.Add(created);
-                _root.Children.Add(created.Visual);
+                var created = CreateBlockNode(block, mono, baseSize, isLastRootBlock, detachCt);
+                if (allowFade)
+                {
+                    ApplyStreamingFadeIn(created.Visual);
+                }
+                renderedNodes.Add(created);
+                targetPanel.Children.Add(created.Visual);
             }
         }
 
-        while (_renderedBlocks.Count > blocks.Count)
+        while (renderedNodes.Count > blocks.Count)
         {
-            var lastIdx = _renderedBlocks.Count - 1;
-            var removed = _renderedBlocks[lastIdx];
-            if (removed.CodeState is not null)
-            {
-                removed.CodeState.HighlightVersion++;
-            }
-            _renderedBlocks.RemoveAt(lastIdx);
-            _root.Children.RemoveAt(lastIdx);
+            var lastIdx = renderedNodes.Count - 1;
+            var removed = renderedNodes[lastIdx];
+            InvalidateCodeHighlightsRecursive(removed);
+            renderedNodes.RemoveAt(lastIdx);
+            targetPanel.Children.RemoveAt(lastIdx);
         }
+    }
+
+    private void ReconcileListInPlace(
+        RenderedBlockNode listNode,
+        MdBlock block,
+        FontFamily mono,
+        double baseSize,
+        CancellationToken detachCt,
+        bool allowFade)
+    {
+        var listPanel = listNode.ContainerPanel!;
+        var renderedItems = listNode.ListItems!;
+        var isOrdered = block.Kind == MdBlockKind.OrderedList;
+
+        for (var i = 0; i < block.ListItems.Count; i++)
+        {
+            var item = block.ListItems[i];
+            if (i < renderedItems.Count)
+            {
+                var existingItem = renderedItems[i];
+                if (ListItemEqual(existingItem.Item, item))
+                {
+                    continue;
+                }
+
+                existingItem.Item = item;
+                UpdateListMarker(existingItem.MarkerTextBlock, existingItem.RowVisual, item, isOrdered, baseSize);
+                ReconcileBlockList(
+                    item.Children,
+                    existingItem.ContentPanel,
+                    existingItem.ChildNodes,
+                    mono,
+                    baseSize,
+                    detachCt,
+                    isRoot: false,
+                    allowFade: allowFade);
+            }
+            else
+            {
+                var createdItem = CreateListItemNode(item, isOrdered, mono, baseSize, detachCt);
+                if (allowFade)
+                {
+                    ApplyStreamingFadeIn(createdItem.RowVisual);
+                }
+                renderedItems.Add(createdItem);
+                listPanel.Children.Add(createdItem.RowVisual);
+            }
+        }
+
+        while (renderedItems.Count > block.ListItems.Count)
+        {
+            var lastIdx = renderedItems.Count - 1;
+            var removed = renderedItems[lastIdx];
+            foreach (var c in removed.ChildNodes) InvalidateCodeHighlightsRecursive(c);
+            renderedItems.RemoveAt(lastIdx);
+            listPanel.Children.RemoveAt(lastIdx);
+        }
+    }
+
+    private static void ApplyStreamingFadeIn(Control visual)
+    {
+        visual.Opacity = 0.2;
+        visual.Transitions =
+        [
+            new DoubleTransition
+            {
+                Property = Visual.OpacityProperty,
+                Duration = TimeSpan.FromMilliseconds(140),
+                Easing = new CubicEaseOut()
+            }
+        ];
+        Dispatcher.UIThread.Post(() => visual.Opacity = 1.0, DispatcherPriority.Render);
+    }
+
+    private static double ResolveBlockFontSize(MdBlock block, double baseSize)
+    {
+        if (block.Kind != MdBlockKind.Heading) return baseSize;
+        return block.Level switch
+        {
+            1 => 17.0,
+            2 => 15.0,
+            3 => 13.5,
+            _ => baseSize
+        };
+    }
+
+    private static List<MdBlock> GetNormalizedQuoteChildren(MdBlock block)
+    {
+        if (block.QuoteChildren.Count > 0)
+        {
+            return block.QuoteChildren;
+        }
+        return
+        [
+            new MdBlock
+            {
+                Kind = MdBlockKind.Paragraph,
+                Text = block.Text,
+                Inlines = MarkdownParser.ParseInlines(block.Text)
+            }
+        ];
     }
 
     private static IBrush BrushHex(string hex) => CodeSyntaxHighlighter.GetCachedBrush(hex, Brushes.LightGray);
 
-    private RenderedRootBlock CreateRootBlock(MdBlock block, FontFamily mono, bool isLastRootBlock, CancellationToken detachCt)
+    private RenderedBlockNode CreateBlockNode(MdBlock block, FontFamily mono, double baseSize, bool isLastRootBlock, CancellationToken detachCt)
     {
         switch (block.Kind)
         {
             case MdBlockKind.Heading:
             {
-                var headingSize = block.Level switch
-                {
-                    1 => 17.0,
-                    2 => 15.0,
-                    3 => 13.5,
-                    _ => 13.0
-                };
+                var headingSize = ResolveBlockFontSize(block, baseSize);
                 var inlines = block.Inlines.Count > 0 ? block.Inlines : MarkdownParser.ParseInlines(block.Text);
                 var headingControl = CreateInlineText(inlines, mono, headingSize, FontWeight.SemiBold, "#f3f4f6");
                 headingControl.Margin = new Thickness(0, block.Level <= 2 ? 4 : 2, 0, 0);
-                return new RenderedRootBlock
+                return new RenderedBlockNode
                 {
                     Block = block,
                     Visual = headingControl,
-                    InlineTextBlock = headingControl
+                    InlineTextBlock = headingControl,
+                    LastInlines = [.. inlines]
                 };
             }
 
             case MdBlockKind.Paragraph:
             {
                 var inlines = block.Inlines.Count > 0 ? block.Inlines : MarkdownParser.ParseInlines(block.Text);
-                var paraControl = CreateInlineText(inlines, mono, 13.0, FontWeight.Normal, "#e5e7eb");
-                return new RenderedRootBlock
+                var paraControl = CreateInlineText(inlines, mono, baseSize, FontWeight.Normal, "#e5e7eb");
+                return new RenderedBlockNode
                 {
                     Block = block,
                     Visual = paraControl,
-                    InlineTextBlock = paraControl
+                    InlineTextBlock = paraControl,
+                    LastInlines = [.. inlines]
                 };
             }
 
             case MdBlockKind.Quote:
             {
-                var quoteControl = CreateQuote(block, mono, 13.0, detachCt);
-                return new RenderedRootBlock { Block = block, Visual = quoteControl };
+                var quotePanel = new StackPanel { Spacing = 6 };
+                var childNodes = new List<RenderedBlockNode>();
+                var quoteChildren = GetNormalizedQuoteChildren(block);
+                var quoteSize = Math.Max(11.5, baseSize - 0.5);
+                foreach (var child in quoteChildren)
+                {
+                    var node = CreateBlockNode(child, mono, quoteSize, isLastRootBlock: false, detachCt);
+                    childNodes.Add(node);
+                    quotePanel.Children.Add(node.Visual);
+                }
+
+                var border = new Border
+                {
+                    BorderBrush = BrushHex("#3f3f4d"),
+                    BorderThickness = new Thickness(3, 0, 0, 0),
+                    Background = BrushHex("#111115"),
+                    CornerRadius = new CornerRadius(0, 6, 6, 0),
+                    Padding = new Thickness(12, 8),
+                    Child = quotePanel
+                };
+                return new RenderedBlockNode
+                {
+                    Block = block,
+                    Visual = border,
+                    ContainerPanel = quotePanel,
+                    ChildNodes = childNodes
+                };
             }
 
             case MdBlockKind.Rule:
@@ -361,20 +662,34 @@ public sealed class MarkdownView : UserControl
                     Background = BrushHex("#24242a"),
                     Margin = new Thickness(0, 4)
                 };
-                return new RenderedRootBlock { Block = block, Visual = rule };
+                return new RenderedBlockNode { Block = block, Visual = rule };
             }
 
             case MdBlockKind.BulletList:
             case MdBlockKind.OrderedList:
             {
-                var list = CreateList(block, mono, 13.0, detachCt);
-                return new RenderedRootBlock { Block = block, Visual = list };
+                var listPanel = new StackPanel { Spacing = 5, Margin = new Thickness(6, 0, 0, 0) };
+                var isOrdered = block.Kind == MdBlockKind.OrderedList;
+                var items = new List<RenderedListItemNode>(block.ListItems.Count);
+                foreach (var item in block.ListItems)
+                {
+                    var itemNode = CreateListItemNode(item, isOrdered, mono, baseSize, detachCt);
+                    items.Add(itemNode);
+                    listPanel.Children.Add(itemNode.RowVisual);
+                }
+                return new RenderedBlockNode
+                {
+                    Block = block,
+                    Visual = listPanel,
+                    ContainerPanel = listPanel,
+                    ListItems = items
+                };
             }
 
             case MdBlockKind.CodeBlock:
             {
                 var (border, codeEditor, state) = CreateCodeBlock(block, mono);
-                var entry = new RenderedRootBlock
+                var entry = new RenderedBlockNode
                 {
                     Block = block,
                     Visual = border,
@@ -388,162 +703,93 @@ public sealed class MarkdownView : UserControl
             case MdBlockKind.Table:
             default:
             {
-                var table = CreateTable(block, mono);
-                return new RenderedRootBlock { Block = block, Visual = table };
+                var (tableVisual, tableState) = CreateTable(block, mono);
+                return new RenderedBlockNode
+                {
+                    Block = block,
+                    Visual = tableVisual,
+                    TableState = tableState
+                };
             }
         }
     }
 
-    private Border CreateQuote(MdBlock block, FontFamily mono, double baseSize, CancellationToken detachCt)
-    {
-        var quotePanel = new StackPanel { Spacing = 6 };
-        if (block.QuoteChildren.Count > 0)
-        {
-            RenderBlocks(block.QuoteChildren, quotePanel, mono, Math.Max(11.5, baseSize - 0.5), detachCt);
-        }
-        else
-        {
-            quotePanel.Children.Add(CreateInlineText(MarkdownParser.ParseInlines(block.Text), mono, Math.Max(11.5, baseSize - 0.5), FontWeight.Normal, "#a1a1aa"));
-        }
-
-        return new Border
-        {
-            BorderBrush = BrushHex("#3f3f4d"),
-            BorderThickness = new Thickness(3, 0, 0, 0),
-            Background = BrushHex("#111115"),
-            CornerRadius = new CornerRadius(0, 6, 6, 0),
-            Padding = new Thickness(12, 8),
-            Child = quotePanel
-        };
-    }
-
-    private void RenderBlocks(
-        IReadOnlyList<MdBlock> blocks,
-        StackPanel target,
+    private RenderedListItemNode CreateListItemNode(
+        MdListItem item,
+        bool isOrdered,
         FontFamily mono,
         double baseSize,
         CancellationToken detachCt)
     {
-        for (var i = 0; i < blocks.Count; i++)
+        var markerWidth = isOrdered ? Math.Max(24, item.Marker.Length * 8 + 8) : 18;
+        var row = new Grid
         {
-            var block = blocks[i];
-            switch (block.Kind)
+            ColumnDefinitions =
             {
-                case MdBlockKind.Heading:
-                {
-                    var headingSize = block.Level switch
-                    {
-                        1 => 17.0,
-                        2 => 15.0,
-                        3 => 13.5,
-                        _ => baseSize
-                    };
-                    var inlines = block.Inlines.Count > 0 ? block.Inlines : MarkdownParser.ParseInlines(block.Text);
-                    var headingControl = CreateInlineText(inlines, mono, headingSize, FontWeight.SemiBold, "#f3f4f6");
-                    headingControl.Margin = new Thickness(0, block.Level <= 2 ? 4 : 2, 0, 0);
-                    target.Children.Add(headingControl);
-                    break;
-                }
-
-                case MdBlockKind.Paragraph:
-                {
-                    var inlines = block.Inlines.Count > 0 ? block.Inlines : MarkdownParser.ParseInlines(block.Text);
-                    target.Children.Add(CreateInlineText(inlines, mono, baseSize, FontWeight.Normal, "#e5e7eb"));
-                    break;
-                }
-
-                case MdBlockKind.Quote:
-                    target.Children.Add(CreateQuote(block, mono, baseSize, detachCt));
-                    break;
-
-                case MdBlockKind.Rule:
-                    target.Children.Add(new Border
-                    {
-                        Height = 1,
-                        Background = BrushHex("#24242a"),
-                        Margin = new Thickness(0, 4)
-                    });
-                    break;
-
-                case MdBlockKind.BulletList:
-                case MdBlockKind.OrderedList:
-                    target.Children.Add(CreateList(block, mono, baseSize, detachCt));
-                    break;
-
-                case MdBlockKind.CodeBlock:
-                {
-                    var (border, codeEditor, state) = CreateCodeBlock(block, mono);
-                    var entry = new RenderedRootBlock
-                    {
-                        Block = block,
-                        Visual = border,
-                        CodeEditor = codeEditor,
-                        CodeState = state
-                    };
-                    TryHighlightCodeBlock(entry, block.Language, detachCt, isLastRootBlock: false);
-                    target.Children.Add(border);
-                    break;
-                }
-
-                case MdBlockKind.Table:
-                    target.Children.Add(CreateTable(block, mono));
-                    break;
+                new ColumnDefinition(markerWidth, GridUnitType.Pixel),
+                new ColumnDefinition(1, GridUnitType.Star)
             }
+        };
+
+        var markerTb = new TextBlock
+        {
+            FontFamily = mono,
+            Margin = new Thickness(0, 1, 0, 0)
+        };
+        UpdateListMarker(markerTb, row, item, isOrdered, baseSize);
+        row.Children.Add(markerTb);
+
+        var contentPanel = new StackPanel { Spacing = 5 };
+        Grid.SetColumn(contentPanel, 1);
+        row.Children.Add(contentPanel);
+
+        var node = new RenderedListItemNode
+        {
+            Item = item,
+            RowVisual = row,
+            MarkerTextBlock = markerTb,
+            ContentPanel = contentPanel
+        };
+
+        foreach (var child in item.Children)
+        {
+            var childNode = CreateBlockNode(child, mono, baseSize, isLastRootBlock: false, detachCt);
+            node.ChildNodes.Add(childNode);
+            contentPanel.Children.Add(childNode.Visual);
         }
+
+        return node;
     }
 
-    private StackPanel CreateList(MdBlock block, FontFamily mono, double baseSize, CancellationToken detachCt)
+    private static void UpdateListMarker(TextBlock markerTb, Grid row, MdListItem item, bool isOrdered, double baseSize)
     {
-        var listPanel = new StackPanel { Spacing = 5, Margin = new Thickness(6, 0, 0, 0) };
-        var isOrdered = block.Kind == MdBlockKind.OrderedList;
-
-        foreach (var item in block.ListItems)
+        var markerWidth = isOrdered ? Math.Max(24, item.Marker.Length * 8 + 8) : 18;
+        if (row.ColumnDefinitions.Count > 0)
         {
-            var markerWidth = isOrdered ? Math.Max(24, item.Marker.Length * 8 + 8) : 18;
-            var row = new Grid
-            {
-                ColumnDefinitions =
-                {
-                    new ColumnDefinition(markerWidth, GridUnitType.Pixel),
-                    new ColumnDefinition(1, GridUnitType.Star)
-                }
-            };
-
-            string markerText;
-            string markerColor;
-            if (item.IsTaskChecked.HasValue)
-            {
-                markerText = item.IsTaskChecked.Value ? "✓" : "☐";
-                markerColor = item.IsTaskChecked.Value ? "#34d399" : "#71717a";
-            }
-            else
-            {
-                markerText = item.Marker;
-                markerColor = "#71717a";
-            }
-
-            row.Children.Add(new TextBlock
-            {
-                Text = markerText,
-                Foreground = BrushHex(markerColor),
-                FontFamily = mono,
-                FontSize = isOrdered ? Math.Max(11.5, baseSize - 0.5) : baseSize,
-                FontWeight = item.IsTaskChecked == true ? FontWeight.Bold : FontWeight.Normal,
-                Margin = new Thickness(0, 1, 0, 0)
-            });
-
-            var contentPanel = new StackPanel { Spacing = 5 };
-            RenderBlocks(item.Children, contentPanel, mono, baseSize, detachCt);
-            Grid.SetColumn(contentPanel, 1);
-            row.Children.Add(contentPanel);
-            listPanel.Children.Add(row);
+            row.ColumnDefinitions[0].Width = new GridLength(markerWidth, GridUnitType.Pixel);
         }
 
-        return listPanel;
+        string markerText;
+        string markerColor;
+        if (item.IsTaskChecked.HasValue)
+        {
+            markerText = item.IsTaskChecked.Value ? "✓" : "☐";
+            markerColor = item.IsTaskChecked.Value ? "#34d399" : "#71717a";
+        }
+        else
+        {
+            markerText = item.Marker;
+            markerColor = "#71717a";
+        }
+
+        markerTb.Text = markerText;
+        markerTb.Foreground = BrushHex(markerColor);
+        markerTb.FontSize = isOrdered ? Math.Max(11.5, baseSize - 0.5) : baseSize;
+        markerTb.FontWeight = item.IsTaskChecked == true ? FontWeight.Bold : FontWeight.Normal;
     }
 
     private static SelectableTextBlock CreateInlineText(
-        IEnumerable<MdInline> parts,
+        IReadOnlyList<MdInline> parts,
         FontFamily mono,
         double size,
         FontWeight baseWeight,
@@ -559,18 +805,77 @@ public sealed class MarkdownView : UserControl
             LineHeight = size * 1.55
         };
 
-        PopulateInlines(tb, parts, mono, baseWeight, baseColorHex);
+        UpdateInlinesInPlace(tb, previousParts: null, parts, mono, baseWeight, baseColorHex);
         return tb;
     }
 
-    private static void PopulateInlines(
+    private static void UpdateInlinesInPlace(
         SelectableTextBlock tb,
-        IEnumerable<MdInline> parts,
+        IReadOnlyList<MdInline>? previousParts,
+        IReadOnlyList<MdInline> nextParts,
         FontFamily mono,
         FontWeight baseWeight,
         string baseColorHex)
     {
         var baseColor = BrushHex(baseColorHex);
+        tb.Foreground = baseColor;
+        tb.FontWeight = baseWeight;
+        var inlines = tb.Inlines ??= [];
+
+        // Jalur cepat saat streaming: bila seluruh inline sebelumnya identik dan hanya teks Run terakhir yang bertambah, ubah properti Text in-place
+        if (previousParts is not null &&
+            previousParts.Count == nextParts.Count &&
+            inlines.Count == nextParts.Count &&
+            nextParts.Count > 0)
+        {
+            var lastIdx = nextParts.Count - 1;
+            var prefixMatches = true;
+            for (var i = 0; i < lastIdx; i++)
+            {
+                if (!InlineEqual(previousParts[i], nextParts[i]))
+                {
+                    prefixMatches = false;
+                    break;
+                }
+            }
+
+            if (prefixMatches &&
+                InlineStyleEqual(previousParts[lastIdx], nextParts[lastIdx]) &&
+                nextParts[lastIdx].Kind == MdInlineKind.Text &&
+                inlines[lastIdx] is Run lastRun)
+            {
+                var formatted = FormatInlineText(nextParts[lastIdx]);
+                if (!string.Equals(lastRun.Text, formatted, StringComparison.Ordinal))
+                {
+                    lastRun.Text = formatted;
+                }
+                return;
+            }
+        }
+
+        // Jalur inkremental umum: pertahankan prefiks inline yang tidak berubah, hanya perbarui bagian ekornya
+        var commonPrefix = 0;
+        if (previousParts is not null && inlines.Count == previousParts.Count)
+        {
+            var limit = Math.Min(previousParts.Count, nextParts.Count);
+            while (commonPrefix < limit && InlineEqual(previousParts[commonPrefix], nextParts[commonPrefix]))
+            {
+                commonPrefix++;
+            }
+        }
+
+        if (commonPrefix == 0)
+        {
+            inlines.Clear();
+        }
+        else
+        {
+            while (inlines.Count > commonPrefix)
+            {
+                inlines.RemoveAt(inlines.Count - 1);
+            }
+        }
+
         var boldColor = BrushHex("#f3f4f6");
         var codeBg = BrushHex("#16161e");
         var codeFg = BrushHex("#93c5fd");
@@ -578,21 +883,16 @@ public sealed class MarkdownView : UserControl
         var fileFg = BrushHex("#7dd3fc");
         var linkFg = BrushHex("#60a5fa");
 
-        tb.Foreground = baseColor;
-        tb.FontWeight = baseWeight;
-        var inlines = tb.Inlines ??= [];
-        inlines.Clear();
-
-        foreach (var part in parts)
+        for (var i = commonPrefix; i < nextParts.Count; i++)
         {
+            var part = nextParts[i];
             if (part.Kind == MdInlineKind.LineBreak)
             {
                 inlines.Add(new LineBreak());
                 continue;
             }
 
-            var displayText = part.IsCode || part.IsFileRef ? $"\u2009{part.Text}\u2009" : part.Text;
-            var run = new Run(displayText)
+            var run = new Run(FormatInlineText(part))
             {
                 FontFamily = mono,
                 FontWeight = part.IsBold ? FontWeight.Bold : (part.IsFileRef ? FontWeight.Medium : baseWeight),
@@ -630,9 +930,19 @@ public sealed class MarkdownView : UserControl
         }
     }
 
+    private static string FormatInlineText(MdInline part)
+        => part.IsCode || part.IsFileRef ? $"\u2009{part.Text}\u2009" : part.Text;
+
     private (Border Visual, CodeBlockEditorControl CodeEditor, CodeBlockState State) CreateCodeBlock(MdBlock block, FontFamily mono)
     {
-        var state = new CodeBlockState { LatestCodeText = block.Text };
+        var isPreviewable = DiagramSvgRenderer.IsPreviewableLanguage(block.Language, block.Text);
+        var state = new CodeBlockState
+        {
+            LatestCodeText = block.Text,
+            Language = block.Language ?? string.Empty,
+            IsPreviewable = isPreviewable
+        };
+
         var copyText = new TextBlock { Text = "Copy", FontFamily = mono, FontSize = 11, Foreground = BrushHex("#9a9aa6") };
         var copyBtn = new Button
         {
@@ -668,12 +978,157 @@ public sealed class MarkdownView : UserControl
             }
         };
 
+        var rightActions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6
+        };
+
+        var codeEditor = new CodeBlockEditorControl(mono);
+        codeEditor.SetCode(block.Text, autoScrollToEnd: IsStreaming);
+
+        Control bodyControl = codeEditor;
+
+        if (isPreviewable)
+        {
+            var diagramControl = new SvgDiagramPreviewControl
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch
+            };
+            var previewErrorText = new TextBlock
+            {
+                FontFamily = mono,
+                FontSize = 11,
+                Foreground = BrushHex("#f87171"),
+                TextWrapping = TextWrapping.Wrap,
+                IsVisible = false,
+                Margin = new Thickness(12, 10)
+            };
+            var previewContainer = new Border
+            {
+                Background = BrushHex("#09090d"),
+                Padding = new Thickness(10),
+                IsVisible = false,
+                Child = new StackPanel
+                {
+                    Children = { diagramControl, previewErrorText }
+                }
+            };
+
+            var toggleText = new TextBlock { Text = "Preview", FontFamily = mono, FontSize = 11, Foreground = BrushHex("#60a5fa") };
+            var toggleIcon = new SvgIcon { IconName = "eye", Width = 12, Height = 12, Foreground = BrushHex("#60a5fa") };
+            var toggleBtn = new Button
+            {
+                Padding = new Thickness(8, 3),
+                CornerRadius = new CornerRadius(6),
+                Content = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 5,
+                    Children = { toggleIcon, toggleText }
+                }
+            };
+
+            var copySvgText = new TextBlock { Text = "SVG", FontFamily = mono, FontSize = 11, Foreground = BrushHex("#9a9aa6") };
+            var copySvgBtn = new Button
+            {
+                Padding = new Thickness(8, 3),
+                CornerRadius = new CornerRadius(6),
+                Content = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 5,
+                    Children =
+                    {
+                        new SvgIcon { IconName = "code", Width = 12, Height = 12, Foreground = BrushHex("#9a9aa6") },
+                        copySvgText
+                    }
+                }
+            };
+
+            void RefreshPreview()
+            {
+                if (DiagramSvgRenderer.TryRenderToSvg(state.Language, state.LatestCodeText, out var svg, out var err))
+                {
+                    state.LastRenderedSvg = svg;
+                    diagramControl.SvgMarkup = svg;
+                    diagramControl.IsVisible = true;
+                    previewErrorText.IsVisible = false;
+                }
+                else
+                {
+                    state.LastRenderedSvg = string.Empty;
+                    diagramControl.IsVisible = false;
+                    previewErrorText.Text = err ?? "Unable to render diagram preview.";
+                    previewErrorText.IsVisible = true;
+                }
+            }
+
+            void SetPreviewMode(bool showPreview)
+            {
+                state.IsPreviewMode = showPreview;
+                if (showPreview)
+                {
+                    RefreshPreview();
+                }
+                previewContainer.IsVisible = showPreview;
+                codeEditor.IsVisible = !showPreview;
+                toggleText.Text = showPreview ? "Code" : "Preview";
+                toggleIcon.IconName = showPreview ? "code" : "eye";
+            }
+
+            state.RefreshDiagramPreview = RefreshPreview;
+            state.ApplyPreviewMode = SetPreviewMode;
+
+            toggleBtn.Click += (_, _) =>
+            {
+                state.UserToggledView = true;
+                SetPreviewMode(!state.IsPreviewMode);
+            };
+
+            copySvgBtn.Click += async (_, _) =>
+            {
+                try
+                {
+                    if (string.IsNullOrWhiteSpace(state.LastRenderedSvg))
+                    {
+                        RefreshPreview();
+                    }
+                    var top = TopLevel.GetTopLevel(this);
+                    if (top?.Clipboard is not null && !string.IsNullOrWhiteSpace(state.LastRenderedSvg))
+                    {
+                        await top.Clipboard.SetTextAsync(state.LastRenderedSvg);
+                        copySvgText.Text = "Copied";
+                        await Task.Delay(1400);
+                        copySvgText.Text = "SVG";
+                    }
+                }
+                catch { }
+            };
+
+            rightActions.Children.Add(toggleBtn);
+            rightActions.Children.Add(copySvgBtn);
+
+            bodyControl = new Grid
+            {
+                Children = { codeEditor, previewContainer }
+            };
+
+            // Jika tidak sedang streaming, tampilkan pratinjau diagram/SVG langsung
+            if (!IsStreaming)
+            {
+                SetPreviewMode(true);
+            }
+        }
+
+        rightActions.Children.Add(copyBtn);
+
         var header = new DockPanel
         {
             Margin = new Thickness(12, 6, 8, 6),
-            Children = { copyBtn }
+            Children = { rightActions }
         };
-        DockPanel.SetDock(copyBtn, Dock.Right);
+        DockPanel.SetDock(rightActions, Dock.Right);
         header.Children.Add(new TextBlock
         {
             Text = string.IsNullOrWhiteSpace(block.Language) ? "code" : block.Language,
@@ -682,9 +1137,6 @@ public sealed class MarkdownView : UserControl
             Foreground = BrushHex("#71717a"),
             VerticalAlignment = VerticalAlignment.Center
         });
-
-        var codeEditor = new CodeBlockEditorControl(mono);
-        codeEditor.SetCode(block.Text, autoScrollToEnd: IsStreaming);
 
         var border = new Border
         {
@@ -700,7 +1152,7 @@ public sealed class MarkdownView : UserControl
                 {
                     header,
                     new Border { Height = 1, Background = BrushHex("#1f1f26") },
-                    codeEditor
+                    bodyControl
                 }
             }
         };
@@ -708,7 +1160,7 @@ public sealed class MarkdownView : UserControl
         return (border, codeEditor, state);
     }
 
-    private void TryHighlightCodeBlock(RenderedRootBlock entry, string language, CancellationToken detachCt, bool isLastRootBlock)
+    private void TryHighlightCodeBlock(RenderedBlockNode entry, string language, CancellationToken detachCt, bool isLastRootBlock)
     {
         if (entry.CodeEditor is null || entry.CodeState is null) return;
         var codeText = entry.CodeState.LatestCodeText;
@@ -734,7 +1186,7 @@ public sealed class MarkdownView : UserControl
     }
 
     private async Task HighlightCodeBlockAsync(
-        RenderedRootBlock entry,
+        RenderedBlockNode entry,
         string codeText,
         string language,
         int expectedHighlightVersion,
@@ -785,9 +1237,12 @@ public sealed class MarkdownView : UserControl
         }
     }
 
-    private static Border CreateTable(MdBlock block, FontFamily mono)
+    private static (Border Visual, RenderedTableState State) CreateTable(MdBlock block, FontFamily mono)
     {
-        if (block.TableRows.Count == 0) return new Border();
+        if (block.TableRows.Count == 0)
+        {
+            return (new Border(), new RenderedTableState { RowCount = 0, ColCount = 0 });
+        }
 
         var grid = new Grid();
         var cols = block.TableRows.Max(r => r.Count);
@@ -812,11 +1267,15 @@ public sealed class MarkdownView : UserControl
         var borderBrush = BrushHex("#24242a");
         var headerBg = BrushHex("#16161b");
         var rowBg = BrushHex("#0e0e11");
+        var state = new RenderedTableState { RowCount = block.TableRows.Count, ColCount = cols };
 
         for (var r = 0; r < block.TableRows.Count; r++)
         {
             grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
             var isHeader = r == 0;
+            var rowBlocks = new List<SelectableTextBlock>(cols);
+            var rowInlines = new List<List<MdInline>>(cols);
+
             for (var c = 0; c < cols; c++)
             {
                 var hasPreparsed = r < block.TableCellInlines.Count && c < block.TableCellInlines[r].Count;
@@ -824,18 +1283,25 @@ public sealed class MarkdownView : UserControl
                     ? block.TableCellInlines[r][c]
                     : MarkdownParser.ParseInlines(c < block.TableRows[r].Count ? block.TableRows[r][c] : string.Empty);
 
+                var tb = CreateInlineText(cellInlines, mono, 12, isHeader ? FontWeight.SemiBold : FontWeight.Normal, isHeader ? "#f3f4f6" : "#d4d4d8");
+                rowBlocks.Add(tb);
+                rowInlines.Add([.. cellInlines]);
+
                 var cell = new Border
                 {
                     Background = isHeader ? headerBg : rowBg,
                     BorderBrush = borderBrush,
                     BorderThickness = new Thickness(0, 0, c < cols - 1 ? 1 : 0, r < block.TableRows.Count - 1 ? 1 : 0),
                     Padding = new Thickness(10, 6),
-                    Child = CreateInlineText(cellInlines, mono, 12, isHeader ? FontWeight.SemiBold : FontWeight.Normal, isHeader ? "#f3f4f6" : "#d4d4d8")
+                    Child = tb
                 };
                 Grid.SetRow(cell, r);
                 Grid.SetColumn(cell, c);
                 grid.Children.Add(cell);
             }
+
+            state.CellBlocks.Add(rowBlocks);
+            state.CellInlines.Add(rowInlines);
         }
 
         var scroller = new ScrollViewer
@@ -846,7 +1312,7 @@ public sealed class MarkdownView : UserControl
             Content = grid
         };
 
-        return new Border
+        var border = new Border
         {
             BorderBrush = borderBrush,
             BorderThickness = new Thickness(1),
@@ -854,6 +1320,35 @@ public sealed class MarkdownView : UserControl
             ClipToBounds = true,
             Child = scroller
         };
+
+        return (border, state);
+    }
+
+    private static void UpdateTableInPlace(RenderedTableState state, MdBlock block, FontFamily mono)
+    {
+        for (var r = 0; r < state.RowCount; r++)
+        {
+            var isHeader = r == 0;
+            for (var c = 0; c < state.ColCount; c++)
+            {
+                var hasPreparsed = r < block.TableCellInlines.Count && c < block.TableCellInlines[r].Count;
+                var nextInlines = hasPreparsed
+                    ? block.TableCellInlines[r][c]
+                    : MarkdownParser.ParseInlines(c < block.TableRows[r].Count ? block.TableRows[r][c] : string.Empty);
+
+                var prevInlines = state.CellInlines[r][c];
+                if (InlinesEqual(prevInlines, nextInlines)) continue;
+
+                UpdateInlinesInPlace(
+                    state.CellBlocks[r][c],
+                    prevInlines,
+                    nextInlines,
+                    mono,
+                    isHeader ? FontWeight.SemiBold : FontWeight.Normal,
+                    isHeader ? "#f3f4f6" : "#d4d4d8");
+                state.CellInlines[r][c] = [.. nextInlines];
+            }
+        }
     }
 
     private static bool BlocksEqual(MdBlock a, MdBlock b)
@@ -880,40 +1375,40 @@ public sealed class MarkdownView : UserControl
         return true;
     }
 
+    private static bool ListItemEqual(MdListItem a, MdListItem b)
+        => a.IsTaskChecked == b.IsTaskChecked &&
+           string.Equals(a.Marker, b.Marker, StringComparison.Ordinal) &&
+           BlockListsEqual(a.Children, b.Children);
+
     private static bool ListItemsEqual(List<MdListItem> a, List<MdListItem> b)
     {
         if (a.Count != b.Count) return false;
         for (var i = 0; i < a.Count; i++)
         {
-            if (a[i].IsTaskChecked != b[i].IsTaskChecked ||
-                !string.Equals(a[i].Marker, b[i].Marker, StringComparison.Ordinal) ||
-                !BlockListsEqual(a[i].Children, b[i].Children))
-            {
-                return false;
-            }
+            if (!ListItemEqual(a[i], b[i])) return false;
         }
         return true;
     }
+
+    private static bool InlineStyleEqual(MdInline x, MdInline y)
+        => x.Kind == y.Kind &&
+           x.IsBold == y.IsBold &&
+           x.IsItalic == y.IsItalic &&
+           x.IsStrikethrough == y.IsStrikethrough &&
+           x.IsCode == y.IsCode &&
+           x.IsLink == y.IsLink &&
+           x.IsFileRef == y.IsFileRef &&
+           string.Equals(x.Target, y.Target, StringComparison.Ordinal);
+
+    private static bool InlineEqual(MdInline x, MdInline y)
+        => InlineStyleEqual(x, y) && string.Equals(x.Text, y.Text, StringComparison.Ordinal);
 
     private static bool InlinesEqual(List<MdInline> a, List<MdInline> b)
     {
         if (a.Count != b.Count) return false;
         for (var i = 0; i < a.Count; i++)
         {
-            var x = a[i];
-            var y = b[i];
-            if (x.Kind != y.Kind ||
-                x.IsBold != y.IsBold ||
-                x.IsItalic != y.IsItalic ||
-                x.IsStrikethrough != y.IsStrikethrough ||
-                x.IsCode != y.IsCode ||
-                x.IsLink != y.IsLink ||
-                x.IsFileRef != y.IsFileRef ||
-                !string.Equals(x.Text, y.Text, StringComparison.Ordinal) ||
-                !string.Equals(x.Target, y.Target, StringComparison.Ordinal))
-            {
-                return false;
-            }
+            if (!InlineEqual(a[i], b[i])) return false;
         }
         return true;
     }

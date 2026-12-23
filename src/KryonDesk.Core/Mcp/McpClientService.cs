@@ -248,11 +248,20 @@ public sealed class McpClientService
         {
             var name = item?["name"]?.GetValue<string>();
             if (string.IsNullOrWhiteSpace(name)) continue;
+            var annotations = item?["annotations"];
+            bool? readOnlyHint = annotations?["readOnlyHint"] is JsonNode ro && ro.GetValueKind() is System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False
+                ? ro.GetValue<bool>()
+                : null;
+            bool? destructiveHint = annotations?["destructiveHint"] is JsonNode dest && dest.GetValueKind() is System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False
+                ? dest.GetValue<bool>()
+                : null;
             list.Add(new McpToolDefinition
             {
                 Name = name,
                 Description = item?["description"]?.GetValue<string>() ?? string.Empty,
-                InputSchemaJson = item?["inputSchema"]?.ToJsonString() ?? "{\"type\":\"object\",\"properties\":{}}"
+                InputSchemaJson = item?["inputSchema"]?.ToJsonString() ?? "{\"type\":\"object\",\"properties\":{}}",
+                ReadOnlyHint = readOnlyHint,
+                DestructiveHint = destructiveHint
             });
         }
         return list;

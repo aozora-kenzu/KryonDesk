@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using KryonDesk.Core.Agy;
+using KryonDesk.Core.Connectors;
 using KryonDesk.Core.Copilot;
 using KryonDesk.Core.Mcp;
 using KryonDesk.Core.Models;
@@ -37,7 +38,9 @@ public sealed class AgentRunContext
     public SshHostConfig? SshHost { get; set; }
     public PermissionMode PermissionMode { get; set; } = PermissionMode.RequestReview;
     public List<McpPluginConfig> EnabledPlugins { get; set; } = [];
+    public List<ConnectorConfig> EnabledConnectors { get; set; } = [];
     public string SystemPromptOverride { get; set; } = string.Empty;
+    public string ProjectContextPrompt { get; set; } = string.Empty;
     public int MaxSteps { get; set; } = 15;
     public string? AccountId { get; set; }
     public HashSet<string> SessionApprovedTools { get; set; } = new(StringComparer.OrdinalIgnoreCase);
@@ -58,6 +61,7 @@ public sealed class AgentOrchestrator
     private readonly AppLogService _log;
     private readonly CopilotAcpClient? _copilotAcp;
     private readonly AgyAcpClient? _agyAcp;
+    private readonly ConnectorManagerService? _connectorManager;
 
     public AgentOrchestrator(
         ProviderRouter router,
@@ -65,7 +69,8 @@ public sealed class AgentOrchestrator
         McpClientService mcpClient,
         AppLogService log,
         CopilotAcpClient? copilotAcp = null,
-        AgyAcpClient? agyAcp = null)
+        AgyAcpClient? agyAcp = null,
+        ConnectorManagerService? connectorManager = null)
     {
         _router = router;
         _workspaceTools = workspaceTools;
@@ -73,6 +78,7 @@ public sealed class AgentOrchestrator
         _log = log;
         _copilotAcp = copilotAcp;
         _agyAcp = agyAcp;
+        _connectorManager = connectorManager;
     }
 
     public async Task<ChatMessage> RunTurnAsync(AgentRunContext ctx, CancellationToken cancellationToken = default)
@@ -116,6 +122,7 @@ public sealed class AgentOrchestrator
         };
 
         var mcpToolMap = new Dictionary<string, (McpPluginConfig Plugin, McpToolDefinition Tool)>(StringComparer.OrdinalIgnoreCase);
+        var connectorToolMap = new Dictionary<string, ExposedConnectorTool>(StringComparer.OrdinalIgnoreCase);
         var specs = new List<AiToolSpec>();
 
         var isChatOnly = ctx.WorkspaceMode == WorkspaceMode.ChatOnly;
@@ -132,6 +139,12 @@ public sealed class AgentOrchestrator
             {
                 foreach (var tool in plugin.DiscoveredTools)
                 {
+                    var perm = ConnectorPolicyEvaluator.GetEffectivePermission(plugin, tool);
+                    if (!ConnectorPolicyEvaluator.ShouldExposeTool(perm))
+                    {
+                        continue;
+                    }
+
                     var safeName = $"mcp__{Sanitize(plugin.Name)}__{Sanitize(tool.Name)}";
                     mcpToolMap[safeName] = (plugin, tool);
                     specs.Add(new AiToolSpec
@@ -144,10 +157,26 @@ public sealed class AgentOrchestrator
                     });
                 }
             }
+
+            if (_connectorManager is not null && ctx.EnabledConnectors.Count > 0)
+            {
+                foreach (var connTool in _connectorManager.GetExposedTools(ctx.EnabledConnectors))
+                {
+                    connectorToolMap[connTool.FullToolName] = connTool;
+                    specs.Add(new AiToolSpec
+                    {
+                        Name = connTool.FullToolName,
+                        Description = $"[{connTool.Config.Name}] {connTool.Action.Title}: {connTool.Action.Description}",
+                        InputSchemaJson = string.IsNullOrWhiteSpace(connTool.Action.InputSchemaJson)
+                            ? "{\"type\":\"object\",\"properties\":{}}"
+                            : connTool.Action.InputSchemaJson
+                    });
+                }
+            }
         }
 
         var aiMessages = ConvertHistory(ctx.History, ctx.DataDirectory);
-        var systemPrompt = BuildSystemPrompt(ctx, hasWorkspace, mcpToolMap.Count);
+        var systemPrompt = BuildSystemPrompt(ctx, hasWorkspace, mcpToolMap.Count, connectorToolMap.Count);
         var contentBuilder = new StringBuilder();
         var reasoningBuilder = new StringBuilder();
         var totalUsage = new TokenUsage();
@@ -241,14 +270,19 @@ public sealed class AgentOrchestrator
 
             foreach (var tc in toolCalls)
             {
-                var initKind = mcpToolMap.ContainsKey(tc.Name) ? AgentStepKind.Mcp : InferStepKind(tc.Name);
+                var isConnectorCall = connectorToolMap.TryGetValue(tc.Name, out var connTool);
+                (McpPluginConfig Plugin, McpToolDefinition Tool) mcpEntry = default;
+                var isMcpCall = !isConnectorCall && mcpToolMap.TryGetValue(tc.Name, out mcpEntry);
+                var initKind = isConnectorCall || isMcpCall ? AgentStepKind.Mcp : InferStepKind(tc.Name);
                 var initPath = AgentActivityFormatter.ExtractPathFromInput(tc.ArgumentsJson);
                 var (initDetails, initRange) = AgentActivityFormatter.FormatToolDetails(tc.ArgumentsJson, null, initKind, initPath);
                 var stepItem = new AgentStepItem
                 {
                     Kind = initKind,
                     TargetPath = initPath,
-                    Summary = AgentActivityFormatter.CleanStepSummary(FormatInitialToolSummary(tc.Name), initKind, tc.ArgumentsJson, initPath),
+                    Summary = isConnectorCall && connTool is not null
+                        ? $"Connector {connTool.Config.Name}: {connTool.Action.Title}"
+                        : AgentActivityFormatter.CleanStepSummary(FormatInitialToolSummary(tc.Name), initKind, tc.ArgumentsJson, initPath),
                     LineRange = initRange,
                     Details = initDetails,
                     Status = AgentStepStatus.Running
@@ -257,73 +291,142 @@ public sealed class AgentOrchestrator
                 ctx.OnStepUpdated?.Invoke(stepItem);
 
                 var toolSw = Stopwatch.StartNew();
-                var risk = PermissionPolicy.Classify(tc.Name, tc.ArgumentsJson);
-                var needsApproval = PermissionPolicy.RequiresApproval(ctx.PermissionMode, risk)
-                                    && !ctx.SessionApprovedTools.Contains(tc.Name);
-
-                var decision = ToolApprovalDecision.Approve;
-                if (needsApproval && ctx.OnApprovalRequested is null)
-                {
-                    // Fail closed: tanpa callback approval, tool yang butuh review ditolak.
-                    decision = ToolApprovalDecision.Deny;
-                }
-                else if (needsApproval)
-                {
-                    decision = await ctx.OnApprovalRequested!(new ToolApprovalRequest
-                    {
-                        ToolName = tc.Name,
-                        ArgumentsPreview = tc.ArgumentsJson.Length > 500 ? tc.ArgumentsJson[..500] + "..." : tc.ArgumentsJson,
-                        RiskLevel = risk
-                    }, cancellationToken);
-
-                    if (decision == ToolApprovalDecision.ApproveSession)
-                    {
-                        ctx.SessionApprovedTools.Add(tc.Name);
-                    }
-                }
-
                 string toolOutput;
                 bool isErr;
-                if (decision == ToolApprovalDecision.Deny)
+
+                if (isConnectorCall && connTool is not null && _connectorManager is not null)
                 {
-                    isErr = true;
-                    toolOutput = "User denied permission to run this tool.";
-                    stepItem.Summary = $"Denied {tc.Name}";
-                    stepItem.Status = AgentStepStatus.Denied;
+                    // Kebijakan Connector independen dari mode Composer (Ask tetap meminta konfirmasi walau Composer di mode Turbo)
+                    var exec = await _connectorManager.ExecuteExposedToolAsync(
+                        connTool,
+                        tc.ArgumentsJson,
+                        async (req, ct) =>
+                        {
+                            if (ctx.OnApprovalRequested is null) return false;
+                            var preview = req.ArgumentsJson.Length > 500 ? req.ArgumentsJson[..500] + "..." : req.ArgumentsJson;
+                            var approval = await ctx.OnApprovalRequested(new ToolApprovalRequest
+                            {
+                                ToolName = $"Connector {req.ConnectorName}: {req.ActionTitle} ({req.ActionName})",
+                                ArgumentsPreview = preview,
+                                RiskLevel = ToolRiskLevel.ShellSensitive
+                            }, ct);
+                            return approval != ToolApprovalDecision.Deny;
+                        },
+                        cancellationToken);
+
+                    isErr = exec.IsError;
+                    toolOutput = exec.Output;
+                    stepItem.Summary = $"Connector {connTool.Config.Name}: {connTool.Action.Title}";
                     stepItem.Details = toolOutput;
+                    stepItem.Status = isErr
+                        ? (toolOutput.StartsWith("User denied", StringComparison.OrdinalIgnoreCase) ? AgentStepStatus.Denied : AgentStepStatus.Failed)
+                        : AgentStepStatus.Completed;
                 }
-                else if (mcpToolMap.TryGetValue(tc.Name, out var mcpEntry))
+                else if (isMcpCall && mcpEntry.Plugin is not null && mcpEntry.Tool is not null)
                 {
-                    var mcpRes = await _mcpClient.CallToolAsync(mcpEntry.Plugin, mcpEntry.Tool.Name, tc.ArgumentsJson, cancellationToken);
-                    isErr = mcpRes.IsError;
-                    toolOutput = mcpRes.Output;
-                    stepItem.Summary = $"MCP {mcpEntry.Plugin.Name}: {mcpEntry.Tool.Name}";
-                    stepItem.Details = toolOutput;
-                    stepItem.Status = isErr ? AgentStepStatus.Failed : AgentStepStatus.Completed;
+                    // Kebijakan Custom MCP Plugin juga independen dari mode Composer
+                    var mcpPerm = ConnectorPolicyEvaluator.GetEffectivePermission(mcpEntry.Plugin, mcpEntry.Tool);
+                    if (!ConnectorPolicyEvaluator.ShouldExposeTool(mcpPerm))
+                    {
+                        isErr = true;
+                        toolOutput = $"MCP tool '{mcpEntry.Tool.Name}' is turned Off.";
+                        stepItem.Summary = $"Disabled {mcpEntry.Plugin.Name}: {mcpEntry.Tool.Name}";
+                        stepItem.Status = AgentStepStatus.Denied;
+                        stepItem.Details = toolOutput;
+                    }
+                    else
+                    {
+                        var mcpDecision = ToolApprovalDecision.Approve;
+                        if (ConnectorPolicyEvaluator.RequiresUserApproval(mcpPerm))
+                        {
+                            mcpDecision = ctx.OnApprovalRequested is null
+                                ? ToolApprovalDecision.Deny
+                                : await ctx.OnApprovalRequested(new ToolApprovalRequest
+                                {
+                                    ToolName = $"MCP {mcpEntry.Plugin.Name}: {mcpEntry.Tool.Name}",
+                                    ArgumentsPreview = tc.ArgumentsJson.Length > 500 ? tc.ArgumentsJson[..500] + "..." : tc.ArgumentsJson,
+                                    RiskLevel = ToolRiskLevel.ShellSensitive
+                                }, cancellationToken);
+                        }
+
+                        if (mcpDecision == ToolApprovalDecision.Deny)
+                        {
+                            isErr = true;
+                            toolOutput = "User denied permission to run this MCP tool.";
+                            stepItem.Summary = $"Denied {mcpEntry.Plugin.Name}: {mcpEntry.Tool.Name}";
+                            stepItem.Status = AgentStepStatus.Denied;
+                            stepItem.Details = toolOutput;
+                        }
+                        else
+                        {
+                            var mcpRes = await _mcpClient.CallToolAsync(mcpEntry.Plugin, mcpEntry.Tool.Name, tc.ArgumentsJson, cancellationToken);
+                            isErr = mcpRes.IsError;
+                            toolOutput = mcpRes.Output;
+                            stepItem.Summary = $"MCP {mcpEntry.Plugin.Name}: {mcpEntry.Tool.Name}";
+                            stepItem.Details = toolOutput;
+                            stepItem.Status = isErr ? AgentStepStatus.Failed : AgentStepStatus.Completed;
+                        }
+                    }
                 }
                 else
                 {
-                    var outcome = await _workspaceTools.ExecuteAsync(
-                        tc.Name, tc.ArgumentsJson, ctx.WorkspaceRoot, ctx.HostMode, ctx.SshHost, cancellationToken);
-                    isErr = outcome.IsError;
-                    toolOutput = outcome.Output;
-                    var resolvedPath = !string.IsNullOrWhiteSpace(outcome.TargetPath)
-                        ? AgentActivityFormatter.NormalizePathString(outcome.TargetPath)
-                        : initPath;
-                    var (formattedDetails, formattedRange) = AgentActivityFormatter.FormatToolDetails(tc.ArgumentsJson, toolOutput, outcome.StepKind, resolvedPath);
-                    stepItem.Kind = outcome.StepKind;
-                    stepItem.TargetPath = resolvedPath;
-                    stepItem.Summary = AgentActivityFormatter.CleanStepSummary(outcome.Summary, outcome.StepKind, tc.ArgumentsJson, resolvedPath);
-                    stepItem.LineRange = string.IsNullOrWhiteSpace(outcome.LineRange) ? formattedRange : outcome.LineRange;
-                    stepItem.Details = string.IsNullOrWhiteSpace(formattedDetails) ? outcome.Output : formattedDetails;
-                    stepItem.Status = isErr ? AgentStepStatus.Failed : AgentStepStatus.Completed;
+                    var risk = PermissionPolicy.Classify(tc.Name, tc.ArgumentsJson);
+                    var needsApproval = PermissionPolicy.RequiresApproval(ctx.PermissionMode, risk)
+                                        && !ctx.SessionApprovedTools.Contains(tc.Name);
 
-                    if (outcome.Diff is not null)
+                    var decision = ToolApprovalDecision.Approve;
+                    if (needsApproval && ctx.OnApprovalRequested is null)
                     {
-                        stepItem.AddedLines = outcome.Diff.AddedLines;
-                        stepItem.RemovedLines = outcome.Diff.RemovedLines;
-                        var mergedDiff = WorkspaceDiffTracker.UpsertDiff(assistantMsg.FileDiffs, outcome.Diff);
-                        ctx.OnDiffRecorded?.Invoke(mergedDiff);
+                        // Fail closed: tanpa callback approval, tool yang butuh review ditolak.
+                        decision = ToolApprovalDecision.Deny;
+                    }
+                    else if (needsApproval)
+                    {
+                        decision = await ctx.OnApprovalRequested!(new ToolApprovalRequest
+                        {
+                            ToolName = tc.Name,
+                            ArgumentsPreview = tc.ArgumentsJson.Length > 500 ? tc.ArgumentsJson[..500] + "..." : tc.ArgumentsJson,
+                            RiskLevel = risk
+                        }, cancellationToken);
+
+                        if (decision == ToolApprovalDecision.ApproveSession)
+                        {
+                            ctx.SessionApprovedTools.Add(tc.Name);
+                        }
+                    }
+
+                    if (decision == ToolApprovalDecision.Deny)
+                    {
+                        isErr = true;
+                        toolOutput = "User denied permission to run this tool.";
+                        stepItem.Summary = $"Denied {tc.Name}";
+                        stepItem.Status = AgentStepStatus.Denied;
+                        stepItem.Details = toolOutput;
+                    }
+                    else
+                    {
+                        var outcome = await _workspaceTools.ExecuteAsync(
+                            tc.Name, tc.ArgumentsJson, ctx.WorkspaceRoot, ctx.HostMode, ctx.SshHost, cancellationToken);
+                        isErr = outcome.IsError;
+                        toolOutput = outcome.Output;
+                        var resolvedPath = !string.IsNullOrWhiteSpace(outcome.TargetPath)
+                            ? AgentActivityFormatter.NormalizePathString(outcome.TargetPath)
+                            : initPath;
+                        var (formattedDetails, formattedRange) = AgentActivityFormatter.FormatToolDetails(tc.ArgumentsJson, toolOutput, outcome.StepKind, resolvedPath);
+                        stepItem.Kind = outcome.StepKind;
+                        stepItem.TargetPath = resolvedPath;
+                        stepItem.Summary = AgentActivityFormatter.CleanStepSummary(outcome.Summary, outcome.StepKind, tc.ArgumentsJson, resolvedPath);
+                        stepItem.LineRange = string.IsNullOrWhiteSpace(outcome.LineRange) ? formattedRange : outcome.LineRange;
+                        stepItem.Details = string.IsNullOrWhiteSpace(formattedDetails) ? outcome.Output : formattedDetails;
+                        stepItem.Status = isErr ? AgentStepStatus.Failed : AgentStepStatus.Completed;
+
+                        if (outcome.Diff is not null)
+                        {
+                            stepItem.AddedLines = outcome.Diff.AddedLines;
+                            stepItem.RemovedLines = outcome.Diff.RemovedLines;
+                            var mergedDiff = WorkspaceDiffTracker.UpsertDiff(assistantMsg.FileDiffs, outcome.Diff);
+                            ctx.OnDiffRecorded?.Invoke(mergedDiff);
+                        }
                     }
                 }
 
@@ -430,7 +533,7 @@ public sealed class AgentOrchestrator
         return list;
     }
 
-    private static string BuildSystemPrompt(AgentRunContext ctx, bool hasWorkspace, int mcpToolCount)
+    private static string BuildSystemPrompt(AgentRunContext ctx, bool hasWorkspace, int mcpToolCount, int connectorToolCount)
     {
         var sb = new StringBuilder();
         sb.AppendLine("You are KryonDesk, a concise, accurate, and capable AI engineering assistant running inside a portable Windows desktop workspace.");
@@ -450,9 +553,23 @@ public sealed class AgentOrchestrator
             sb.AppendLine("When inspecting or modifying files, use the provided workspace tools carefully and report exact file paths and changes.");
         }
 
+        if (connectorToolCount > 0)
+        {
+            var names = string.Join(", ", ctx.EnabledConnectors
+                .Where(c => c.IsInstalled && c.Enabled && c.IsConnected)
+                .Select(c => c.Handle));
+            sb.AppendLine($"You also have {connectorToolCount} connected universal Connector tool(s) ({names}). Respect user approval prompts for sensitive actions.");
+        }
+
         if (mcpToolCount > 0)
         {
             sb.AppendLine($"You also have {mcpToolCount} connected MCP plugin tool(s) available.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(ctx.ProjectContextPrompt))
+        {
+            sb.AppendLine();
+            sb.AppendLine(ctx.ProjectContextPrompt.Trim());
         }
 
         if (!string.IsNullOrWhiteSpace(ctx.SystemPromptOverride))

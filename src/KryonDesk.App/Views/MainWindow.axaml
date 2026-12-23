@@ -4,6 +4,7 @@
         xmlns:views="using:KryonDesk.App.Views"
         xmlns:vm="using:KryonDesk.App.ViewModels"
         xmlns:models="using:KryonDesk.Core.Models"
+        xmlns:git="using:KryonDesk.Core.Git"
         x:Class="KryonDesk.App.Views.MainWindow"
         Title="KryonDesk"
         Icon="avares://KryonDesk/Assets/icon.ico"
@@ -508,16 +509,26 @@
                         Command="{Binding ToggleRightPanelCommand}" CommandParameter="">
                   <controls:SvgIcon IconName="close" Width="13" Height="13" />
                 </Button>
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                  <Button Padding="10,4" CornerRadius="6"
+                <StackPanel Orientation="Horizontal" Spacing="4">
+                  <Button Padding="8,4" CornerRadius="6"
                           Background="{Binding DiffTabBackground}"
                           Command="{Binding SelectRightPanelTabCommand}" CommandParameter="Diff">
-                    <TextBlock Text="Review Diff" FontSize="12" Foreground="{Binding DiffTabForeground}" />
+                    <TextBlock Text="Diff" FontSize="11.5" Foreground="{Binding DiffTabForeground}" />
                   </Button>
-                  <Button Padding="10,4" CornerRadius="6"
+                  <Button Padding="8,4" CornerRadius="6"
+                          Background="{Binding GitTabBackground}"
+                          Command="{Binding SelectRightPanelTabCommand}" CommandParameter="Git">
+                    <TextBlock Text="Git" FontSize="11.5" Foreground="{Binding GitTabForeground}" />
+                  </Button>
+                  <Button Padding="8,4" CornerRadius="6"
+                          Background="{Binding TerminalTabBackground}"
+                          Command="{Binding SelectRightPanelTabCommand}" CommandParameter="Terminal">
+                    <TextBlock Text="Terminal" FontSize="11.5" Foreground="{Binding TerminalTabForeground}" />
+                  </Button>
+                  <Button Padding="8,4" CornerRadius="6"
                           Background="{Binding LogsTabBackground}"
                           Command="{Binding SelectRightPanelTabCommand}" CommandParameter="Logs">
-                    <TextBlock Text="Live Logs" FontSize="12" Foreground="{Binding LogsTabForeground}" />
+                    <TextBlock Text="Logs" FontSize="11.5" Foreground="{Binding LogsTabForeground}" />
                   </Button>
                 </StackPanel>
               </DockPanel>
@@ -587,6 +598,214 @@
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
+            </Grid>
+
+            <!-- INTERACTIVE GIT WORKBENCH TAB -->
+            <Grid Grid.Row="1" RowDefinitions="Auto,*,Auto" IsVisible="{Binding IsGitTab}" Margin="10" RowSpacing="10">
+              <!-- Toolbar -->
+              <DockPanel Grid.Row="0">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4">
+                  <Button Classes="IconBtn" ToolTip.Tip="Refresh Git status" Command="{Binding RefreshGitWorkbenchCommand}">
+                    <controls:SvgIcon IconName="refresh" Width="13" Height="13" Foreground="#60a5fa" />
+                  </Button>
+                  <Button Classes="OutlineBtn" Padding="7,3" Command="{Binding StashGitChangesCommand}">
+                    <TextBlock Text="Stash" FontSize="10.5" />
+                  </Button>
+                  <Button Classes="OutlineBtn" Padding="7,3" Command="{Binding PopGitStashCommand}" IsVisible="{Binding HasGitStashes}">
+                    <TextBlock Text="Pop" FontSize="10.5" />
+                  </Button>
+                </StackPanel>
+                <TextBlock Text="{Binding GitWorkbenchStatusText}" FontSize="11" Foreground="#9a9aa6"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
+              </DockPanel>
+
+              <!-- Staged / Unstaged / Commits Scroll -->
+              <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                <StackPanel Spacing="12">
+                  <!-- Staged Changes -->
+                  <StackPanel Spacing="4">
+                    <DockPanel>
+                      <Button DockPanel.Dock="Right" Classes="OutlineBtn" Padding="7,2" IsVisible="{Binding HasGitStagedFiles}"
+                              Command="{Binding UnstageAllGitCommand}">
+                        <TextBlock Text="Unstage All" FontSize="10" />
+                      </Button>
+                      <TextBlock Text="{Binding GitStagedCount, StringFormat='Staged Changes ({0})'}" FontSize="11" FontWeight="SemiBold" Foreground="#34d399" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <ItemsControl ItemsSource="{Binding GitStagedFiles}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="git:GitFileChange">
+                          <Border Background="#111116" BorderBrush="#1f2924" BorderThickness="1" CornerRadius="6" Padding="6,4" Margin="0,2">
+                            <DockPanel LastChildFill="True">
+                              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4">
+                                <Button Classes="IconBtn" Padding="3" ToolTip.Tip="View diff"
+                                        Command="{Binding $parent[Window].DataContext.PreviewGitFileDiffCommand}" CommandParameter="{Binding}">
+                                  <controls:SvgIcon IconName="eye" Width="12" Height="12" Foreground="#9a9aa6" />
+                                </Button>
+                                <Button Classes="IconBtn" Padding="3" ToolTip.Tip="Unstage file"
+                                        Command="{Binding $parent[Window].DataContext.UnstageGitFileCommand}" CommandParameter="{Binding}">
+                                  <controls:SvgIcon IconName="minus" Width="12" Height="12" Foreground="#fbbf24" />
+                                </Button>
+                              </StackPanel>
+                              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding DisplayStatus}" FontSize="10.5" FontWeight="Bold" Foreground="#34d399" Width="14" />
+                                <TextBlock Text="{Binding RelativePath}" FontSize="11" Foreground="#e5e7eb" TextTrimming="CharacterEllipsis" />
+                              </StackPanel>
+                            </DockPanel>
+                          </Border>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+
+                  <!-- Unstaged Changes -->
+                  <StackPanel Spacing="4">
+                    <DockPanel>
+                      <Button DockPanel.Dock="Right" Classes="OutlineBtn" Padding="7,2" IsVisible="{Binding HasGitUnstagedFiles}"
+                              Command="{Binding StageAllGitCommand}">
+                        <TextBlock Text="Stage All" FontSize="10" />
+                      </Button>
+                      <TextBlock Text="{Binding GitUnstagedCount, StringFormat='Changes ({0})'}" FontSize="11" FontWeight="SemiBold" Foreground="#fbbf24" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <ItemsControl ItemsSource="{Binding GitUnstagedFiles}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="git:GitFileChange">
+                          <Border Background="#111116" BorderBrush="#24242c" BorderThickness="1" CornerRadius="6" Padding="6,4" Margin="0,2">
+                            <DockPanel LastChildFill="True">
+                              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4">
+                                <Button Classes="IconBtn" Padding="3" ToolTip.Tip="View diff"
+                                        Command="{Binding $parent[Window].DataContext.PreviewGitFileDiffCommand}" CommandParameter="{Binding}">
+                                  <controls:SvgIcon IconName="eye" Width="12" Height="12" Foreground="#9a9aa6" />
+                                </Button>
+                                <Button Classes="IconBtn" Padding="3" ToolTip.Tip="Stage file"
+                                        Command="{Binding $parent[Window].DataContext.StageGitFileCommand}" CommandParameter="{Binding}">
+                                  <controls:SvgIcon IconName="plus" Width="12" Height="12" Foreground="#34d399" />
+                                </Button>
+                              </StackPanel>
+                              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding DisplayStatus}" FontSize="10.5" FontWeight="Bold" Foreground="#fbbf24" Width="14" />
+                                <TextBlock Text="{Binding RelativePath}" FontSize="11" Foreground="#d4d4d8" TextTrimming="CharacterEllipsis" />
+                              </StackPanel>
+                            </DockPanel>
+                          </Border>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+
+                  <!-- Recent Commits -->
+                  <StackPanel Spacing="4" IsVisible="{Binding HasGitCommits}">
+                    <TextBlock Text="Recent Commits" FontSize="11" FontWeight="SemiBold" Foreground="#9a9aa6" />
+                    <ItemsControl ItemsSource="{Binding GitRecentCommits}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="git:GitCommitSummary">
+                          <Border BorderBrush="#1a1a22" BorderThickness="0,1,0,0" Padding="2,5">
+                            <StackPanel Spacing="2">
+                              <DockPanel>
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding RelativeDate}" FontSize="10" Foreground="#666672" Margin="6,0,0,0" />
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                  <TextBlock Text="{Binding ShortHash}" FontSize="10.5" Foreground="#60a5fa" />
+                                  <TextBlock Text="{Binding Subject}" FontSize="11" Foreground="#d4d4d8" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                              </DockPanel>
+                            </StackPanel>
+                          </Border>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+                </StackPanel>
+              </ScrollViewer>
+
+              <!-- Commit Box -->
+              <Border Grid.Row="2" Background="#111116" BorderBrush="#24242c" BorderThickness="1" CornerRadius="8" Padding="8">
+                <StackPanel Spacing="7">
+                  <TextBox Text="{Binding GitCommitMessage, Mode=TwoWay}"
+                           AcceptsReturn="True" TextWrapping="Wrap" MinHeight="48" MaxHeight="96"
+                           FontSize="11.5" PlaceholderText="Commit message (Conventional Commits)..." />
+                  <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                    <Button Grid.Column="0" Classes="OutlineBtn" Padding="9,5"
+                            Command="{Binding GenerateAiCommitMessageCommand}">
+                      <StackPanel Orientation="Horizontal" Spacing="5">
+                        <controls:SvgIcon IconName="sparkles" Width="12" Height="12" Foreground="#a78bfa" />
+                        <TextBlock Text="AI Draft" FontSize="11" />
+                      </StackPanel>
+                    </Button>
+                    <Button Grid.Column="1" Classes="PrimaryBtn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="10,5"
+                            Command="{Binding CommitGitChangesCommand}">
+                      <StackPanel Orientation="Horizontal" Spacing="5">
+                        <controls:SvgIcon IconName="git-commit" Width="12" Height="12" Foreground="#ffffff" />
+                        <TextBlock Text="Commit Staged" FontSize="11" />
+                      </StackPanel>
+                    </Button>
+                  </Grid>
+                </StackPanel>
+              </Border>
+            </Grid>
+
+            <!-- BUILT-IN TERMINAL TAB -->
+            <Grid Grid.Row="1" RowDefinitions="Auto,*,Auto" IsVisible="{Binding IsTerminalTab}" Margin="10" RowSpacing="8">
+              <DockPanel Grid.Row="0">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="5">
+                  <Button Classes="OutlineBtn" Padding="7,3" IsVisible="{Binding HasTerminalOutput}"
+                          Command="{Binding SendTerminalOutputToChatCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                      <controls:SvgIcon IconName="send" Width="11" Height="11" Foreground="#60a5fa" />
+                      <TextBlock Text="Send to Chat" FontSize="10.5" />
+                    </StackPanel>
+                  </Button>
+                  <Button Classes="OutlineBtn" Padding="7,3" Command="{Binding ClearTerminalCommand}">
+                    <TextBlock Text="Clear" FontSize="10.5" />
+                  </Button>
+                </StackPanel>
+                <TextBlock Text="{Binding TerminalStatusText}" FontSize="11" Foreground="#9a9aa6"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
+              </DockPanel>
+
+              <Border Grid.Row="1" Background="#08080b" BorderBrush="#1f1f27" BorderThickness="1" CornerRadius="8" Padding="8">
+                <Grid>
+                  <TextBlock IsVisible="{Binding !HasTerminalOutput}"
+                             Text="Run PowerShell commands in the active project directory. Live stdout/stderr streams here and can be sent directly to Chat for diagnosis."
+                             FontSize="11.5" Foreground="#666672" TextWrapping="Wrap"
+                             HorizontalAlignment="Center" VerticalAlignment="Center" Margin="14" />
+                  <ItemsControl ItemsSource="{Binding TerminalLines}" IsVisible="{Binding HasTerminalOutput}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <VirtualizingStackPanel />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.Template>
+                      <ControlTemplate>
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
+                          <ItemsPresenter Name="PART_ItemsPresenter" ItemsPanel="{TemplateBinding ItemsPanel}" />
+                        </ScrollViewer>
+                      </ControlTemplate>
+                    </ItemsControl.Template>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate DataType="vm:TerminalLineItem">
+                        <SelectableTextBlock Text="{Binding Text}" Foreground="{Binding ForegroundBrush}"
+                                             FontSize="11" TextWrapping="Wrap" Margin="0,0,0,2" />
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </Grid>
+              </Border>
+
+              <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                <TextBox Grid.Column="0" Text="{Binding TerminalCommandInput, Mode=TwoWay}"
+                         FontSize="11.5" PlaceholderText="Enter command (e.g. dotnet test, git status)...">
+                  <TextBox.KeyBindings>
+                    <KeyBinding Gesture="Enter" Command="{Binding RunTerminalCommandCommand}" />
+                  </TextBox.KeyBindings>
+                </TextBox>
+                <Button Grid.Column="1" Classes="PrimaryBtn" Padding="10,5" IsVisible="{Binding !IsTerminalRunning}"
+                        Command="{Binding RunTerminalCommandCommand}">
+                  <TextBlock Text="Run" FontSize="11.5" />
+                </Button>
+                <Button Grid.Column="1" Classes="DangerBtn" Padding="10,5" IsVisible="{Binding IsTerminalRunning}"
+                        Command="{Binding StopTerminalCommandCommand}">
+                  <TextBlock Text="Stop" FontSize="11.5" />
+                </Button>
+              </Grid>
             </Grid>
 
             <!-- LIVE LOGS TAB -->
@@ -711,7 +930,7 @@
                         <ToggleSwitch IsChecked="{Binding IsAgyProviderEnabled, Mode=TwoWay}" OnContent="On" OffContent="Off" />
                       </StackPanel>
                       <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                        <controls:SvgIcon IconName="gemini" Width="16" Height="16" Foreground="#3689FF" />
+                        <controls:SvgIcon IconName="antigravity" Width="16" Height="16" />
                         <TextBlock Text="Antigravity CLI" FontSize="13.5" FontWeight="SemiBold" Foreground="#f3f4f6" VerticalAlignment="Center" />
                       </StackPanel>
                     </DockPanel>
@@ -829,7 +1048,7 @@
                         <ToggleSwitch IsChecked="{Binding IsCopilotProviderEnabled, Mode=TwoWay}" OnContent="On" OffContent="Off" />
                       </StackPanel>
                       <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                        <controls:SvgIcon IconName="bot" Width="16" Height="16" Foreground="#a78bfa" />
+                        <controls:SvgIcon IconName="github-copilot" Width="16" Height="16" Foreground="#f3f4f6" />
                         <TextBlock Text="GitHub Copilot (PAT)" FontSize="13.5" FontWeight="SemiBold" Foreground="#f3f4f6" VerticalAlignment="Center" />
                       </StackPanel>
                     </DockPanel>
@@ -1094,7 +1313,7 @@
             <!-- TAB: TOKEN USAGE -->
             <ScrollViewer Grid.Row="1" IsVisible="{Binding IsSettingsUsage}" VerticalScrollBarVisibility="Auto">
               <StackPanel Spacing="12" Margin="0,0,4,10">
-                <Grid ColumnDefinitions="*,*,*,Auto" ColumnSpacing="10">
+                <Grid ColumnDefinitions="*,*,*,Auto" ColumnSpacing="10" IsVisible="{Binding HasByokUsageSummary}">
                   <Border Grid.Column="0" Background="#16161b" BorderBrush="#262630" BorderThickness="1" CornerRadius="10" Padding="12">
                     <StackPanel>
                       <TextBlock Text="Total Requests" FontSize="10.5" Foreground="#71717a" />
@@ -1129,8 +1348,8 @@
                         </StackPanel>
                       </Button>
                       <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                        <controls:SvgIcon IconName="gemini" Width="14" Height="14" Foreground="#3689FF" />
-                        <TextBlock Text="Antigravity CLI Live Quota" FontSize="13" FontWeight="SemiBold" Foreground="#f3f4f6" />
+                        <controls:SvgIcon IconName="antigravity" Width="16" Height="16" />
+                        <TextBlock Text="Antigravity CLI Live Quota" FontSize="13" FontWeight="SemiBold" Foreground="#f3f4f6" VerticalAlignment="Center" />
                       </StackPanel>
                     </DockPanel>
 
@@ -1178,9 +1397,10 @@
                           <TextBlock Text="Refresh Copilot" FontSize="11" />
                         </StackPanel>
                       </Button>
-                      <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding CopilotPlanLabel}" FontSize="13" FontWeight="SemiBold" Foreground="#f3f4f6" />
-                        <Border Background="#1d2438" CornerRadius="5" Padding="7,1">
+                      <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <controls:SvgIcon IconName="github-copilot" Width="16" Height="16" Foreground="#f3f4f6" />
+                        <TextBlock Text="{Binding CopilotPlanLabel}" FontSize="13" FontWeight="SemiBold" Foreground="#f3f4f6" VerticalAlignment="Center" />
+                        <Border Background="#1d2438" CornerRadius="5" Padding="7,1" VerticalAlignment="Center">
                           <TextBlock Text="{Binding CopilotCreditsPercentText}" FontSize="11" FontWeight="SemiBold" Foreground="#60a5fa" />
                         </Border>
                       </StackPanel>

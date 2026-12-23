@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using KryonDesk.Core.Agent;
+using KryonDesk.Core.Connectors;
 using KryonDesk.Core.Models;
 using KryonDesk.Core.Providers;
 using KryonDesk.Core.Security;
@@ -165,6 +166,15 @@ public sealed class CopilotAcpClient
 
         var isChatOnly = ctx.WorkspaceMode == WorkspaceMode.ChatOnly;
         var mcpPayload = isChatOnly ? new JsonArray() : BuildMcpServersPayload(ctx.EnabledPlugins);
+        await using var connectorApprovalPipe = AcpConnectorBridgeHelper.CreateTurnApprovalPipe(ctx);
+        if (connectorApprovalPipe is not null)
+        {
+            var bridgeEntry = AcpConnectorBridgeHelper.BuildBridgeMcpServerEntry(connectorApprovalPipe.PipeName);
+            if (bridgeEntry is not null)
+            {
+                mcpPayload.Add(bridgeEntry);
+            }
+        }
         var contentBuilder = new StringBuilder();
         var reasoningBuilder = new StringBuilder();
         var stepMap = new Dictionary<string, AgentStepItem>(StringComparer.OrdinalIgnoreCase);
@@ -298,7 +308,9 @@ public sealed class CopilotAcpClient
             catch { }
         }
 
-        var promptBlocks = BuildAcpPromptBlocks(ctx.History, isChatOnly, ctx.DataDirectory, session.SupportsImagePrompt);
+        var combinedSystemOverride = string.Join("\n\n", new[] { ctx.ProjectContextPrompt?.Trim(), ctx.SystemPromptOverride?.Trim() }
+            .Where(s => !string.IsNullOrWhiteSpace(s)));
+        var promptBlocks = BuildAcpPromptBlocks(ctx.History, isChatOnly, ctx.DataDirectory, session.SupportsImagePrompt, combinedSystemOverride);
         var promptParams = new JsonObject
         {
             ["sessionId"] = session.SessionId,
@@ -590,9 +602,14 @@ public sealed class CopilotAcpClient
         List<ChatMessage> history,
         bool isChatOnly,
         string dataDirectory,
-        bool supportsImagePrompt)
+        bool supportsImagePrompt,
+        string? systemPromptOverride = null)
     {
         var promptText = BuildPromptFromHistory(history, dataDirectory, supportsImagePrompt);
+        if (!string.IsNullOrWhiteSpace(systemPromptOverride))
+        {
+            promptText = $"[Workspace Context & Instructions]\n{systemPromptOverride.Trim()}\n\n" + promptText;
+        }
         if (isChatOnly)
         {
             promptText = "[Chat-only mode: answer conversationally without editing files or running shell commands.]\n\n" + promptText;

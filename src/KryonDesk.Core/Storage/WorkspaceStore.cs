@@ -228,6 +228,19 @@ public sealed class WorkspaceStore : IDisposable
     public void SavePlugins(List<McpPluginConfig> plugins)
         => JsonFileStore.SaveAtomic(_paths.PluginsFile, plugins);
 
+    public List<ConnectorConfig> LoadConnectors()
+    {
+        var connectors = JsonFileStore.LoadOrDefault(_paths.ConnectorsFile, () => new List<ConnectorConfig>());
+        RegisterAllSecrets(null, null, connectors);
+        return connectors;
+    }
+
+    public void SaveConnectors(List<ConnectorConfig> connectors)
+    {
+        RegisterAllSecrets(null, null, connectors);
+        JsonFileStore.SaveAtomic(_paths.ConnectorsFile, connectors);
+    }
+
     public UsageSummary LoadUsage()
         => JsonFileStore.LoadOrDefault(_paths.UsageFile, () => new UsageSummary());
 
@@ -279,7 +292,10 @@ public sealed class WorkspaceStore : IDisposable
         _searchIndex.Dispose();
     }
 
-    private void RegisterAllSecrets(IEnumerable<ProviderConfig>? providers, CliAccountsStoreData? accounts)
+    private void RegisterAllSecrets(
+        IEnumerable<ProviderConfig>? providers,
+        CliAccountsStoreData? accounts,
+        IEnumerable<ConnectorConfig>? connectors = null)
     {
         var effectiveProviders = providers ?? (File.Exists(_paths.ProvidersFile)
             ? JsonFileStore.LoadOrDefault(_paths.ProvidersFile, () => new List<ProviderConfig>())
@@ -287,6 +303,9 @@ public sealed class WorkspaceStore : IDisposable
         var effectiveAccounts = accounts ?? (File.Exists(_paths.AccountsFile)
             ? JsonFileStore.LoadOrDefault(_paths.AccountsFile, () => new CliAccountsStoreData())
             : new CliAccountsStoreData());
+        var effectiveConnectors = connectors ?? (File.Exists(_paths.ConnectorsFile)
+            ? JsonFileStore.LoadOrDefault(_paths.ConnectorsFile, () => new List<ConnectorConfig>())
+            : []);
 
         _redactor.ClearRegistered();
         foreach (var p in effectiveProviders)
@@ -303,6 +322,17 @@ public sealed class WorkspaceStore : IDisposable
             {
                 var plain = DpapiSecretStore.Decrypt(acc.EncryptedPat);
                 _redactor.RegisterSecret(plain);
+            }
+        }
+        foreach (var conn in effectiveConnectors)
+        {
+            foreach (var encrypted in conn.EncryptedSecrets.Values)
+            {
+                if (!string.IsNullOrWhiteSpace(encrypted))
+                {
+                    var plain = DpapiSecretStore.Decrypt(encrypted);
+                    _redactor.RegisterSecret(plain);
+                }
             }
         }
     }

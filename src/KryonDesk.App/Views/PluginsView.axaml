@@ -2,123 +2,679 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="using:KryonDesk.App.Controls"
              xmlns:models="using:KryonDesk.Core.Models"
+             xmlns:vm="using:KryonDesk.App.ViewModels"
              x:Class="KryonDesk.App.Views.PluginsView">
 
-  <Grid Background="#000000" Margin="28,22">
-    <Grid RowDefinitions="Auto,*" MaxWidth="980" HorizontalAlignment="Stretch">
+  <Grid Background="#000000">
 
-      <StackPanel Grid.Row="0" Spacing="4" Margin="0,0,0,18">
-        <StackPanel Orientation="Horizontal" Spacing="10">
-          <controls:SvgIcon IconName="plug" Width="20" Height="20" Foreground="#a78bfa" />
-          <TextBlock Text="Plugins (MCP Servers)" FontSize="20" FontWeight="SemiBold" Foreground="#f3f4f6" />
-        </StackPanel>
-        <TextBlock Text="Connect Model Context Protocol (MCP) tools via Stdio or HTTP JSON-RPC. Enabled plugin tools are automatically exposed to your AI agent."
-                   FontSize="12" Foreground="#9a9aa6" />
-      </StackPanel>
+    <!-- ==================== VIEW 1: MARKETPLACE & INSTALLED ==================== -->
+    <Grid IsVisible="{Binding !IsConnectorDetailOpen}" Margin="28,22">
+      <Grid RowDefinitions="Auto,Auto,*" MaxWidth="980" HorizontalAlignment="Stretch">
 
-      <Grid Grid.Row="1" ColumnDefinitions="340,*" ColumnSpacing="18">
-
-        <!-- Add MCP Plugin Form -->
-        <Border Grid.Column="0" Background="#121216" BorderBrush="#24242a" BorderThickness="1" CornerRadius="12" Padding="16" VerticalAlignment="Top">
-          <StackPanel Spacing="11">
-            <TextBlock Text="Add MCP Plugin" FontSize="13.5" FontWeight="SemiBold" Foreground="#f3f4f6" />
-
-            <StackPanel Spacing="4">
-              <TextBlock Text="Name" FontSize="11.5" Foreground="#9a9aa6" />
-              <TextBox Text="{Binding PluginName, Mode=TwoWay}" PlaceholderText="e.g. Filesystem MCP" />
+        <!-- Header + Segmented Tabs (Marketplace / Installed) -->
+        <DockPanel Grid.Row="0" Margin="0,0,0,14" LastChildFill="True">
+          <Border DockPanel.Dock="Right"
+                  Background="#121216"
+                  BorderBrush="#24242a"
+                  BorderThickness="1"
+                  CornerRadius="999"
+                  Padding="3"
+                  VerticalAlignment="Center">
+            <StackPanel Orientation="Horizontal" Spacing="2">
+              <Button Padding="14,5" CornerRadius="999" BorderThickness="0"
+                      Background="{Binding MarketplaceTabBg}"
+                      Foreground="{Binding MarketplaceTabFg}"
+                      Command="{Binding SetPluginsTabCommand}"
+                      CommandParameter="Marketplace">
+                <TextBlock Text="Marketplace" FontSize="12" FontWeight="Medium" />
+              </Button>
+              <Button Padding="14,5" CornerRadius="999" BorderThickness="0"
+                      Background="{Binding InstalledTabBg}"
+                      Foreground="{Binding InstalledTabFg}"
+                      Command="{Binding SetPluginsTabCommand}"
+                      CommandParameter="Installed">
+                <TextBlock Text="Installed" FontSize="12" FontWeight="Medium" />
+              </Button>
             </StackPanel>
+          </Border>
 
-            <StackPanel Spacing="4">
-              <TextBlock Text="Description" FontSize="11.5" Foreground="#9a9aa6" />
-              <TextBox Text="{Binding PluginDesc, Mode=TwoWay}" PlaceholderText="Optional short description" />
+          <StackPanel Spacing="4">
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <controls:SvgIcon IconName="plug" Width="20" Height="20" Foreground="#a78bfa" />
+              <TextBlock Text="Plugins &amp; Connectors" FontSize="20" FontWeight="SemiBold" Foreground="#f3f4f6" />
             </StackPanel>
-
-            <StackPanel Spacing="4">
-              <TextBlock Text="Command (Stdio)" FontSize="11.5" Foreground="#9a9aa6" />
-              <TextBox Text="{Binding PluginCommand, Mode=TwoWay}" PlaceholderText="npx" />
-            </StackPanel>
-
-            <StackPanel Spacing="4">
-              <TextBlock Text="Arguments" FontSize="11.5" Foreground="#9a9aa6" />
-              <TextBox Text="{Binding PluginArgs, Mode=TwoWay}" PlaceholderText="-y @modelcontextprotocol/server-filesystem ." />
-            </StackPanel>
-
-            <StackPanel Spacing="4">
-              <TextBlock Text="HTTP Endpoint (optional for HTTP)" FontSize="11.5" Foreground="#9a9aa6" />
-              <TextBox Text="{Binding PluginUrl, Mode=TwoWay}" PlaceholderText="http://localhost:3001/mcp" />
-            </StackPanel>
-
-            <Button Classes="PrimaryBtn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                    Command="{Binding AddPluginCommand}">
-              <StackPanel Orientation="Horizontal" Spacing="7">
-                <controls:SvgIcon IconName="plus" Width="14" Height="14" Foreground="#ffffff" />
-                <TextBlock Text="Add Plugin" FontSize="12.5" />
-              </StackPanel>
-            </Button>
+            <TextBlock Text="Universal Connectors work across all providers (Antigravity CLI, GitHub Copilot CLI, OpenAI, Anthropic, Gemini, OpenRouter, Custom) with independent per-action permissions."
+                       FontSize="12" Foreground="#9a9aa6" TextWrapping="Wrap" />
           </StackPanel>
+        </DockPanel>
+
+        <!-- Search Bar -->
+        <Border Grid.Row="1"
+                Background="#121216"
+                BorderBrush="#24242a"
+                BorderThickness="1"
+                CornerRadius="10"
+                Padding="12,4"
+                Margin="0,0,0,16">
+          <Grid ColumnDefinitions="Auto,*">
+            <controls:SvgIcon Grid.Column="0" IconName="search" Width="14" Height="14" Foreground="#71717a" VerticalAlignment="Center" Margin="0,0,8,0" />
+            <TextBox Grid.Column="1"
+                     Classes="BorderlessInput"
+                     Text="{Binding PluginsSearchQuery, Mode=TwoWay}"
+                     PlaceholderText="Search connectors, @handles, or groups (GitHub, Cloudflare, Gmail, Drive, OneDrive)..."
+                     Padding="0,5"
+                     FontSize="12.5" />
+          </Grid>
         </Border>
 
-        <!-- Plugin List -->
-        <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
-          <ItemsControl ItemsSource="{Binding PluginsList}">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate DataType="models:McpPluginConfig">
-                <Border Background="#121216" BorderBrush="#24242a" BorderThickness="1" CornerRadius="12" Padding="15" Margin="0,0,0,10">
-                  <StackPanel Spacing="8">
-                    <DockPanel>
-                      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6">
-                        <Button Classes="OutlineBtn" Padding="9,4"
-                                Command="{Binding $parent[UserControl].DataContext.TestPluginCommand}"
+        <!-- TAB 1: MARKETPLACE -->
+        <ScrollViewer Grid.Row="2" IsVisible="{Binding IsPluginsMarketplaceTab}" VerticalScrollBarVisibility="Auto">
+          <StackPanel Spacing="16" Margin="0,0,0,16">
+            <!-- Hero Banner -->
+            <Border Background="#111420" BorderBrush="#242c44" BorderThickness="1" CornerRadius="14" Padding="20,16">
+              <DockPanel LastChildFill="True">
+                <Button DockPanel.Dock="Right" Classes="OutlineBtn" VerticalAlignment="Center"
+                        Command="{Binding SetPluginsTabCommand}" CommandParameter="Installed">
+                  <StackPanel Orientation="Horizontal" Spacing="6">
+                    <controls:SvgIcon IconName="sliders" Width="13" Height="13" Foreground="#60a5fa" />
+                    <TextBlock Text="Manage Installed &amp; Custom MCP" FontSize="12" />
+                  </StackPanel>
+                </Button>
+                <StackPanel Spacing="4" Margin="0,0,18,0">
+                  <TextBlock Text="Universal Portable Connectors" FontSize="15" FontWeight="SemiBold" Foreground="#f3f4f6" />
+                  <TextBlock Text="Zero Node.js or external runtime required. Credentials stay encrypted with Windows DPAPI inside data/connectors.json, and Ask rules always prompt even in Turbo mode."
+                             FontSize="12" Foreground="#9a9aa6" TextWrapping="Wrap" />
+                </StackPanel>
+              </DockPanel>
+            </Border>
+
+            <!-- Built-in Connectors Catalog -->
+            <ItemsControl ItemsSource="{Binding MarketplaceConnectors}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <UniformGrid Columns="2" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate DataType="vm:ConnectorCardViewModel">
+                  <Border Background="#121216" BorderBrush="#24242a" BorderThickness="1" CornerRadius="12" Padding="15" Margin="0,0,12,12">
+                    <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
+                      <DockPanel Grid.Row="0" LastChildFill="True">
+                        <Button DockPanel.Dock="Right" Classes="OutlineBtn" Padding="10,5" VerticalAlignment="Top"
+                                Command="{Binding $parent[UserControl].DataContext.OpenConnectorDetailCommand}"
                                 CommandParameter="{Binding}">
                           <StackPanel Orientation="Horizontal" Spacing="5">
-                            <controls:SvgIcon IconName="refresh" Width="12" Height="12" Foreground="#60a5fa" />
-                            <TextBlock Text="Discover" FontSize="11.5" />
+                            <controls:SvgIcon IconName="{Binding PrimaryButtonIcon}" Width="12" Height="12" Foreground="#60a5fa" />
+                            <TextBlock Text="{Binding PrimaryButtonText}" FontSize="11.5" />
                           </StackPanel>
                         </Button>
-                        <Button Classes="OutlineBtn" Padding="9,4"
-                                Command="{Binding $parent[UserControl].DataContext.TogglePluginCommand}"
-                                CommandParameter="{Binding}">
-                          <TextBlock Text="{Binding Enabled, StringFormat='On: {0}'}" FontSize="11.5" />
-                        </Button>
-                        <Button Classes="IconBtn" ToolTip.Tip="Delete plugin"
-                                Command="{Binding $parent[UserControl].DataContext.DeletePluginCommand}"
-                                CommandParameter="{Binding}">
-                          <controls:SvgIcon IconName="trash" Width="14" Height="14" Foreground="#f87171" />
-                        </Button>
-                      </StackPanel>
 
-                      <StackPanel Spacing="2">
-                        <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold" Foreground="#f3f4f6" />
-                        <TextBlock Text="{Binding LastStatus}" FontSize="11" Foreground="#a78bfa" />
-                      </StackPanel>
-                    </DockPanel>
-
-                    <TextBlock Text="{Binding Description}" FontSize="12" Foreground="#9a9aa6" TextWrapping="Wrap" />
-
-                    <Border Background="#0c0c10" BorderBrush="#22222a" BorderThickness="1" CornerRadius="7" Padding="8,5">
-                      <TextBlock Text="{Binding Command}" FontSize="11" Foreground="#d4d4d8" />
-                    </Border>
-
-                    <ItemsControl ItemsSource="{Binding DiscoveredTools}">
-                      <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
-                      </ItemsControl.ItemsPanel>
-                      <ItemsControl.ItemTemplate>
-                        <DataTemplate DataType="models:McpToolDefinition">
-                          <Border Background="#1a1a24" BorderBrush="#2e2e3d" BorderThickness="1" CornerRadius="5" Padding="6,2" Margin="0,0,5,4">
-                            <TextBlock Text="{Binding Name}" FontSize="10.5" Foreground="#a78bfa" />
+                        <StackPanel Orientation="Horizontal" Spacing="11" VerticalAlignment="Center">
+                          <Border Width="38" Height="38" CornerRadius="9" Background="#191922" BorderBrush="#272733" BorderThickness="1">
+                            <controls:SvgIcon IconName="{Binding IconName}" Width="22" Height="22" Foreground="{Binding IconAccentBrush}"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center" />
                           </Border>
-                        </DataTemplate>
-                      </ItemsControl.ItemTemplate>
-                    </ItemsControl>
+                          <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                              <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold" Foreground="#f3f4f6" />
+                              <Border Background="#1a1a22" CornerRadius="5" Padding="5,1">
+                                <TextBlock Text="{Binding MarketplaceGroup}" FontSize="10" Foreground="#9a9aa6" />
+                              </Border>
+                            </StackPanel>
+                            <TextBlock Text="{Binding Handle}" FontSize="11" Foreground="#71717a" />
+                          </StackPanel>
+                        </StackPanel>
+                      </DockPanel>
+
+                      <TextBlock Grid.Row="1" Text="{Binding Description}" FontSize="12" Foreground="#9a9aa6" TextWrapping="Wrap" />
+
+                      <DockPanel Grid.Row="2" LastChildFill="True">
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding TotalActions, StringFormat='{}{0} actions'}" FontSize="11" Foreground="#666672" VerticalAlignment="Center" />
+                        <Border HorizontalAlignment="Left" Background="{Binding StatusBadgeBg}" CornerRadius="999" Padding="8,2">
+                          <TextBlock Text="{Binding StatusBadgeText}" FontSize="10.5" Foreground="{Binding StatusBadgeBrush}" />
+                        </Border>
+                      </DockPanel>
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </ScrollViewer>
+
+        <!-- TAB 2: INSTALLED (BUILT-IN CONNECTORS + CUSTOM MCP SERVERS) -->
+        <ScrollViewer Grid.Row="2" IsVisible="{Binding IsPluginsInstalledTab}" VerticalScrollBarVisibility="Auto">
+          <StackPanel Spacing="20" Margin="0,0,0,18">
+
+            <!-- Section 1: Installed Built-in Connectors -->
+            <StackPanel Spacing="10">
+              <DockPanel>
+                <TextBlock Text="Installed Connectors" FontSize="14" FontWeight="SemiBold" Foreground="#f3f4f6" VerticalAlignment="Center" />
+              </DockPanel>
+
+              <Border IsVisible="{Binding !HasInstalledConnectors}"
+                      Background="#101014" BorderBrush="#22222a" BorderThickness="1" CornerRadius="10" Padding="16">
+                <DockPanel>
+                  <Button DockPanel.Dock="Right" Classes="PrimaryBtn" Padding="12,5"
+                          Command="{Binding SetPluginsTabCommand}" CommandParameter="Marketplace">
+                    <TextBlock Text="Browse Marketplace" FontSize="12" />
+                  </Button>
+                  <TextBlock Text="No built-in connectors installed yet. Add GitHub, Cloudflare, Gmail, Google Drive, or OneDrive from the Marketplace."
+                             FontSize="12" Foreground="#9a9aa6" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,14,0" />
+                </DockPanel>
+              </Border>
+
+              <ItemsControl ItemsSource="{Binding InstalledConnectors}" IsVisible="{Binding HasInstalledConnectors}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="vm:ConnectorCardViewModel">
+                    <Border Background="#121216" BorderBrush="#24242a" BorderThickness="1" CornerRadius="12" Padding="14" Margin="0,0,0,8">
+                      <DockPanel LastChildFill="True">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                          <Border Background="{Binding StatusBadgeBg}" CornerRadius="999" Padding="9,3" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding StatusBadgeText}" FontSize="11" Foreground="{Binding StatusBadgeBrush}" />
+                          </Border>
+                          <Button Classes="OutlineBtn" Padding="10,5"
+                                  Command="{Binding $parent[UserControl].DataContext.ToggleConnectorCardEnabledCommand}"
+                                  CommandParameter="{Binding}">
+                            <TextBlock Text="{Binding Enabled, StringFormat='On: {0}'}" FontSize="11.5" />
+                          </Button>
+                          <Button Classes="OutlineBtn" Padding="10,5"
+                                  Command="{Binding $parent[UserControl].DataContext.OpenConnectorDetailCommand}"
+                                  CommandParameter="{Binding}">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                              <controls:SvgIcon IconName="sliders" Width="12" Height="12" Foreground="#60a5fa" />
+                              <TextBlock Text="Configure" FontSize="11.5" />
+                            </StackPanel>
+                          </Button>
+                        </StackPanel>
+
+                        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                          <Border Width="36" Height="36" CornerRadius="8" Background="#191922" BorderBrush="#272733" BorderThickness="1">
+                            <controls:SvgIcon IconName="{Binding IconName}" Width="20" Height="20" Foreground="{Binding IconAccentBrush}"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center" />
+                          </Border>
+                          <StackPanel Spacing="2">
+                            <StackPanel Orientation="Horizontal" Spacing="7">
+                              <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold" Foreground="#f3f4f6" />
+                              <TextBlock Text="{Binding Handle}" FontSize="11.5" Foreground="#71717a" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <TextBlock Text="{Binding LastStatus}" FontSize="11.5" Foreground="#9a9aa6" TextTrimming="CharacterEllipsis" MaxWidth="460" />
+                          </StackPanel>
+                        </StackPanel>
+                      </DockPanel>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+
+            <!-- Section 2: Custom MCP Servers -->
+            <StackPanel Spacing="10">
+              <DockPanel>
+                <Button DockPanel.Dock="Right" Classes="OutlineBtn" Padding="10,5"
+                        Command="{Binding ToggleCustomMcpFormCommand}">
+                  <StackPanel Orientation="Horizontal" Spacing="5">
+                    <controls:SvgIcon IconName="plus" Width="12" Height="12" Foreground="#a78bfa" />
+                    <TextBlock Text="Add Custom MCP Server" FontSize="11.5" />
                   </StackPanel>
-                </Border>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
+                </Button>
+                <TextBlock Text="Custom MCP Servers (Stdio / HTTP)" FontSize="14" FontWeight="SemiBold" Foreground="#f3f4f6" VerticalAlignment="Center" />
+              </DockPanel>
+
+              <!-- Collapsible Add MCP Form -->
+              <Border IsVisible="{Binding IsCustomMcpFormVisible}"
+                      Background="#121216" BorderBrush="#2a2a36" BorderThickness="1" CornerRadius="12" Padding="16">
+                <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="10">
+                  <StackPanel Grid.Row="0" Grid.Column="0" Spacing="4">
+                    <TextBlock Text="Name" FontSize="11.5" Foreground="#9a9aa6" />
+                    <TextBox Text="{Binding PluginName, Mode=TwoWay}" PlaceholderText="e.g. Filesystem MCP" />
+                  </StackPanel>
+                  <StackPanel Grid.Row="0" Grid.Column="1" Spacing="4">
+                    <TextBlock Text="Description" FontSize="11.5" Foreground="#9a9aa6" />
+                    <TextBox Text="{Binding PluginDesc, Mode=TwoWay}" PlaceholderText="Optional short description" />
+                  </StackPanel>
+                  <StackPanel Grid.Row="1" Grid.Column="0" Spacing="4">
+                    <TextBlock Text="Command (Stdio)" FontSize="11.5" Foreground="#9a9aa6" />
+                    <TextBox Text="{Binding PluginCommand, Mode=TwoWay}" PlaceholderText="npx" />
+                  </StackPanel>
+                  <StackPanel Grid.Row="1" Grid.Column="1" Spacing="4">
+                    <TextBlock Text="Arguments" FontSize="11.5" Foreground="#9a9aa6" />
+                    <TextBox Text="{Binding PluginArgs, Mode=TwoWay}" PlaceholderText="-y @modelcontextprotocol/server-filesystem ." />
+                  </StackPanel>
+                  <StackPanel Grid.Row="2" Grid.ColumnSpan="2" Spacing="4">
+                    <TextBlock Text="HTTP Endpoint (optional — leave Command empty for HTTP)" FontSize="11.5" Foreground="#9a9aa6" />
+                    <TextBox Text="{Binding PluginUrl, Mode=TwoWay}" PlaceholderText="http://localhost:3001/mcp" />
+                  </StackPanel>
+                  <StackPanel Grid.Row="3" Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                    <Button Classes="OutlineBtn" Command="{Binding ToggleCustomMcpFormCommand}">
+                      <TextBlock Text="Cancel" FontSize="12" />
+                    </Button>
+                    <Button Classes="PrimaryBtn" Command="{Binding AddPluginCommand}">
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <controls:SvgIcon IconName="plus" Width="13" Height="13" Foreground="#ffffff" />
+                        <TextBlock Text="Save MCP Server" FontSize="12" />
+                      </StackPanel>
+                    </Button>
+                  </StackPanel>
+                </Grid>
+              </Border>
+
+              <Border IsVisible="{Binding !HasCustomMcpPlugins}"
+                      Background="#101014" BorderBrush="#22222a" BorderThickness="1" CornerRadius="10" Padding="14">
+                <TextBlock Text="No custom MCP servers added. Click 'Add Custom MCP Server' above to connect external Stdio or HTTP JSON-RPC servers."
+                           FontSize="12" Foreground="#71717a" />
+              </Border>
+
+              <ItemsControl ItemsSource="{Binding PluginsList}" IsVisible="{Binding HasCustomMcpPlugins}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="models:McpPluginConfig">
+                    <Border Background="#121216" BorderBrush="#24242a" BorderThickness="1" CornerRadius="12" Padding="14" Margin="0,0,0,8">
+                      <StackPanel Spacing="8">
+                        <DockPanel>
+                          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6">
+                            <Button Classes="OutlineBtn" Padding="9,4"
+                                    Command="{Binding $parent[UserControl].DataContext.TestPluginCommand}"
+                                    CommandParameter="{Binding}">
+                              <StackPanel Orientation="Horizontal" Spacing="5">
+                                <controls:SvgIcon IconName="refresh" Width="12" Height="12" Foreground="#60a5fa" />
+                                <TextBlock Text="Discover" FontSize="11.5" />
+                              </StackPanel>
+                            </Button>
+                            <Button Classes="OutlineBtn" Padding="9,4"
+                                    Command="{Binding $parent[UserControl].DataContext.OpenCustomMcpDetailCommand}"
+                                    CommandParameter="{Binding}">
+                              <StackPanel Orientation="Horizontal" Spacing="5">
+                                <controls:SvgIcon IconName="shield" Width="12" Height="12" Foreground="#a78bfa" />
+                                <TextBlock Text="Permissions" FontSize="11.5" />
+                              </StackPanel>
+                            </Button>
+                            <Button Classes="OutlineBtn" Padding="9,4"
+                                    Command="{Binding $parent[UserControl].DataContext.TogglePluginCommand}"
+                                    CommandParameter="{Binding}">
+                              <TextBlock Text="{Binding Enabled, StringFormat='On: {0}'}" FontSize="11.5" />
+                            </Button>
+                            <Button Classes="IconBtn" ToolTip.Tip="Delete plugin"
+                                    Command="{Binding $parent[UserControl].DataContext.DeletePluginCommand}"
+                                    CommandParameter="{Binding}">
+                              <controls:SvgIcon IconName="trash" Width="14" Height="14" Foreground="#f87171" />
+                            </Button>
+                          </StackPanel>
+
+                          <StackPanel Spacing="2">
+                            <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold" Foreground="#f3f4f6" />
+                            <TextBlock Text="{Binding LastStatus}" FontSize="11" Foreground="#a78bfa" />
+                          </StackPanel>
+                        </DockPanel>
+
+                        <TextBlock Text="{Binding Description}" FontSize="12" Foreground="#9a9aa6" TextWrapping="Wrap" />
+                      </StackPanel>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+
+          </StackPanel>
         </ScrollViewer>
 
       </Grid>
     </Grid>
+
+    <!-- ==================== VIEW 2: CONNECTOR DETAIL & GRANULAR PERMISSIONS ==================== -->
+    <Grid IsVisible="{Binding IsConnectorDetailOpen}" Margin="28,18">
+      <Grid RowDefinitions="Auto,*" DataContext="{Binding SelectedConnectorDetail}">
+
+        <!-- Back Bar: <- Connectors -->
+        <Button Grid.Row="0" HorizontalAlignment="Left" Padding="8,5" CornerRadius="8" Margin="0,0,0,14"
+                Command="{Binding $parent[UserControl].DataContext.CloseConnectorDetailCommand}">
+          <StackPanel Orientation="Horizontal" Spacing="7">
+            <controls:SvgIcon IconName="arrow-left" Width="14" Height="14" Foreground="#e5e7eb" />
+            <TextBlock Text="Connectors" FontSize="13" FontWeight="Medium" Foreground="#e5e7eb" />
+          </StackPanel>
+        </Button>
+
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+          <StackPanel MaxWidth="760" HorizontalAlignment="Center" Width="760" Spacing="18" Margin="0,0,0,28">
+
+            <!-- Connector Identity Header -->
+            <StackPanel Spacing="12">
+              <Border Width="48" Height="48" CornerRadius="12" Background="#16161e" BorderBrush="#2a2a36" BorderThickness="1" HorizontalAlignment="Left">
+                <controls:SvgIcon IconName="{Binding IconName}" Width="28" Height="28" Foreground="{Binding IconAccentBrush}"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+
+              <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                  <Button Classes="OutlineBtn" Padding="12,6" CornerRadius="999"
+                          Command="{Binding $parent[UserControl].DataContext.ToggleSelectedConnectorEnabledCommand}">
+                    <TextBlock Text="{Binding EnabledToggleText}" FontSize="12" />
+                  </Button>
+                  <Button Classes="PrimaryBtn" Padding="14,6" CornerRadius="999"
+                          IsVisible="{Binding IsConnected}"
+                          Command="{Binding $parent[UserControl].DataContext.DisconnectSelectedConnectorCommand}">
+                    <TextBlock Text="Disconnect" FontSize="12" />
+                  </Button>
+                  <Button Classes="OutlineBtn" Padding="12,6" CornerRadius="999"
+                          IsVisible="{Binding IsCustomMcp}"
+                          Command="{Binding $parent[UserControl].DataContext.RediscoverSelectedCustomMcpCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                      <controls:SvgIcon IconName="refresh" Width="12" Height="12" Foreground="#60a5fa" />
+                      <TextBlock Text="Rediscover" FontSize="12" />
+                    </StackPanel>
+                  </Button>
+                  <Button Classes="IconBtn" ToolTip.Tip="More connector options">
+                    <controls:SvgIcon IconName="more-horizontal" Width="16" Height="16" Foreground="#d4d4d8" />
+                    <Button.Flyout>
+                      <Flyout Placement="BottomEdgeAlignedRight">
+                        <Border Background="#16161a" BorderBrush="#2f2f38" BorderThickness="1" CornerRadius="10" Padding="5" MinWidth="200">
+                          <StackPanel Spacing="2">
+                            <Button Classes="ListRow" Command="{Binding ResetPermissionsCommand}">
+                              <TextBlock Text="Reset permissions to default" FontSize="12" Foreground="#e5e7eb" />
+                            </Button>
+                            <Button Classes="ListRow" Command="{Binding UninstallCommand}">
+                              <TextBlock Text="Remove connector" FontSize="12" Foreground="#f87171" />
+                            </Button>
+                          </StackPanel>
+                        </Border>
+                      </Flyout>
+                    </Button.Flyout>
+                  </Button>
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding Name}" FontSize="22" FontWeight="SemiBold" Foreground="#f3f4f6" VerticalAlignment="Center" />
+                  <Border Background="#1c1c24" BorderBrush="#2c2c38" BorderThickness="1" CornerRadius="999" Padding="10,3" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Handle}" FontSize="11.5" Foreground="#d4d4d8" />
+                  </Border>
+                </StackPanel>
+              </DockPanel>
+
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Text="{Binding ConnectionPillText}" FontSize="12" FontWeight="Medium" Foreground="{Binding ConnectionPillBrush}" />
+                <TextBlock Text="·" FontSize="12" Foreground="#52525b" />
+                <TextBlock Text="{Binding StatusText}" FontSize="12" Foreground="#9a9aa6" TextWrapping="Wrap" />
+              </StackPanel>
+            </StackPanel>
+
+            <!-- Credentials & Authentication Card (Built-in Connectors) -->
+            <Border IsVisible="{Binding IsBuiltIn}" Background="#111116" BorderBrush="#24242c" BorderThickness="1" CornerRadius="12" Padding="16">
+              <StackPanel Spacing="12">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <controls:SvgIcon IconName="key" Width="14" Height="14" Foreground="#60a5fa" />
+                  <TextBlock Text="Authentication (Encrypted with Windows DPAPI)" FontSize="13" FontWeight="SemiBold" Foreground="#f3f4f6" />
+                </StackPanel>
+
+                <!-- API Token Flow (GitHub / Cloudflare) -->
+                <StackPanel IsVisible="{Binding IsApiTokenAuth}" Spacing="10">
+                  <StackPanel Spacing="4">
+                    <TextBlock Text="{Binding TokenFieldLabel}" FontSize="11.5" Foreground="#9a9aa6" />
+                    <TextBox Text="{Binding ApiTokenInput, Mode=TwoWay}" PasswordChar="•" PlaceholderText="{Binding TokenFieldPlaceholder}" />
+                  </StackPanel>
+                  <StackPanel IsVisible="{Binding IsCloudflare}" Spacing="4">
+                    <TextBlock Text="Default Cloudflare Account ID (optional, for Pages / Workers / R2)" FontSize="11.5" Foreground="#9a9aa6" />
+                    <TextBox Text="{Binding AccountIdInput, Mode=TwoWay}" PlaceholderText="32-character Cloudflare Account ID" />
+                  </StackPanel>
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button Classes="PrimaryBtn"
+                            Command="{Binding $parent[UserControl].DataContext.SaveAndTestConnectorCommand}">
+                      <TextBlock Text="Save &amp; Test Connection" FontSize="12" />
+                    </Button>
+                    <TextBlock IsVisible="{Binding HasSavedCredentials}" Text="Token stored securely (leave blank to keep existing)" FontSize="11" Foreground="#71717a" VerticalAlignment="Center" />
+                  </StackPanel>
+                </StackPanel>
+
+                <!-- OAuth2 PKCE Flow (Google Workspace / OneDrive) -->
+                <StackPanel IsVisible="{Binding IsOAuthAuth}" Spacing="10">
+                  <TextBlock Text="{Binding OAuthSetupHint}" FontSize="11.5" Foreground="#9a9aa6" TextWrapping="Wrap" />
+                  <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                    <StackPanel Grid.Column="0" Spacing="4">
+                      <TextBlock Text="OAuth Client ID" FontSize="11.5" Foreground="#9a9aa6" />
+                      <TextBox Text="{Binding OAuthClientIdInput, Mode=TwoWay}" PlaceholderText="Paste OAuth Client ID..." />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Spacing="4">
+                      <TextBlock Text="OAuth Client Secret (optional)" FontSize="11.5" Foreground="#9a9aa6" />
+                      <TextBox Text="{Binding OAuthClientSecretInput, Mode=TwoWay}" PasswordChar="•" PlaceholderText="Optional for public PKCE clients" />
+                    </StackPanel>
+                  </Grid>
+                  <StackPanel Spacing="4">
+                    <TextBlock Text="Or paste Manual OAuth Access Token (optional)" FontSize="11.5" Foreground="#9a9aa6" />
+                    <TextBox Text="{Binding ManualAccessTokenInput, Mode=TwoWay}" PasswordChar="•" PlaceholderText="ya29.... or eyJ..." />
+                  </StackPanel>
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button Classes="PrimaryBtn"
+                            Command="{Binding $parent[UserControl].DataContext.ConnectConnectorOAuthCommand}">
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <controls:SvgIcon IconName="external-link" Width="13" Height="13" Foreground="#ffffff" />
+                        <TextBlock Text="Sign in with Browser (OAuth2)" FontSize="12" />
+                      </StackPanel>
+                    </Button>
+                    <Button Classes="OutlineBtn"
+                            Command="{Binding $parent[UserControl].DataContext.SaveAndTestConnectorCommand}">
+                      <TextBlock Text="Save &amp; Test Token" FontSize="12" />
+                    </Button>
+                  </StackPanel>
+                </StackPanel>
+              </StackPanel>
+            </Border>
+
+            <!-- Available Actions Header -->
+            <StackPanel Spacing="4" Margin="0,4,0,0">
+              <TextBlock Text="Available actions" FontSize="14" FontWeight="SemiBold" Foreground="#f3f4f6" />
+              <TextBlock Text="Choose how often KryonDesk asks for permission before completing actions in this app. Connector rules always take priority over Composer mode (Ask still prompts even in Turbo)."
+                         FontSize="12" Foreground="#9a9aa6" TextWrapping="Wrap" />
+            </StackPanel>
+
+            <Border IsVisible="{Binding HasNoDiscoveredActions}" Background="#101014" BorderBrush="#22222a" BorderThickness="1" CornerRadius="10" Padding="14">
+              <TextBlock Text="No actions discovered yet. Click Rediscover to inspect tools exposed by this MCP server." FontSize="12" Foreground="#71717a" />
+            </Border>
+
+            <!-- ==================== GROUP 1: WRITE / DELETE ==================== -->
+            <StackPanel IsVisible="{Binding HasWriteDeleteActions}" Spacing="4">
+              <!-- Root Accordion Row -->
+              <DockPanel LastChildFill="True" Margin="0,4">
+                <Button DockPanel.Dock="Right" Padding="13,6" CornerRadius="999"
+                        Background="#17171e" BorderBrush="#2c2c38" BorderThickness="1">
+                  <StackPanel Orientation="Horizontal" Spacing="7">
+                    <TextBlock Text="{Binding WriteDeleteGroupLabel}" FontSize="12" FontWeight="Medium" Foreground="{Binding WriteDeleteGroupBrush}" />
+                    <controls:SvgIcon IconName="chevron-down" Width="12" Height="12" Foreground="#9a9aa6" />
+                  </StackPanel>
+                  <Button.Flyout>
+                    <Flyout Placement="BottomEdgeAlignedRight">
+                      <Border Background="#16161a" BorderBrush="#2f2f38" BorderThickness="1" CornerRadius="10" Padding="5" MinWidth="170">
+                        <StackPanel Spacing="2">
+                          <Button Classes="ListRow" Command="{Binding SetWriteDeleteAllowCommand}">
+                            <DockPanel>
+                              <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="13" Height="13" Foreground="#34d399" IsVisible="{Binding IsWriteDeleteAllow}" />
+                              <TextBlock Text="Allow all" FontSize="12" Foreground="#34d399" />
+                            </DockPanel>
+                          </Button>
+                          <Button Classes="ListRow" Command="{Binding SetWriteDeleteAskCommand}">
+                            <DockPanel>
+                              <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="13" Height="13" Foreground="#fbbf24" IsVisible="{Binding IsWriteDeleteAsk}" />
+                              <TextBlock Text="Ask every time" FontSize="12" Foreground="#fbbf24" />
+                            </DockPanel>
+                          </Button>
+                          <Button Classes="ListRow" Command="{Binding SetWriteDeleteOffCommand}">
+                            <DockPanel>
+                              <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="13" Height="13" Foreground="#9a9aa6" IsVisible="{Binding IsWriteDeleteOff}" />
+                              <TextBlock Text="Off (disable all)" FontSize="12" Foreground="#9a9aa6" />
+                            </DockPanel>
+                          </Button>
+                        </StackPanel>
+                      </Border>
+                    </Flyout>
+                  </Button.Flyout>
+                </Button>
+
+                <Button HorizontalAlignment="Left" Padding="4,6" CornerRadius="8"
+                        Command="{Binding ToggleWriteDeleteExpandedCommand}">
+                  <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                    <TextBlock Text="Write / delete" FontSize="13.5" FontWeight="SemiBold" Foreground="#f3f4f6" />
+                    <Border Background="#1e1e26" CornerRadius="999" Padding="8,2">
+                      <TextBlock Text="{Binding WriteDeleteCount}" FontSize="11" Foreground="#a1a1aa" />
+                    </Border>
+                    <controls:SvgIcon IconName="{Binding WriteDeleteChevronIcon}" Width="13" Height="13" Foreground="#9a9aa6" />
+                  </StackPanel>
+                </Button>
+              </DockPanel>
+
+              <!-- Child Write / delete Actions -->
+              <ItemsControl ItemsSource="{Binding WriteDeleteActions}" IsVisible="{Binding IsWriteDeleteExpanded}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="vm:ConnectorActionRowViewModel">
+                    <Border BorderBrush="#1a1a22" BorderThickness="0,1,0,0" Padding="4,10">
+                      <DockPanel LastChildFill="True">
+                        <Button DockPanel.Dock="Right" Padding="13,5" CornerRadius="999"
+                                Background="#14141a" BorderBrush="#292934" BorderThickness="1" VerticalAlignment="Center">
+                          <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Text="{Binding PermissionLabel}" FontSize="12" Foreground="{Binding PermissionBrush}" />
+                            <controls:SvgIcon IconName="chevron-down" Width="11" Height="11" Foreground="#71717a" />
+                          </StackPanel>
+                          <Button.Flyout>
+                            <Flyout Placement="BottomEdgeAlignedRight">
+                              <Border Background="#16161a" BorderBrush="#2f2f38" BorderThickness="1" CornerRadius="10" Padding="5" MinWidth="145">
+                                <StackPanel Spacing="2">
+                                  <Button Classes="ListRow" Command="{Binding SetAllowCommand}">
+                                    <DockPanel>
+                                      <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="12" Height="12" Foreground="#34d399" IsVisible="{Binding IsAllow}" />
+                                      <TextBlock Text="Allow" FontSize="12" Foreground="#34d399" />
+                                    </DockPanel>
+                                  </Button>
+                                  <Button Classes="ListRow" Command="{Binding SetAskCommand}">
+                                    <DockPanel>
+                                      <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="12" Height="12" Foreground="#fbbf24" IsVisible="{Binding IsAsk}" />
+                                      <TextBlock Text="Ask" FontSize="12" Foreground="#fbbf24" />
+                                    </DockPanel>
+                                  </Button>
+                                  <Button Classes="ListRow" Command="{Binding SetOffCommand}">
+                                    <DockPanel>
+                                      <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="12" Height="12" Foreground="#9a9aa6" IsVisible="{Binding IsOff}" />
+                                      <TextBlock Text="Off" FontSize="12" Foreground="#9a9aa6" />
+                                    </DockPanel>
+                                  </Button>
+                                </StackPanel>
+                              </Border>
+                            </Flyout>
+                          </Button.Flyout>
+                        </Button>
+
+                        <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,14,0">
+                          <TextBlock Text="{Binding Title}" FontSize="13" Foreground="#e5e7eb" />
+                          <TextBlock Text="{Binding Description}" FontSize="11" Foreground="#71717a" TextWrapping="Wrap" />
+                        </StackPanel>
+                      </DockPanel>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+
+            <!-- ==================== GROUP 2: READ ==================== -->
+            <StackPanel IsVisible="{Binding HasReadActions}" Spacing="4" Margin="0,6,0,0">
+              <!-- Root Accordion Row -->
+              <DockPanel LastChildFill="True" Margin="0,4">
+                <Button DockPanel.Dock="Right" Padding="13,6" CornerRadius="999"
+                        Background="#17171e" BorderBrush="#2c2c38" BorderThickness="1">
+                  <StackPanel Orientation="Horizontal" Spacing="7">
+                    <TextBlock Text="{Binding ReadGroupLabel}" FontSize="12" FontWeight="Medium" Foreground="{Binding ReadGroupBrush}" />
+                    <controls:SvgIcon IconName="chevron-down" Width="12" Height="12" Foreground="#9a9aa6" />
+                  </StackPanel>
+                  <Button.Flyout>
+                    <Flyout Placement="BottomEdgeAlignedRight">
+                      <Border Background="#16161a" BorderBrush="#2f2f38" BorderThickness="1" CornerRadius="10" Padding="5" MinWidth="170">
+                        <StackPanel Spacing="2">
+                          <Button Classes="ListRow" Command="{Binding SetReadAllowCommand}">
+                            <DockPanel>
+                              <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="13" Height="13" Foreground="#34d399" IsVisible="{Binding IsReadAllow}" />
+                              <TextBlock Text="Allow all" FontSize="12" Foreground="#34d399" />
+                            </DockPanel>
+                          </Button>
+                          <Button Classes="ListRow" Command="{Binding SetReadAskCommand}">
+                            <DockPanel>
+                              <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="13" Height="13" Foreground="#fbbf24" IsVisible="{Binding IsReadAsk}" />
+                              <TextBlock Text="Ask every time" FontSize="12" Foreground="#fbbf24" />
+                            </DockPanel>
+                          </Button>
+                          <Button Classes="ListRow" Command="{Binding SetReadOffCommand}">
+                            <DockPanel>
+                              <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="13" Height="13" Foreground="#9a9aa6" IsVisible="{Binding IsReadOff}" />
+                              <TextBlock Text="Off (disable all)" FontSize="12" Foreground="#9a9aa6" />
+                            </DockPanel>
+                          </Button>
+                        </StackPanel>
+                      </Border>
+                    </Flyout>
+                  </Button.Flyout>
+                </Button>
+
+                <Button HorizontalAlignment="Left" Padding="4,6" CornerRadius="8"
+                        Command="{Binding ToggleReadExpandedCommand}">
+                  <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                    <TextBlock Text="Read" FontSize="13.5" FontWeight="SemiBold" Foreground="#f3f4f6" />
+                    <Border Background="#1e1e26" CornerRadius="999" Padding="8,2">
+                      <TextBlock Text="{Binding ReadCount}" FontSize="11" Foreground="#a1a1aa" />
+                    </Border>
+                    <controls:SvgIcon IconName="{Binding ReadChevronIcon}" Width="13" Height="13" Foreground="#9a9aa6" />
+                  </StackPanel>
+                </Button>
+              </DockPanel>
+
+              <!-- Child Read Actions -->
+              <ItemsControl ItemsSource="{Binding ReadActions}" IsVisible="{Binding IsReadExpanded}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="vm:ConnectorActionRowViewModel">
+                    <Border BorderBrush="#1a1a22" BorderThickness="0,1,0,0" Padding="4,10">
+                      <DockPanel LastChildFill="True">
+                        <Button DockPanel.Dock="Right" Padding="13,5" CornerRadius="999"
+                                Background="#14141a" BorderBrush="#292934" BorderThickness="1" VerticalAlignment="Center">
+                          <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Text="{Binding PermissionLabel}" FontSize="12" Foreground="{Binding PermissionBrush}" />
+                            <controls:SvgIcon IconName="chevron-down" Width="11" Height="11" Foreground="#71717a" />
+                          </StackPanel>
+                          <Button.Flyout>
+                            <Flyout Placement="BottomEdgeAlignedRight">
+                              <Border Background="#16161a" BorderBrush="#2f2f38" BorderThickness="1" CornerRadius="10" Padding="5" MinWidth="145">
+                                <StackPanel Spacing="2">
+                                  <Button Classes="ListRow" Command="{Binding SetAllowCommand}">
+                                    <DockPanel>
+                                      <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="12" Height="12" Foreground="#34d399" IsVisible="{Binding IsAllow}" />
+                                      <TextBlock Text="Allow" FontSize="12" Foreground="#34d399" />
+                                    </DockPanel>
+                                  </Button>
+                                  <Button Classes="ListRow" Command="{Binding SetAskCommand}">
+                                    <DockPanel>
+                                      <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="12" Height="12" Foreground="#fbbf24" IsVisible="{Binding IsAsk}" />
+                                      <TextBlock Text="Ask" FontSize="12" Foreground="#fbbf24" />
+                                    </DockPanel>
+                                  </Button>
+                                  <Button Classes="ListRow" Command="{Binding SetOffCommand}">
+                                    <DockPanel>
+                                      <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="12" Height="12" Foreground="#9a9aa6" IsVisible="{Binding IsOff}" />
+                                      <TextBlock Text="Off" FontSize="12" Foreground="#9a9aa6" />
+                                    </DockPanel>
+                                  </Button>
+                                </StackPanel>
+                              </Border>
+                            </Flyout>
+                          </Button.Flyout>
+                        </Button>
+
+                        <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,14,0">
+                          <TextBlock Text="{Binding Title}" FontSize="13" Foreground="#e5e7eb" />
+                          <TextBlock Text="{Binding Description}" FontSize="11" Foreground="#71717a" TextWrapping="Wrap" />
+                        </StackPanel>
+                      </DockPanel>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+
+          </StackPanel>
+        </ScrollViewer>
+
+      </Grid>
+    </Grid>
+
   </Grid>
 </UserControl>

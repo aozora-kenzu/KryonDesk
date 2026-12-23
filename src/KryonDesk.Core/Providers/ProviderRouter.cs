@@ -232,7 +232,8 @@ public sealed class ProviderRouter
 
     public void RecordUsage(ProviderConfig provider, ModelDescriptor? model, string modelId, TokenUsage usage)
     {
-        if (usage.TotalTokens == 0)
+        // Provider berbasis akun/kuota (Antigravity CLI & GitHub Copilot) memiliki panel kuota live tersendiri, tidak dicatat sebagai BYOK token/cost
+        if (provider.IsAccountBased || usage.TotalTokens == 0)
         {
             return;
         }

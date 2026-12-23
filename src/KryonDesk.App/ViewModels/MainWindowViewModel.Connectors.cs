@@ -1,0 +1,443 @@
+using System.Collections.ObjectModel;
+using Avalonia.Media;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using KryonDesk.Core.Connectors;
+using KryonDesk.Core.Models;
+using KryonDesk.Core.Security;
+
+namespace KryonDesk.App.ViewModels;
+
+public sealed partial class MainWindowViewModel
+{
+    private readonly ConnectorManagerService? _connectorManager;
+    private List<ConnectorConfig> _connectors = [];
+
+    [ObservableProperty] private string _pluginsTab = "Marketplace"; // Marketplace | Installed
+    [ObservableProperty] private string _pluginsSearchQuery = string.Empty;
+    [ObservableProperty] private ConnectorDetailViewModel? _selectedConnectorDetail;
+    [ObservableProperty] private bool _isConnectorBusy;
+    [ObservableProperty] private bool _isCustomMcpFormVisible;
+
+    public ObservableCollection<ConnectorCardViewModel> MarketplaceConnectors { get; } = [];
+    public ObservableCollection<ConnectorCardViewModel> InstalledConnectors { get; } = [];
+
+    public bool IsConnectorDetailOpen => SelectedConnectorDetail is not null;
+    public bool IsPluginsMarketplaceTab => PluginsTab == "Marketplace";
+    public bool IsPluginsInstalledTab => PluginsTab == "Installed";
+    public bool HasInstalledConnectors => InstalledConnectors.Count > 0;
+    public bool HasCustomMcpPlugins => PluginsList.Count > 0;
+
+    public IBrush MarketplaceTabBg => IsPluginsMarketplaceTab ? Brush.Parse("#24242d") : Brushes.Transparent;
+    public IBrush InstalledTabBg => IsPluginsInstalledTab ? Brush.Parse("#24242d") : Brushes.Transparent;
+    public IBrush MarketplaceTabFg => IsPluginsMarketplaceTab ? Brush.Parse("#f3f4f6") : Brush.Parse("#9a9aa6");
+    public IBrush InstalledTabFg => IsPluginsInstalledTab ? Brush.Parse("#f3f4f6") : Brush.Parse("#9a9aa6");
+
+    partial void OnPluginsTabChanged(string value)
+    {
+        OnPropertyChanged(nameof(IsPluginsMarketplaceTab));
+        OnPropertyChanged(nameof(IsPluginsInstalledTab));
+        OnPropertyChanged(nameof(MarketplaceTabBg));
+        OnPropertyChanged(nameof(InstalledTabBg));
+        OnPropertyChanged(nameof(MarketplaceTabFg));
+        OnPropertyChanged(nameof(InstalledTabFg));
+    }
+
+    partial void OnPluginsSearchQueryChanged(string value)
+    {
+        RefreshConnectorCollections();
+    }
+
+    partial void OnSelectedConnectorDetailChanged(ConnectorDetailViewModel? value)
+    {
+        OnPropertyChanged(nameof(IsConnectorDetailOpen));
+    }
+
+    private void InitializeConnectors()
+    {
+        _connectors = _connectorManager?.LoadCatalogWithState() ?? [];
+        RefreshConnectorCollections();
+    }
+
+    private List<ConnectorConfig> GetActiveConnectorsSnapshot()
+        => [.. _connectors.Where(c => c.IsInstalled && c.Enabled && c.IsConnected)];
+
+    private void RefreshConnectorCollections()
+    {
+        var query = (PluginsSearchQuery ?? string.Empty).Trim();
+
+        MarketplaceConnectors.Clear();
+        InstalledConnectors.Clear();
+
+        foreach (var cfg in _connectors)
+        {
+            var provider = _connectorManager?.GetProvider(cfg.Kind);
+            var card = new ConnectorCardViewModel(cfg, provider);
+
+            var matches = string.IsNullOrEmpty(query) ||
+                          cfg.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                          cfg.Handle.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                          cfg.Description.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                          cfg.MarketplaceGroup.Contains(query, StringComparison.OrdinalIgnoreCase);
+
+            if (matches)
+            {
+                MarketplaceConnectors.Add(card);
+            }
+
+            if (cfg.IsInstalled && matches)
+            {
+                InstalledConnectors.Add(card);
+            }
+        }
+
+        OnPropertyChanged(nameof(HasInstalledConnectors));
+        OnPropertyChanged(nameof(HasCustomMcpPlugins));
+        OnPropertyChanged(nameof(EnabledPluginsCount));
+    }
+
+    private void PersistConnectors()
+    {
+        _connectorManager?.SaveAll(_connectors);
+        RefreshConnectorCollections();
+        SelectedConnectorDetail?.SyncGroupPermissionsFromModel();
+    }
+
+    [RelayCommand]
+    private void SetPluginsTab(string tab)
+    {
+        if (string.IsNullOrWhiteSpace(tab)) return;
+        PluginsTab = tab;
+        SelectedConnectorDetail = null;
+    }
+
+    [RelayCommand]
+    private void ToggleCustomMcpForm()
+    {
+        IsCustomMcpFormVisible = !IsCustomMcpFormVisible;
+    }
+
+    [RelayCommand]
+    private void OpenConnectorDetail(ConnectorCardViewModel? card)
+    {
+        if (card is null || card.Provider is null) return;
+
+        if (!card.Config.IsInstalled)
+        {
+            card.Config.IsInstalled = true;
+            card.Config.Enabled = true;
+            PersistConnectors();
+        }
+
+        SelectedConnectorDetail = new ConnectorDetailViewModel(
+            card.Config,
+            card.Provider,
+            OnDetailActionPermissionChanged,
+            ApplyDetailGroupPermission,
+            ResetDetailPermissions,
+            UninstallSelectedConnector);
+    }
+
+    [RelayCommand]
+    private void OpenCustomMcpDetail(McpPluginConfig? plugin)
+    {
+        if (plugin is null) return;
+        SelectedConnectorDetail = new ConnectorDetailViewModel(
+            plugin,
+            OnDetailActionPermissionChanged,
+            ApplyDetailGroupPermission,
+            ResetDetailPermissions,
+            UninstallSelectedConnector);
+    }
+
+    [RelayCommand]
+    private void CloseConnectorDetail()
+    {
+        SelectedConnectorDetail = null;
+        RefreshConnectorCollections();
+    }
+
+    [RelayCommand]
+    private void ToggleConnectorCardEnabled(ConnectorCardViewModel? card)
+    {
+        if (card is null) return;
+        card.Config.Enabled = !card.Config.Enabled;
+        PersistConnectors();
+    }
+
+    [RelayCommand]
+    private void ToggleSelectedConnectorEnabled()
+    {
+        var detail = SelectedConnectorDetail;
+        if (detail is null) return;
+
+        if (detail.IsBuiltIn && detail.BuiltInConfig is not null)
+        {
+            detail.BuiltInConfig.Enabled = !detail.BuiltInConfig.Enabled;
+            PersistConnectors();
+        }
+        else if (detail.CustomPlugin is not null)
+        {
+            detail.CustomPlugin.Enabled = !detail.CustomPlugin.Enabled;
+            _store.SavePlugins(_plugins);
+            ReloadAuxCollections();
+            detail.SyncGroupPermissionsFromModel();
+        }
+    }
+
+    [RelayCommand]
+    private void ToggleDetailWriteDeleteExpanded()
+    {
+        if (SelectedConnectorDetail is not null)
+        {
+            SelectedConnectorDetail.IsWriteDeleteExpanded = !SelectedConnectorDetail.IsWriteDeleteExpanded;
+        }
+    }
+
+    [RelayCommand]
+    private void ToggleDetailReadExpanded()
+    {
+        if (SelectedConnectorDetail is not null)
+        {
+            SelectedConnectorDetail.IsReadExpanded = !SelectedConnectorDetail.IsReadExpanded;
+        }
+    }
+
+    private void ApplyDetailGroupPermission(ConnectorActionCategory category, ConnectorActionPermission perm)
+    {
+        var detail = SelectedConnectorDetail;
+        if (detail is null) return;
+
+        if (detail.IsBuiltIn && detail.BuiltInConfig is not null && detail.BuiltInProvider is not null)
+        {
+            ConnectorPolicyEvaluator.SetGroupPermission(detail.BuiltInConfig, detail.BuiltInProvider.Actions, category, perm);
+            PersistConnectors();
+        }
+        else if (detail.CustomPlugin is not null)
+        {
+            ConnectorPolicyEvaluator.SetGroupPermission(detail.CustomPlugin, category, perm);
+            _store.SavePlugins(_plugins);
+            detail.SyncGroupPermissionsFromModel();
+        }
+    }
+
+    [RelayCommand]
+    private void SetDetailGroupPermission(string? param)
+    {
+        if (string.IsNullOrWhiteSpace(param)) return;
+        var parts = param.Split(':');
+        if (parts.Length != 2) return;
+
+        var category = parts[0].Equals("Read", StringComparison.OrdinalIgnoreCase)
+            ? ConnectorActionCategory.Read
+            : ConnectorActionCategory.WriteDelete;
+
+        var perm = parts[1].ToLowerInvariant() switch
+        {
+            "allow" => ConnectorActionPermission.Allow,
+            "off" => ConnectorActionPermission.Off,
+            _ => ConnectorActionPermission.Ask
+        };
+
+        ApplyDetailGroupPermission(category, perm);
+    }
+
+    private void OnDetailActionPermissionChanged(ConnectorActionRowViewModel row, ConnectorActionPermission next)
+    {
+        var detail = SelectedConnectorDetail;
+        if (detail is null) return;
+
+        if (detail.IsBuiltIn && detail.BuiltInConfig is not null && detail.BuiltInProvider is not null)
+        {
+            var actionDef = detail.BuiltInProvider.Actions.FirstOrDefault(a => a.Name == row.Name);
+            if (actionDef is null) return;
+            ConnectorPolicyEvaluator.SetActionPermission(detail.BuiltInConfig, detail.BuiltInProvider.Actions, actionDef, next);
+            PersistConnectors();
+        }
+        else if (detail.CustomPlugin is not null)
+        {
+            var toolDef = detail.CustomPlugin.DiscoveredTools.FirstOrDefault(t => t.Name == row.Name);
+            if (toolDef is null) return;
+            ConnectorPolicyEvaluator.SetActionPermission(detail.CustomPlugin, toolDef, next);
+            _store.SavePlugins(_plugins);
+            detail.SyncGroupPermissionsFromModel();
+        }
+    }
+
+    [RelayCommand]
+    private void ResetDetailPermissions()
+    {
+        var detail = SelectedConnectorDetail;
+        if (detail is null) return;
+
+        if (detail.IsBuiltIn && detail.BuiltInConfig is not null && detail.BuiltInProvider is not null)
+        {
+            ConnectorPolicyEvaluator.SetGroupPermission(detail.BuiltInConfig, detail.BuiltInProvider.Actions, ConnectorActionCategory.Read, ConnectorActionPermission.Allow);
+            ConnectorPolicyEvaluator.SetGroupPermission(detail.BuiltInConfig, detail.BuiltInProvider.Actions, ConnectorActionCategory.WriteDelete, ConnectorActionPermission.Ask);
+            PersistConnectors();
+            ShowToast($"Reset permissions for {detail.Name} to defaults (Read: Allow, Write / delete: Ask).", "info");
+        }
+        else if (detail.CustomPlugin is not null)
+        {
+            ConnectorPolicyEvaluator.SetGroupPermission(detail.CustomPlugin, ConnectorActionCategory.Read, ConnectorActionPermission.Allow);
+            ConnectorPolicyEvaluator.SetGroupPermission(detail.CustomPlugin, ConnectorActionCategory.WriteDelete, ConnectorActionPermission.Ask);
+            _store.SavePlugins(_plugins);
+            detail.SyncGroupPermissionsFromModel();
+            ShowToast($"Reset permissions for {detail.Name} to defaults.", "info");
+        }
+    }
+
+    [RelayCommand]
+    private async Task SaveAndTestConnectorAsync()
+    {
+        var detail = SelectedConnectorDetail;
+        if (detail is null || !detail.IsBuiltIn || detail.BuiltInConfig is null || _connectorManager is null || IsConnectorBusy)
+        {
+            return;
+        }
+
+        IsConnectorBusy = true;
+        try
+        {
+            var cfg = detail.BuiltInConfig;
+            cfg.IsInstalled = true;
+
+            if (detail.IsApiTokenAuth)
+            {
+                if (!string.IsNullOrWhiteSpace(detail.ApiTokenInput))
+                {
+                    cfg.EncryptedSecrets["token"] = DpapiSecretStore.Encrypt(detail.ApiTokenInput.Trim());
+                    detail.ApiTokenInput = string.Empty;
+                }
+                if (detail.IsCloudflare)
+                {
+                    cfg.Settings["account_id"] = detail.AccountIdInput.Trim();
+                }
+            }
+            else if (detail.IsOAuthAuth)
+            {
+                if (!string.IsNullOrWhiteSpace(detail.OAuthClientIdInput))
+                {
+                    cfg.Settings["client_id"] = detail.OAuthClientIdInput.Trim();
+                }
+                if (!string.IsNullOrWhiteSpace(detail.OAuthClientSecretInput))
+                {
+                    cfg.EncryptedSecrets["client_secret"] = DpapiSecretStore.Encrypt(detail.OAuthClientSecretInput.Trim());
+                    detail.OAuthClientSecretInput = string.Empty;
+                }
+                if (!string.IsNullOrWhiteSpace(detail.ManualAccessTokenInput))
+                {
+                    cfg.EncryptedSecrets["access_token"] = DpapiSecretStore.Encrypt(detail.ManualAccessTokenInput.Trim());
+                    cfg.Settings.Remove("token_expires_utc");
+                    detail.ManualAccessTokenInput = string.Empty;
+                }
+            }
+
+            var test = await _connectorManager.TestConnectionAsync(cfg);
+            PersistConnectors();
+            ShowToast($"{cfg.Name}: {test.Message}", test.Success ? "success" : "error");
+        }
+        finally
+        {
+            IsConnectorBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task ConnectConnectorOAuthAsync()
+    {
+        var detail = SelectedConnectorDetail;
+        if (detail is null || !detail.IsBuiltIn || detail.BuiltInConfig is null || _connectorManager is null || IsConnectorBusy)
+        {
+            return;
+        }
+
+        var clientId = detail.OAuthClientIdInput.Trim();
+        if (string.IsNullOrWhiteSpace(clientId))
+        {
+            ShowToast("Enter your OAuth Client ID first.", "warn");
+            return;
+        }
+
+        var clientSecret = !string.IsNullOrWhiteSpace(detail.OAuthClientSecretInput)
+            ? detail.OAuthClientSecretInput.Trim()
+            : OAuthPkceHelper.GetDecryptedSecret(detail.BuiltInConfig, "client_secret");
+
+        IsConnectorBusy = true;
+        try
+        {
+            ShowToast($"Opening browser to sign in to {detail.Name}...", "info");
+            var res = await _connectorManager.ConnectWithOAuthPkceAsync(detail.BuiltInConfig, clientId, clientSecret);
+            detail.OAuthClientSecretInput = string.Empty;
+            PersistConnectors();
+            ShowToast($"{detail.Name}: {res.Message}", res.Success ? "success" : "error");
+        }
+        finally
+        {
+            IsConnectorBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private void DisconnectSelectedConnector()
+    {
+        var detail = SelectedConnectorDetail;
+        if (detail is null || !detail.IsBuiltIn || detail.BuiltInConfig is null) return;
+
+        var cfg = detail.BuiltInConfig;
+        cfg.EncryptedSecrets.Remove("token");
+        cfg.EncryptedSecrets.Remove("access_token");
+        cfg.EncryptedSecrets.Remove("refresh_token");
+        cfg.Settings.Remove("token_expires_utc");
+        cfg.IsConnected = false;
+        cfg.ConnectedAccountLabel = string.Empty;
+        cfg.LastStatus = "Disconnected";
+        PersistConnectors();
+        ShowToast($"Disconnected {cfg.Name}.", "info");
+    }
+
+    [RelayCommand]
+    private void UninstallSelectedConnector()
+    {
+        var detail = SelectedConnectorDetail;
+        if (detail is null) return;
+
+        if (detail.IsBuiltIn && detail.BuiltInConfig is not null)
+        {
+            var cfg = detail.BuiltInConfig;
+            cfg.EncryptedSecrets.Clear();
+            cfg.Settings.Remove("token_expires_utc");
+            cfg.IsInstalled = false;
+            cfg.IsConnected = false;
+            cfg.ConnectedAccountLabel = string.Empty;
+            cfg.LastStatus = "Not connected";
+            SelectedConnectorDetail = null;
+            PersistConnectors();
+            ShowToast($"Removed {cfg.Name} from Installed Connectors.", "info");
+        }
+        else if (detail.CustomPlugin is not null)
+        {
+            var plugin = detail.CustomPlugin;
+            SelectedConnectorDetail = null;
+            DeletePlugin(plugin);
+        }
+    }
+
+    [RelayCommand]
+    private async Task RediscoverSelectedCustomMcpAsync()
+    {
+        var detail = SelectedConnectorDetail;
+        if (detail is null || !detail.IsCustomMcp || detail.CustomPlugin is null || IsConnectorBusy) return;
+
+        IsConnectorBusy = true;
+        try
+        {
+            await TestPluginAsync(detail.CustomPlugin);
+            detail.RebuildCustomMcpActions(OnDetailActionPermissionChanged);
+        }
+        finally
+        {
+            IsConnectorBusy = false;
+        }
+    }
+}

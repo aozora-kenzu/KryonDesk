@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-24
+Connectors Marketplace, Skills, Memory, Terminal, Git Workbench & Diagrams.
+
+### Added
+- **Plugins Marketplace & Universal Connectors (`ConnectorModels`, `ConnectorManagerService`, `OAuthLoopbackService`, `ConnectorMcpBridgeServer`, `PluginsView.axaml`):**
+  - 7 zero-runtime native Built-in Connectors powered directly by C# REST APIs with official brand SVGs: **GitHub**, **Cloudflare**, **Gmail**, **Google Drive**, **Google Docs**, **Google Sheets**, and **Microsoft OneDrive**, alongside **Custom MCP Servers** (Stdio & HTTP JSON-RPC 2.0).
+  - Portable Windows DPAPI (`CurrentUser`) credential storage in `data/connectors.json` with built-in OAuth2 PKCE loopback (`127.0.0.1`) sign-in and manual token support.
+  - Granular per-connector permission controls grouped under **`Write / delete`** and **`Read`** accordions with `Allow` / `Ask` / `Off` / automatic **`Custom`** root status. Connector **`Ask`** policies are enforced independently of Composer mode (still requiring confirmation even in **`Turbo`** mode) across all 7 providers, including `agy` and GitHub Copilot CLI via `--mcp-bridge` and a Named Pipe approval gate.
+  - `@Connector` mentions in Composer autocomplete (`@GitHub`, `@Cloudflare`, `@Gmail`, `@GoogleDrive`, `@GoogleDocs`, `@GoogleSheets`, `@OneDrive`).
+- **Portable Skills & Project Rules (`ProjectContextService`):** Automatically discovers and injects `AGENTS.md`, `.kryonrules`, or `.cursorrules` (with parent-folder `AGENTS.md` fallback) across all 7 providers, plus Markdown skills loaded from `data/skills/*.md` (global portable) and `<workspace>/.kryondesk/skills/*.md` (project-local) invoked via `/<skill-name>` and `/rules`.
+- **Context Compaction & Persistent Project Memory (`ProjectContextService`, `MainWindowViewModel`):** Added `/compact [N]` to condense older conversation turns into a structured summary while preserving recent turns and estimating token savings, plus `/remember <note>` and `/memory [clear]` backed by portable `data/memory/<project>.md` files automatically injected into workspace context.
+- **Built-in Terminal & Interactive Git Workbench (`InteractiveTerminalService`, `GitService`, `MainWindowViewModel.Workbench`, `MainWindow.axaml`):**
+  - Expanded the resizable right Side Panel into 4 tabs: **`Diff`**, **`Git`**, **`Terminal`**, and **`Logs`** (plus `/workbench` and `/terminal` slash commands).
+  - **Built-in Terminal:** Auto-detects PowerShell 7 (`pwsh.exe`) with Windows PowerShell fallback, streams stdout/stderr live with automatic `SecretRedactor` masking, supports full process-tree cancellation, and includes one-click **Send to Chat** for instant error diagnosis.
+  - **Interactive Git Workbench:** Per-file and bulk Stage/Unstage, quick Diff preview, Stash/Pop, Recent Commits log, Commit box, and **AI Draft** Conventional Commit message generation.
+- **Live Mermaid & SVG Diagram Preview (`DiagramSvgRenderer`, `SvgDiagramPreviewControl`, `MarkdownView`):** Zero-WebView native Avalonia vector preview for `mermaid` (`flowchart`/`graph`, `sequenceDiagram`, `pie`) and sanitized `svg` code blocks inside chat with **`Preview` / `Code`** toggle and one-click **`SVG`** copy.
+
+### Changed
+- **BYOK-Only Token Usage & Official Account Brand Icons (`ProviderRouter`, `MainWindowViewModel`, `SvgIcon`, `ChatView.axaml`, `MainWindow.axaml`):** Excluded account-quota providers (**Antigravity CLI** and **GitHub Copilot**) from local BYOK token/cost estimates (`Usage` popover and `Settings → Token Usage`) since they track dedicated live quotas, and added official **Google Antigravity** 4-color and **GitHub Copilot** brand SVGs across `Usage`, `Token Usage`, and `Accounts`.
+- **Smooth Streaming & UI Polish (`StreamingDeltaBuffer`, `MarkdownView`, `ChatView`, `SvgIcon`, `ConnectorViewModels`):** Velocity-smoothed streaming pacing (`TakeSmoothFrame`), recursive in-place Markdown block reconciliation, 60 FPS smooth scroll, solid `stop.svg` button icon, dark lightbox backdrop polish, multi-layer color/gradient SVG support in `SvgIcon`, and clearer connector auth badges (`Sign in required` / `Token required` instead of `Setup required`).
+
 ## [1.1.0] - 2026-12-23
 Antigravity CLI (agy), manual multi-account Accounts tab, and /rewind.
 

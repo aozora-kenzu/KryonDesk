@@ -2,7 +2,7 @@
   <img src="src/KryonDesk.App/Assets/appicon.png" width="96" alt="KryonDesk Icon" />
 </p>
 
-<h1 align="center">KryonDesk v1 (v1.1.0)</h1>
+<h1 align="center">KryonDesk v2 (v2.0.0)</h1>
 
 <p align="center">
   Portable Windows desktop multi-provider AI agentic workspace built with .NET 10, Avalonia UI 12, and CommunityToolkit.Mvvm.
@@ -33,10 +33,10 @@
 
 ## Overview
 
-**KryonDesk** is a 100% portable single-file Windows desktop workspace that unifies CLI account providers (**Google Antigravity CLI `agy`** & **GitHub Copilot CLI**) and pure API-key providers under an **Antigravity Dark (OLED)** interface using embedded `IoskeleyMono` typography and Hugeicons SVGs. It runs with zero Windows Registry writes, zero `%AppData%` pollution, and zero administrator elevation (`asInvoker`).
+**KryonDesk** is a 100% portable single-file Windows desktop workspace that unifies CLI account providers (**Google Antigravity CLI `agy`** & **GitHub Copilot CLI**), pure API-key providers, and **Universal Connectors** (7 native REST integrations + Custom MCP) under an **Antigravity Dark (OLED)** interface using embedded `IoskeleyMono` typography and Hugeicons SVGs. It runs with zero Windows Registry writes, zero `%AppData%` pollution, and zero administrator elevation (`asInvoker`).
 
 > [!IMPORTANT]
-> **Unofficial Client Disclaimer:** **KryonDesk** is an independent, unofficial third-party desktop application developed by Aozora Kenzu / AKZ Team. It is **not affiliated with, endorsed, sponsored, or officially supported by** Google, Google Antigravity (`agy`), GitHub, Microsoft, OpenAI, Anthropic, OpenRouter, or any other integrated service providers. Account switching is strictly manual—KryonDesk never auto-rotates accounts on quota limits. All trademarks belong to their respective owners.
+> **Unofficial Client Disclaimer:** **KryonDesk** is an independent, unofficial third-party desktop application developed by Aozora Kenzu / AKZ Team. It is **not affiliated with, endorsed, sponsored, or officially supported by** Google, Google Antigravity (`agy`), Google Workspace, GitHub, Microsoft, Cloudflare, OpenAI, Anthropic, OpenRouter, or any other integrated service providers. Account switching is strictly manual—KryonDesk never auto-rotates accounts on quota limits. All trademarks belong to their respective owners.
 
 ## Screenshots
 
@@ -48,12 +48,12 @@
 
 ## Highlights
 
-- **Unified Accounts & API Providers Architecture:** Dedicated **Settings → Accounts** tab for **Google Antigravity CLI (`agy acp`)** (portable SHA-512-verified `data/bin/agy.exe` + isolated multi-account Google profiles in `data/accounts/agy/<id>/.gemini/` + live grouped quota rings) and **GitHub Copilot CLI Portable (`copilot.exe`)** (multi-account DPAPI-encrypted Fine-Grained PATs + Auto mode + live quota %), cleanly separated from **Settings → API Providers** (OpenAI, OpenRouter, Anthropic Messages API, Google Gemini API, and unlimited custom OpenAI-compatible endpoints). Account switching is **100% manual** with zero automatic rotation on quota limits.
-- **Floating Composer, Model Picker & Multimodal Vision:** Host (`This computer` / SSH), Project selector, Git branch & isolated worktree creator, `+ Add Context`, clipboard screenshot paste (`Ctrl+V`), drag-and-drop & picker image attachments (PNG/JPG/WebP/GIF/BMP) with thumbnails and lightbox preview, searchable collapsible Model Tree with Gemini/Claude brand SVGs, **Orchestrator** hover submenu, automatic `Thinking effort` (`Low` / `Medium` / `High` / `Extra High` / `Max`) hover submenu, active account footer, `Agent` / `Chat-only` mode toggle, Local Permissions (`Request Review`, `Auto`, `Turbo`), auto-list continuation (`Shift+Enter`), 60 FPS adaptive smooth streaming pacer with sticky auto-scroll, and accurate **Tiktoken (`o200k_base`)** context usage ring.
-- **Universal `/rewind` & `/undo` Across All Providers:** Rewind any conversation and optionally revert modified local workspace files back to an earlier turn via `/rewind [N]`, `/undo [N]`, the message action bar button, or double-`Esc` when idle—restoring the original prompt and attachments straight into the composer while skipping binary files and enforcing strict workspace path containment.
-- **Interleaved Agentic Timeline & Diff Side Panel:** Chronological segments separating narration from collapsible `Worked for ...` blocks (`4m 5s` humanized durations, collapsed by default with dynamic chevrons), Antigravity-style file-type badges on step rows, minimalist `Thought process` toggle, calm Gemini-style orbiting dots loader, live action labels, inline tool approval cards, stable sticky auto-scroll with **Reverse Infinite Scroll + Sliding Window** in Chat (`VirtualizingStackPanel` virtualization across Review Diff and Live Logs), and a collapsible `N files changed +N -M` summary card (across all providers including Antigravity CLI and GitHub Copilot CLI) opening **DiffPlex** word-level diffs + background **TextMateSharp** syntax highlighting in the resizable Side Panel (`Review Diff` / `Live Logs`).
-- **Organized Sidebar & Productivity:** Resizable auto-fit sidebar, 3-level collapsible **Projects** tree (`Projects` → `This Computer` / `Clouds/SSH` → project folders → conversations) and pinnable **Conversations** root (all collapsed by default on startup), right-click **Rename Conversation**, instant **SQLite FTS5** search (`Ctrl+K`), **Open IDE** targeting **Zed IDE**, MCP plugin manager (Stdio & HTTP JSON-RPC), background Automations scheduler with **Cronos** 5-field cron expressions, slim 6px non-overlapping dark scrollbars, and native Windows toast notifications with custom sound.
-- **Hardened Security, Resilience & Portability:** API keys & multi-account PATs encrypted with Windows DPAPI (`CurrentUser`), isolated file-backed OAuth sessions per Antigravity profile (`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, `AGY_UNIFIED_LOGIN=0`), automatic secret redaction in live/file logs, **Polly** HTTP auto-retry (`408/429/5xx` + `Retry-After`), persistent **SSH.NET** SFTP/SSH sessions with strict host isolation (zero silent fallback to local disk), strict workspace path containment, fail-closed tool approval for background automations, single-instance named Mutex guard, `ForceSmoothAnimations` override, and GitHub Releases auto-updater with `.sha256` verification and automatic `.bak` cleanup.
+- **Plugins Marketplace & Universal Connectors (Zero-Runtime + Custom MCP):** 7 built-in native REST connectors with official brand SVGs (**GitHub**, **Cloudflare**, **Gmail**, **Google Drive**, **Google Docs**, **Google Sheets**, and **Microsoft OneDrive**) plus **Custom MCP Servers** (Stdio & HTTP JSON-RPC 2.0), DPAPI-encrypted credentials in `data/connectors.json`, built-in OAuth2 PKCE loopback sign-in, `@Connector` mentions, and granular **`Write / delete`** & **`Read`** permission accordions (`Allow` / `Ask` / `Off` / `Custom`) enforced across all 7 providers (including `agy` & GitHub Copilot CLI via `--mcp-bridge` Named Pipe approval gate) independently of Composer `Turbo` mode.
+- **Unified Accounts & API Providers Architecture:** Dedicated **Settings → Accounts** tab for **Google Antigravity CLI (`agy acp`)** (portable SHA-512-verified `data/bin/agy.exe` + isolated multi-account Google profiles in `data/accounts/agy/<id>/.gemini/` + live grouped quota rings with official Antigravity icon) and **GitHub Copilot CLI Portable (`copilot.exe`)** (multi-account DPAPI-encrypted Fine-Grained PATs + Auto mode + live quota % with official Copilot icon), cleanly separated from **Settings → API Providers** (OpenAI, OpenRouter, Anthropic Messages API, Google Gemini API, and unlimited custom OpenAI-compatible endpoints) and BYOK-only token/cost tracking. Account switching is **100% manual** with zero automatic rotation on quota limits.
+- **Portable Skills, Project Rules, Context Compaction & Persistent Memory:** Auto-injects workspace rules (`AGENTS.md`, `.kryonrules`, `.cursorrules`, with parent `AGENTS.md` fallback) and persistent project memory (`data/memory/<project>.md` via `/remember` & `/memory`) across all 7 providers, supports reusable Markdown skills (`data/skills/*.md` & `.kryondesk/skills/*.md` via `/<skill>` & `/rules`), and compacts long threads with `/compact [N]`.
+- **Built-in Terminal, Interactive Git Workbench & Live Diagram Preview:** Resizable 4-tab right Side Panel (**`Diff`** | **`Git`** | **`Terminal`** | **`Logs`**) with live PowerShell streaming (`pwsh.exe` / `powershell.exe`), `SecretRedactor` masking, and **Send to Chat** error forwarding; interactive Git staging/unstaging, diff preview, Stash/Pop, recent commits, and **AI Draft** Conventional Commit generation; plus zero-WebView native Avalonia **`Preview` / `Code`** vector rendering for `mermaid` (`flowchart`, `sequenceDiagram`, `pie`) and sanitized `svg` blocks directly inside chat.
+- **Floating Composer, Model Picker, `/rewind` & Multimodal Vision:** Host (`This computer` / SSH), Project selector, Git branch & isolated worktree creator, `+ Add Context`, clipboard screenshot paste (`Ctrl+V`), drag-and-drop & picker image attachments (PNG/JPG/WebP/GIF/BMP) with thumbnails and lightbox preview, searchable collapsible Model Tree with Gemini/Claude/Antigravity/Copilot brand SVGs, **Orchestrator** hover submenu, automatic `Thinking effort` (`Low` → `Max`), universal `/rewind` & `/undo` (or double-`Esc`) with optional workspace file rollback, velocity-smoothed 60 FPS streaming pacer with recursive in-place Markdown reconciliation, **Reverse Infinite Scroll + Sliding Window**, and accurate **Tiktoken (`o200k_base`)** context ring.
+- **Hardened Security, Resilience & Portability:** API keys, Copilot PATs, and Connector secrets encrypted with Windows DPAPI (`CurrentUser`), isolated per-account Antigravity OAuth sessions, automatic secret redaction in live/file/terminal logs, **Polly** HTTP auto-retry (`408/429/5xx` + `Retry-After`), persistent **SSH.NET** SFTP/SSH sessions with strict host isolation, strict workspace path containment, fail-closed tool approval for background automations, single-instance named Mutex guard, `ForceSmoothAnimations` override, and GitHub Releases auto-updater with `.sha256` verification and automatic `.bak` cleanup.
 
 ## Supported Capabilities
 
@@ -63,17 +63,17 @@
 - Gemini native SSE (`streamGenerateContent?alt=sse` + thought parts + `functionCall`)
 - **Google Antigravity CLI (`agy acp`)** portable runtime (`data/bin/agy.exe`) with SHA-512 verification, optional `--sandbox` / `--disable-telemetry` flags, Windows User PATH helper, isolated multi-account Google OAuth profiles (`data/accounts/agy/<accountId>/.gemini/`), **Orchestrator** sub-model menu, `thought_level` (`Low` → `Max`), and live grouped quotas (`Weekly limit` / `5h limit`)
 - **GitHub Copilot CLI** portable ACP runtime (`data/bin/copilot.exe`) authenticated via multi-account Fine-Grained PATs (DPAPI-encrypted) with **Auto** mode (Copilot Free compatible) and automatic plan/quota detection (`Copilot Free`, `Pro`, `Pro+`, `Business`, `Enterprise`)
+- **7 Built-in Native Connectors** (**GitHub**, **Cloudflare**, **Gmail**, **Google Drive**, **Google Docs**, **Google Sheets**, **Microsoft OneDrive**) + **Custom MCP Servers** (Stdio with async stderr draining + HTTP JSON-RPC 2.0) with DPAPI secret storage, OAuth2 PKCE loopback, and per-action `Allow` / `Ask` / `Off` policies enforced across all 7 providers via `--mcp-bridge`
 - Local or SSH built-in tools (`read_file`, `write_file`, `edit_file`, `list_directory`, `search_files`, `run_command`, `git_status`, `git_diff`) constrained to the active workspace root
-- MCP plugin support (Stdio with async stderr draining + quoted args/env forwarding to Antigravity & Copilot ACP, and HTTP JSON-RPC 2.0)
-- `@` file mentions and `/` slash commands (`/rewind`, `/undo`, `/clear`, `/diff`, `/git`, `/usage`, `/settings`, `/review`, `/help`) plus double-`Esc` rewind picker
-- Native CommonMark & GFM Markdown rendering powered by **Markdig** with incremental in-place streaming updates, **`AvaloniaEdit 12`** read-only code blocks (line numbers, `O(1)` incremental streaming append, smart `640px` height cap) and virtualized background **TextMateSharp** syntax highlighting (60+ languages), slim 6px non-overlapping horizontal scrollbars, GFM tables, and task lists
+- `@` workspace file & active `@Connector` mentions, `/` slash commands (`/compact`, `/remember`, `/memory`, `/rules`, `/workbench`, `/terminal`, `/rewind`, `/undo`, `/clear`, `/diff`, `/git`, `/usage`, `/settings`, `/review`, `/help`, plus `/<portable-skill>`), and double-`Esc` rewind picker
+- Native CommonMark & GFM Markdown rendering powered by **Markdig** with recursive in-place streaming updates, **`AvaloniaEdit 12`** read-only code blocks (line numbers, `O(1)` incremental streaming append, smart `640px` height cap), background **TextMateSharp** syntax highlighting (60+ languages), and **Live Mermaid & SVG Vector Preview** (`Preview` / `Code` toggle + SVG copy)
 - Multimodal vision & screenshot paste (`Ctrl+V` / `Shift+Insert`, drag-and-drop, PNG/JPG/WebP/GIF/BMP with auto BMP-to-PNG conversion) stored portably in `data/attachments/` and sent via OpenAI `image_url`, Anthropic `image`, Gemini `inlineData`, Antigravity ACP `image`, and Copilot ACP `image` content blocks
-- Turn-scoped workspace diff tracking (Git repos and non-Git folders) powered by **DiffPlex** with inline word-level emphasis, collapsible per-turn file change cards, and multi-turn `/rewind` workspace rollback opening in a resizable `Review Diff` / `Live Logs` Side Panel
+- 4-tab resizable Side Panel (**`Diff`** | **`Git`** | **`Terminal`** | **`Logs`**): turn-scoped **DiffPlex** word-level diffs & multi-turn `/rewind` rollback, **Interactive Git Workbench** (stage/unstage, diff preview, stash/pop, commit + AI Draft, recent commits), and **Built-in PowerShell Terminal** with live streaming and **Send to Chat**
 - **Polly** HTTP auto-retry with `Retry-After` handling, **Microsoft.ML.Tokenizers** (`o200k_base`) token counting, **Cronos** 5-field cron scheduling, persistent **SSH.NET** SFTP/SSH sessions, and **SQLite FTS5** instant conversation search (`data/search-index.db`)
 
 ## Portable Setup & Directory Layout
 
-Download `KryonDesk.exe` (or extract `KryonDesk-v1.1.0-win-x64-portable.zip`) into any writable folder and run it directly:
+Download `KryonDesk.exe` (or extract `KryonDesk-v2.0.0-win-x64-portable.zip`) into any writable folder and run it directly:
 
 ```text
 KryonDesk/
@@ -82,11 +82,12 @@ KryonDesk/
     |-- settings.json
     |-- accounts.json        (multi-account Antigravity CLI profiles & DPAPI-encrypted Copilot PATs)
     |-- providers.json       (DPAPI-encrypted API provider keys & cached model catalogs)
+    |-- connectors.json      (DPAPI-encrypted Built-in Connector tokens/OAuth credentials & policies)
     |-- projects.json
     |-- ssh-hosts.json
     |-- automations.json
-    |-- plugins.json
-    |-- usage.json
+    |-- plugins.json         (Custom MCP server definitions & per-tool permission policies)
+    |-- usage.json           (BYOK token & cost tracking)
     |-- window-state.json
     |-- search-index.db      (SQLite FTS5 full-text search index)
     |-- accounts/
@@ -96,6 +97,8 @@ KryonDesk/
     |-- copilot-home/        (isolated portable Copilot CLI home)
     |-- conversations/
     |-- logs/
+    |-- memory/              (persistent per-project Markdown memory files via /remember)
+    |-- skills/              (global portable Markdown skills invoked via /<skill-name>)
     `-- updates/
 ```
 
@@ -116,7 +119,7 @@ This runs all xUnit tests and outputs:
 ```text
 KryonDesk/
 |-- src/
-|   |-- KryonDesk.Core/       (Agy ACP/CLI/Usage, Copilot ACP/Quota, Providers, Agent & Rewind, Git, MCP, Automations, Markdown, Security, Storage, Updater)
+|   |-- KryonDesk.Core/       (Connectors & MCP Bridge, Agy ACP/CLI/Usage, Copilot ACP/Quota, Providers, Agent/Skills/Memory/Terminal/Rewind, Git Workbench, MCP, Automations, Markdown & Mermaid/SVG Renderer, Security, Storage, Updater)
 |   `-- KryonDesk.App/        (Avalonia 12 UI, Antigravity Dark OLED theme, ViewModels, Views, Controls, Services, Assets)
 |-- tests/
 |   `-- KryonDesk.Core.Tests/ (xUnit test suite)
@@ -129,10 +132,10 @@ KryonDesk/
 
 ## Disclaimer
 
-- **Unofficial Client & Non-Affiliation:** **KryonDesk** is an independent, unofficial third-party desktop client created by Aozora Kenzu / AKZ Team. It is **not affiliated with, endorsed, sponsored, or officially supported by** Google, Google Antigravity (`agy`), GitHub, Microsoft, OpenAI, Anthropic, OpenRouter, or any other AI provider or tool integrated into this software.
-- **Trademarks:** All product names, logos, and brands (including Google Antigravity, Google Gemini, GitHub Copilot, OpenAI, Anthropic, Claude, OpenRouter, and Zed) belong to their respective owners and are referenced solely for identification and compatibility purposes.
+- **Unofficial Client & Non-Affiliation:** **KryonDesk** is an independent, unofficial third-party desktop client created by Aozora Kenzu / AKZ Team. It is **not affiliated with, endorsed, sponsored, or officially supported by** Google, Google Antigravity (`agy`), Google Workspace, GitHub, Microsoft, Cloudflare, OpenAI, Anthropic, OpenRouter, or any other AI or cloud provider integrated into this software.
+- **Trademarks:** All product names, logos, and brands (including Google Antigravity, Google Gemini, Gmail, Google Drive, Google Docs, Google Sheets, GitHub, GitHub Copilot, Microsoft OneDrive, Cloudflare, OpenAI, Anthropic, Claude, OpenRouter, and Zed) belong to their respective owners and are referenced solely for identification and compatibility purposes.
 - **BYOK, Multi-Account & Terms Compliance:** Users connect using their own accounts, OAuth sessions, Personal Access Tokens (PATs), API keys, or subscriptions, and remain solely responsible for adhering to each provider's Terms of Service, usage limits, and billing. Multi-account switching in **Settings → Accounts** is strictly manual—KryonDesk does **not** perform automatic account rotation or quota-limit bypass.
-- **Security, Local Privacy & No Warranty:** KryonDesk runs locally without developer telemetry; API keys in `data/providers.json` and Copilot PATs in `data/accounts.json` are protected via Windows DPAPI (`CurrentUser`), while Antigravity CLI profiles are isolated per account under `data/accounts/agy/<id>/.gemini/`. Prompts and workspace context are sent directly to your chosen provider endpoints. This software is provided "as is" under the MIT License without warranty.
+- **Security, Local Privacy & No Warranty:** KryonDesk runs locally without developer telemetry; API keys in `data/providers.json`, Copilot PATs in `data/accounts.json`, and Connector tokens/OAuth credentials in `data/connectors.json` are protected via Windows DPAPI (`CurrentUser`), while Antigravity CLI profiles are isolated per account under `data/accounts/agy/<id>/.gemini/`. Prompts and workspace context are sent directly to your chosen provider endpoints. This software is provided "as is" under the MIT License without warranty.
 
 ## Support & Links
 

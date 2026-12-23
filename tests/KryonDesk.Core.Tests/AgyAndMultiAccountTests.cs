@@ -409,4 +409,39 @@ public sealed class AgyAndMultiAccountTests
             if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
         }
     }
+
+    [Fact]
+    public void ProviderRouter_RecordUsage_SkipsAccountBasedProvidersAndRecordsByokOnly()
+    {
+        var temp = Path.Combine(Path.GetTempPath(), "kryondesk_usage_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new PortablePaths(temp);
+            var redactor = new SecretRedactor();
+            var store = new WorkspaceStore(paths, redactor);
+            var log = new AppLogService(paths, redactor);
+            using var http = new HttpClient();
+            var router = new ProviderRouter(http, store, log);
+
+            var agyProvider = new ProviderConfig { Id = "antigravity-cli", Name = "Antigravity CLI", Kind = ProviderKind.AntigravityCli };
+            var copilotProvider = new ProviderConfig { Id = "github-copilot", Name = "GitHub Copilot", Kind = ProviderKind.GitHubModels };
+            var openRouterProvider = new ProviderConfig { Id = "openrouter", Name = "OpenRouter", Kind = ProviderKind.OpenRouter };
+            var model = new ModelDescriptor { Id = "openai/gpt-4o-mini", InputPricePerMillion = 0.15, OutputPricePerMillion = 0.60 };
+
+            router.RecordUsage(agyProvider, null, "gemini-4-neon", new TokenUsage { InputTokens = 500, OutputTokens = 250 });
+            router.RecordUsage(copilotProvider, null, "auto", new TokenUsage { InputTokens = 800, OutputTokens = 400 });
+            router.RecordUsage(openRouterProvider, model, "openai/gpt-4o-mini", new TokenUsage { InputTokens = 1000, OutputTokens = 500 });
+
+            var summary = store.LoadUsage();
+            Assert.Single(summary.Entries);
+            Assert.Equal("openrouter", summary.Entries[0].ProviderId);
+            Assert.Equal(1, summary.TotalRequests);
+            Assert.Equal(1500, summary.TotalTokens);
+            Assert.True(summary.TotalEstimatedCostUsd > 0);
+        }
+        finally
+        {
+            if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+        }
+    }
 }

@@ -23,6 +23,9 @@ public sealed class PortablePaths
     public string SshHostsFile => Path.Combine(DataDirectory, "ssh-hosts.json");
     public string AutomationsFile => Path.Combine(DataDirectory, "automations.json");
     public string PluginsFile => Path.Combine(DataDirectory, "plugins.json");
+    public string ConnectorsFile => Path.Combine(DataDirectory, "connectors.json");
+    public string SkillsDirectory => Path.Combine(DataDirectory, "skills");
+    public string MemoryDirectory => Path.Combine(DataDirectory, "memory");
     public string UsageFile => Path.Combine(DataDirectory, "usage.json");
     public string WindowStateFile => Path.Combine(DataDirectory, "window-state.json");
     public string SearchIndexFile => Path.Combine(DataDirectory, "search-index.db");
@@ -56,6 +59,8 @@ public sealed class PortablePaths
         Directory.CreateDirectory(AccountsDirectory);
         Directory.CreateDirectory(AgyAccountsDirectory);
         Directory.CreateDirectory(AttachmentsDirectory);
+        Directory.CreateDirectory(SkillsDirectory);
+        Directory.CreateDirectory(MemoryDirectory);
     }
 
     public string GetAgyAccountHomeDirectory(string? accountId)
