@@ -92,7 +92,7 @@ public sealed class CodeBlockEditorControl : UserControl
             Background = bg,
             Foreground = fg,
             LineNumbersForeground = lineNumFg,
-            Padding = new Thickness(6, 8, 10, 8),
+            Padding = new Thickness(0),
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
@@ -103,10 +103,32 @@ public sealed class CodeBlockEditorControl : UserControl
         _editor.Options.ShowEndOfLine = false;
         _editor.Options.AllowScrollBelowDocument = false;
 
+        // Beri jarak lega antara kolom nomor baris, garis pemisah, dan area teks kode
+        foreach (var margin in _editor.TextArea.LeftMargins)
+        {
+            if (margin is Control ctrl && ctrl.GetType().Name.Contains("LineNumber", StringComparison.OrdinalIgnoreCase))
+            {
+                ctrl.Margin = new Thickness(0, 0, 8, 0);
+            }
+        }
+        _editor.TextArea.TextView.Margin = new Thickness(12, 0, 12, 0);
+
         _editor.TextArea.SelectionBrush = selectionBg;
         _editor.TextArea.TextView.LineTransformers.Add(_colorizer);
 
-        Content = _editor;
+        // Bungkus dengan Border padding agar viewport kode tidak pernah menempel ke tepi kiri/kanan kotak
+        Content = new Border
+        {
+            Background = bg,
+            Padding = new Thickness(12, 10, 14, 10),
+            Child = _editor
+        };
+    }
+
+    public void SetFontFamily(FontFamily mono)
+    {
+        _editor.FontFamily = mono;
+        _editor.TextArea.TextView.Redraw();
     }
 
     public void SetCode(string code, bool autoScrollToEnd)

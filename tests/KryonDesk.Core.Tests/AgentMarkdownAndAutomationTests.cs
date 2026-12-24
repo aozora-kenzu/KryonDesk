@@ -135,6 +135,42 @@ public sealed class AgentMarkdownAndAutomationTests
     }
 
     [Fact]
+    public void MarkdownParser_HidesHtmlCommentsOutsideCodeBlocks_AndPreservesInsideCode()
+    {
+        const string md = """
+            ## Tujuan Proyek
+
+            <!-- Jelaskan tujuan utama proyek ini. -->
+
+            <!--
+            Komentar multi-baris
+            yang harus disembunyikan
+            -->
+
+            - Bahasa: <!-- JavaScript / TypeScript --> C#
+            - Gunakan inline code `<!-- tetap tampil -->` di sini.
+
+            ```markdown
+            <!-- Komentar di dalam code block wajib tetap tampil -->
+            ```
+            """;
+
+        var blocks = MarkdownParser.ParseBlocks(md);
+        Assert.Equal(3, blocks.Count);
+        Assert.Equal(MdBlockKind.Heading, blocks[0].Kind);
+        Assert.Equal(MdBlockKind.BulletList, blocks[1].Kind);
+        Assert.Equal(MdBlockKind.CodeBlock, blocks[2].Kind);
+
+        Assert.DoesNotContain("Jelaskan tujuan utama", blocks[1].Items[0]);
+        Assert.DoesNotContain("<!--", blocks[1].Items[0]);
+        Assert.Contains("Bahasa:", blocks[1].Items[0]);
+        Assert.Contains("C#", blocks[1].Items[0]);
+
+        Assert.Contains("<!-- tetap tampil -->", blocks[1].Items[1]);
+        Assert.Contains("<!-- Komentar di dalam code block wajib tetap tampil -->", blocks[2].Text);
+    }
+
+    [Fact]
     public void MarkdownParser_HandlesNestedInlinesGlobAndStrikethrough()
     {
         var nestedBoldCode = MarkdownParser.ParseInlines("**`MainWindow.axaml`** and **Fix `App.cs`:**");

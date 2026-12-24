@@ -910,13 +910,14 @@
 
             <!-- TAB: ACCOUNTS (CLI & PAT Multi-Account, 100% Manual Selection) -->
             <ScrollViewer Grid.Row="1" IsVisible="{Binding IsSettingsAccounts}" VerticalScrollBarVisibility="Auto">
-              <StackPanel Spacing="14" Margin="0,0,4,10">
+              <StackPanel Spacing="14" Margin="0,0,6,10">
                 <Border Background="#12141c" BorderBrush="#23293a" BorderThickness="1" CornerRadius="10" Padding="12,9">
-                  <StackPanel Orientation="Horizontal" Spacing="9">
-                    <controls:SvgIcon IconName="shield" Width="14" Height="14" Foreground="#60a5fa" VerticalAlignment="Center" />
-                    <TextBlock Text="CLI accounts and PATs are isolated per profile in data/accounts/. Account switching is strictly manual — KryonDesk never auto-rotates accounts on quota limits."
+                  <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">
+                    <controls:SvgIcon Grid.Column="0" IconName="shield" Width="14" Height="14" Foreground="#60a5fa" VerticalAlignment="Top" Margin="0,2,0,0" />
+                    <TextBlock Grid.Column="1"
+                               Text="CLI accounts and PATs are isolated per profile in data/accounts/. Account switching is strictly manual — KryonDesk never auto-rotates accounts on quota limits."
                                FontSize="11" Foreground="#a1a1aa" TextWrapping="Wrap" VerticalAlignment="Center" />
-                  </StackPanel>
+                  </Grid>
                 </Border>
 
                 <!-- SECTION 1: ANTIGRAVITY CLI (agy) -->
@@ -936,31 +937,30 @@
                     </DockPanel>
 
                     <!-- Binary & Runtime Bar -->
-                    <Border Background="#0f1016" BorderBrush="#242736" BorderThickness="1" CornerRadius="9" Padding="10,8">
-                      <StackPanel Spacing="8">
-                        <DockPanel LastChildFill="True">
-                          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                            <Button Classes="OutlineBtn" Padding="9,4" IsEnabled="{Binding CanInstallAgyCli}" Command="{Binding InstallAgyCliCommand}">
-                              <TextBlock Text="Install" FontSize="11" />
-                            </Button>
-                            <Button Classes="OutlineBtn" Padding="9,4" IsEnabled="{Binding CanUpdateAgyCli}" Command="{Binding UpdateAgyCliCommand}">
-                              <TextBlock Text="Update" FontSize="11" Foreground="#34d399" />
-                            </Button>
-                            <Button Classes="OutlineBtn" Padding="9,4" IsEnabled="{Binding CanAddAgyToPath}" Command="{Binding AddAgyToPathCommand}">
-                              <TextBlock Text="Add PATH" FontSize="11" />
-                            </Button>
-                            <Button Classes="OutlineBtn" Padding="9,4" Command="{Binding SyncAgyModelsCommand}">
-                              <TextBlock Text="Sync Models" FontSize="11" Foreground="#60a5fa" />
-                            </Button>
-                          </StackPanel>
-                          <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,8,0">
-                            <TextBlock Text="{Binding AgyCliStatusText}" FontSize="11.5" FontWeight="Medium" Foreground="{Binding AgyCliStatusBrush}" TextTrimming="CharacterEllipsis" />
-                            <TextBlock Text="Shared portable binary in data/bin/agy.exe (SHA-512 verified)." FontSize="10" Foreground="#71717a" />
-                          </StackPanel>
-                        </DockPanel>
+                    <Border Background="#0f1016" BorderBrush="#242736" BorderThickness="1" CornerRadius="9" Padding="11,9">
+                      <StackPanel Spacing="9">
+                        <StackPanel Spacing="2">
+                          <TextBlock Text="{Binding AgyCliStatusText}" FontSize="11.5" FontWeight="Medium" Foreground="{Binding AgyCliStatusBrush}" TextWrapping="Wrap" />
+                          <TextBlock Text="Shared portable binary in data/bin/agy.exe (SHA-512 verified)." FontSize="10.5" Foreground="#71717a" TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <WrapPanel Orientation="Horizontal">
+                          <Button Classes="OutlineBtn" Padding="10,4" Margin="0,0,6,0" IsEnabled="{Binding CanInstallAgyCli}" Command="{Binding InstallAgyCliCommand}">
+                            <TextBlock Text="Install" FontSize="11" />
+                          </Button>
+                          <Button Classes="OutlineBtn" Padding="10,4" Margin="0,0,6,0" IsEnabled="{Binding CanUpdateAgyCli}" Command="{Binding UpdateAgyCliCommand}">
+                            <TextBlock Text="Update" FontSize="11" Foreground="#34d399" />
+                          </Button>
+                          <Button Classes="OutlineBtn" Padding="10,4" Margin="0,0,6,0" IsEnabled="{Binding CanAddAgyToPath}" Command="{Binding AddAgyToPathCommand}">
+                            <TextBlock Text="Add PATH" FontSize="11" />
+                          </Button>
+                          <Button Classes="OutlineBtn" Padding="10,4" Command="{Binding SyncAgyModelsCommand}">
+                            <TextBlock Text="Sync Models" FontSize="11" Foreground="#60a5fa" />
+                          </Button>
+                        </WrapPanel>
 
                         <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
-                          <TextBox Grid.Column="0" Text="{Binding AgyExecutablePath, Mode=TwoWay}" PlaceholderText="Custom agy.exe path (optional — auto-detects portable/PATH)" FontSize="11" />
+                          <TextBox Grid.Column="0" Text="{Binding AgyExecutablePath, Mode=TwoWay}" PlaceholderText="Custom agy.exe path (optional)" FontSize="11" />
                           <CheckBox Grid.Column="1" IsChecked="{Binding AgyUseSandbox, Mode=TwoWay}" Content="Sandbox" FontSize="11" Foreground="#d4d4d8" VerticalAlignment="Center" />
                           <CheckBox Grid.Column="2" IsChecked="{Binding AgyDisableTelemetry, Mode=TwoWay}" Content="No telemetry" FontSize="11" Foreground="#d4d4d8" VerticalAlignment="Center" />
                           <Button Grid.Column="3" Classes="OutlineBtn" Padding="9,4" Command="{Binding SaveAgyRuntimeOptionsCommand}">
@@ -990,8 +990,15 @@
                       <ItemsControl.ItemTemplate>
                         <DataTemplate DataType="vm:AgyAccountItemViewModel">
                           <Border Background="{Binding CardBackground}" BorderBrush="{Binding CardBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="11,9" Margin="0,0,0,7">
-                            <DockPanel LastChildFill="True">
-                              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="10,0,0,0">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                              <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                  <TextBlock Grid.Column="0" Text="{Binding DisplayTitle}" FontSize="12.5" FontWeight="SemiBold" Foreground="#f3f4f6" TextTrimming="CharacterEllipsis" />
+                                  <TextBlock Grid.Column="1" Text="{Binding StatusText}" FontSize="10.5" Foreground="{Binding StatusBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                </Grid>
+                                <TextBlock Text="{Binding Subtitle}" FontSize="10.5" Foreground="#71717a" TextTrimming="CharacterEllipsis" />
+                              </StackPanel>
+                              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                 <Border IsVisible="{Binding IsActive}" Background="#1d3252" BorderBrush="#3b82f6" BorderThickness="1" CornerRadius="5" Padding="7,2" VerticalAlignment="Center">
                                   <TextBlock Text="Active" FontSize="10.5" FontWeight="SemiBold" Foreground="#60a5fa" />
                                 </Border>
@@ -1022,14 +1029,7 @@
                                   <controls:SvgIcon IconName="trash" Width="13" Height="13" Foreground="#f87171" />
                                 </Button>
                               </StackPanel>
-                              <StackPanel Spacing="2" VerticalAlignment="Center">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                  <TextBlock Text="{Binding DisplayTitle}" FontSize="12.5" FontWeight="SemiBold" Foreground="#f3f4f6" />
-                                  <TextBlock Text="{Binding StatusText}" FontSize="10.5" Foreground="{Binding StatusBrush}" VerticalAlignment="Center" />
-                                </StackPanel>
-                                <TextBlock Text="{Binding Subtitle}" FontSize="10.5" Foreground="#71717a" />
-                              </StackPanel>
-                            </DockPanel>
+                            </Grid>
                           </Border>
                         </DataTemplate>
                       </ItemsControl.ItemTemplate>
@@ -1054,21 +1054,28 @@
                     </DockPanel>
 
                     <!-- Portable Copilot Binary Bar -->
-                    <Border Background="#0f1016" BorderBrush="#242736" BorderThickness="1" CornerRadius="9" Padding="10,8">
-                      <DockPanel LastChildFill="True">
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                          <Button Classes="OutlineBtn" Padding="9,4" Command="{Binding InstallCopilotCliCommand}">
-                            <TextBlock Text="Install / Update CLI" FontSize="11" />
+                    <Border Background="#0f1016" BorderBrush="#242736" BorderThickness="1" CornerRadius="9" Padding="11,9">
+                      <StackPanel Spacing="9">
+                        <StackPanel Spacing="2">
+                          <TextBlock Text="{Binding CopilotCliStatusText}" FontSize="11.5" FontWeight="Medium" Foreground="{Binding CopilotCliStatusBrush}" TextWrapping="Wrap" />
+                          <TextBlock Text="Shared portable binary in data/bin/copilot.exe (SHA-256 verified) with DPAPI-encrypted PATs." FontSize="10.5" Foreground="#71717a" TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <WrapPanel Orientation="Horizontal">
+                          <Button Classes="OutlineBtn" Padding="10,4" Margin="0,0,6,0" IsEnabled="{Binding CanInstallCopilotCli}" Command="{Binding InstallCopilotCliCommand}">
+                            <TextBlock Text="Install" FontSize="11" />
                           </Button>
-                          <Button Classes="OutlineBtn" Padding="9,4" Command="{Binding SyncCopilotModelsCommand}">
+                          <Button Classes="OutlineBtn" Padding="10,4" Margin="0,0,6,0" IsEnabled="{Binding CanUpdateCopilotCli}" Command="{Binding UpdateCopilotCliCommand}">
+                            <TextBlock Text="Update" FontSize="11" Foreground="#34d399" />
+                          </Button>
+                          <Button Classes="OutlineBtn" Padding="10,4" Margin="0,0,6,0" IsEnabled="{Binding CanAddCopilotToPath}" Command="{Binding AddCopilotToPathCommand}">
+                            <TextBlock Text="Add PATH" FontSize="11" />
+                          </Button>
+                          <Button Classes="OutlineBtn" Padding="10,4" Command="{Binding SyncCopilotModelsCommand}">
                             <TextBlock Text="Sync Models" FontSize="11" Foreground="#60a5fa" />
                           </Button>
-                        </StackPanel>
-                        <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,8,0">
-                          <TextBlock Text="{Binding CopilotCliStatusText}" FontSize="11.5" FontWeight="Medium" Foreground="{Binding CopilotCliStatusBrush}" TextTrimming="CharacterEllipsis" />
-                          <TextBlock Text="Shared portable data/bin/copilot.exe via ACP with DPAPI-encrypted Fine-Grained PATs." FontSize="10" Foreground="#71717a" />
-                        </StackPanel>
-                      </DockPanel>
+                        </WrapPanel>
+                      </StackPanel>
                     </Border>
 
                     <!-- Add New Copilot PAT Account -->
@@ -1093,8 +1100,15 @@
                         <DataTemplate DataType="vm:CopilotAccountItemViewModel">
                           <Border Background="{Binding CardBackground}" BorderBrush="{Binding CardBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="11,9" Margin="0,0,0,7">
                             <StackPanel Spacing="8">
-                              <DockPanel LastChildFill="True">
-                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="10,0,0,0">
+                              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                  <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                    <TextBlock Grid.Column="0" Text="{Binding DisplayTitle}" FontSize="12.5" FontWeight="SemiBold" Foreground="#f3f4f6" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Column="1" Text="{Binding StatusText}" FontSize="10.5" Foreground="{Binding StatusBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                  </Grid>
+                                  <TextBlock Text="{Binding Subtitle}" FontSize="10.5" Foreground="#71717a" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                   <Border IsVisible="{Binding IsActive}" Background="#1d3252" BorderBrush="#3b82f6" BorderThickness="1" CornerRadius="5" Padding="7,2" VerticalAlignment="Center">
                                     <TextBlock Text="Active" FontSize="10.5" FontWeight="SemiBold" Foreground="#60a5fa" />
                                   </Border>
@@ -1123,14 +1137,7 @@
                                     <controls:SvgIcon IconName="trash" Width="13" Height="13" Foreground="#f87171" />
                                   </Button>
                                 </StackPanel>
-                                <StackPanel Spacing="2" VerticalAlignment="Center">
-                                  <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <TextBlock Text="{Binding DisplayTitle}" FontSize="12.5" FontWeight="SemiBold" Foreground="#f3f4f6" />
-                                    <TextBlock Text="{Binding StatusText}" FontSize="10.5" Foreground="{Binding StatusBrush}" VerticalAlignment="Center" />
-                                  </StackPanel>
-                                  <TextBlock Text="{Binding Subtitle}" FontSize="10.5" Foreground="#71717a" />
-                                </StackPanel>
-                              </DockPanel>
+                              </Grid>
                               <Grid ColumnDefinitions="170,*" ColumnSpacing="8">
                                 <TextBox Grid.Column="0" Text="{Binding Label, Mode=TwoWay}" FontSize="11" PlaceholderText="Account label" />
                                 <TextBox Grid.Column="1" Text="{Binding PatInput, Mode=TwoWay}" PasswordChar="*" PlaceholderText="{Binding KeyHint}" FontSize="11" />
@@ -1147,25 +1154,30 @@
 
             <!-- TAB: API PROVIDERS (API Key Based Only) -->
             <Grid Grid.Row="1" RowDefinitions="Auto,*" IsVisible="{Binding IsSettingsProviders}">
-              <DockPanel Grid.Row="0" Margin="0,0,0,12">
-                <Button DockPanel.Dock="Right" Classes="PrimaryBtn" Padding="11,6" Command="{Binding AddCustomProviderCommand}">
+              <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="14" Margin="0,0,0,12">
+                <TextBlock Grid.Column="0"
+                           Text="API keys for OpenAI, OpenRouter, Anthropic, Gemini API, and Custom endpoints are encrypted with Windows DPAPI inside data/providers.json."
+                           FontSize="11.5" Foreground="#9a9aa6" VerticalAlignment="Center" TextWrapping="Wrap" />
+                <Button Grid.Column="1" Classes="PrimaryBtn" Padding="11,6" VerticalAlignment="Center" Command="{Binding AddCustomProviderCommand}">
                   <StackPanel Orientation="Horizontal" Spacing="6">
                     <controls:SvgIcon IconName="plus" Width="13" Height="13" Foreground="#ffffff" />
                     <TextBlock Text="Add Custom API" FontSize="11.5" />
                   </StackPanel>
                 </Button>
-                <TextBlock Text="API keys for OpenAI, OpenRouter, Anthropic, Gemini API, and Custom endpoints are encrypted with Windows DPAPI inside data/providers.json."
-                           FontSize="11.5" Foreground="#9a9aa6" VerticalAlignment="Center" TextWrapping="Wrap" />
-              </DockPanel>
+              </Grid>
 
               <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                <ItemsControl ItemsSource="{Binding ProviderEditors}">
+                <ItemsControl ItemsSource="{Binding ProviderEditors}" Margin="0,0,6,6">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate DataType="vm:ProviderEditorViewModel">
                       <Border Background="#16161b" BorderBrush="#262630" BorderThickness="1" CornerRadius="12" Padding="14" Margin="0,0,0,10">
                         <StackPanel Spacing="9">
-                          <DockPanel>
-                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6">
+                          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                            <Grid Grid.Column="0" ColumnDefinitions="Auto,*" ColumnSpacing="8" VerticalAlignment="Center">
+                              <TextBox Grid.Column="0" Text="{Binding Name, Mode=TwoWay}" FontWeight="SemiBold" FontSize="13" Width="195" Padding="8,4" />
+                              <TextBlock Grid.Column="1" Text="{Binding StatusText}" FontSize="11" Foreground="{Binding StatusBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            </Grid>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                               <Border Background="#22222c" CornerRadius="5" Padding="7,2" VerticalAlignment="Center">
                                 <TextBlock Text="{Binding KindLabel}" FontSize="10.5" Foreground="#a78bfa" />
                               </Border>
@@ -1176,11 +1188,7 @@
                                 <controls:SvgIcon IconName="trash" Width="13" Height="13" Foreground="#f87171" />
                               </Button>
                             </StackPanel>
-                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                              <TextBox Text="{Binding Name, Mode=TwoWay}" FontWeight="SemiBold" FontSize="13" Width="210" Padding="8,4" />
-                              <TextBlock Text="{Binding StatusText}" FontSize="11" Foreground="{Binding StatusBrush}" VerticalAlignment="Center" />
-                            </StackPanel>
-                          </DockPanel>
+                          </Grid>
 
                           <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
                             <StackPanel Grid.Column="0" Spacing="3">
@@ -1229,17 +1237,40 @@
             <!-- TAB: SSH HOSTS -->
             <Grid Grid.Row="1" RowDefinitions="Auto,*" IsVisible="{Binding IsSettingsSsh}">
               <Border Grid.Row="0" Background="#16161b" BorderBrush="#262630" BorderThickness="1" CornerRadius="12" Padding="14" Margin="0,0,0,12">
-                <StackPanel Spacing="9">
+                <StackPanel Spacing="10">
                   <TextBlock Text="Add SSH Host" FontSize="13" FontWeight="SemiBold" Foreground="#f3f4f6" />
-                  <Grid ColumnDefinitions="*,*,80" ColumnSpacing="8">
-                    <TextBox Grid.Column="0" Text="{Binding NewSshName, Mode=TwoWay}" PlaceholderText="Alias (e.g. prod-vps)" />
-                    <TextBox Grid.Column="1" Text="{Binding NewSshHost, Mode=TwoWay}" PlaceholderText="Host / IP" />
-                    <NumericUpDown Grid.Column="2" Value="{Binding NewSshPort, Mode=TwoWay}" Minimum="1" Maximum="65535" />
+                  <Grid ColumnDefinitions="*,*,148" ColumnSpacing="8">
+                    <StackPanel Grid.Column="0" Spacing="3">
+                      <TextBlock Text="Alias" FontSize="10.5" Foreground="#71717a" />
+                      <TextBox Text="{Binding NewSshName, Mode=TwoWay}" PlaceholderText="e.g. prod-vps" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Spacing="3">
+                      <TextBlock Text="Host / IP" FontSize="10.5" Foreground="#71717a" />
+                      <TextBox Text="{Binding NewSshHost, Mode=TwoWay}" PlaceholderText="192.168.1.10" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Spacing="3">
+                      <TextBlock Text="Port" FontSize="10.5" Foreground="#71717a" />
+                      <NumericUpDown Value="{Binding NewSshPort, Mode=TwoWay}"
+                                     Minimum="1"
+                                     Maximum="65535"
+                                     Increment="1"
+                                     FormatString="0"
+                                     HorizontalContentAlignment="Left" />
+                    </StackPanel>
                   </Grid>
                   <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
-                    <TextBox Grid.Column="0" Text="{Binding NewSshUser, Mode=TwoWay}" PlaceholderText="Username" />
-                    <TextBox Grid.Column="1" Text="{Binding NewSshKeyFile, Mode=TwoWay}" PlaceholderText="Identity key path (optional)" />
-                    <TextBox Grid.Column="2" Text="{Binding NewSshRemotePath, Mode=TwoWay}" PlaceholderText="Remote path (~)" />
+                    <StackPanel Grid.Column="0" Spacing="3">
+                      <TextBlock Text="Username" FontSize="10.5" Foreground="#71717a" />
+                      <TextBox Text="{Binding NewSshUser, Mode=TwoWay}" PlaceholderText="root / ubuntu" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Spacing="3">
+                      <TextBlock Text="Identity Key (Optional)" FontSize="10.5" Foreground="#71717a" />
+                      <TextBox Text="{Binding NewSshKeyFile, Mode=TwoWay}" PlaceholderText="~/.ssh/id_ed25519" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Spacing="3">
+                      <TextBlock Text="Remote Path" FontSize="10.5" Foreground="#71717a" />
+                      <TextBox Text="{Binding NewSshRemotePath, Mode=TwoWay}" PlaceholderText="~" />
+                    </StackPanel>
                   </Grid>
                   <Button Classes="PrimaryBtn" HorizontalAlignment="Right" Command="{Binding AddSshHostCommand}">
                     <TextBlock Text="Add SSH Host" FontSize="12" />
@@ -1275,6 +1306,43 @@
                   <TextBlock Text="Greeting Display Name" FontSize="12" Foreground="#9a9aa6" />
                   <TextBox Text="{Binding DisplayName, Mode=TwoWay}" />
                 </StackPanel>
+                <StackPanel Spacing="6">
+                  <TextBlock Text="Application Font (Applied Live)" FontSize="12" Foreground="#9a9aa6" />
+                  <ComboBox ItemsSource="{Binding AvailableFonts}"
+                            SelectedItem="{Binding SelectedFontOption, Mode=TwoWay}"
+                            HorizontalAlignment="Stretch">
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate DataType="vm:AppFontOptionViewModel">
+                        <DockPanel LastChildFill="True">
+                          <TextBlock DockPanel.Dock="Right"
+                                     Text="{Binding Subtitle}"
+                                     FontSize="10.5"
+                                     Foreground="#71717a"
+                                     VerticalAlignment="Center"
+                                     Margin="12,0,0,0" />
+                          <TextBlock Text="{Binding DisplayName}"
+                                     FontFamily="{Binding PreviewFontFamily}"
+                                     FontSize="12.5"
+                                     Foreground="#f3f4f6"
+                                     VerticalAlignment="Center" />
+                        </DockPanel>
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
+                  <Border Background="#121217" BorderBrush="#24242c" BorderThickness="1" CornerRadius="8" Padding="11,8">
+                    <StackPanel Spacing="3">
+                      <TextBlock Text="Aa Bb Cc 0123456789 · != === => -> { [ ] }"
+                                 FontFamily="{Binding SelectedFontPreviewFamily}"
+                                 FontSize="12.5"
+                                 Foreground="#e5e7eb" />
+                      <TextBlock Text="The quick brown fox jumps over the lazy dog — Italic &amp; Bold preview"
+                                 FontFamily="{Binding SelectedFontPreviewFamily}"
+                                 FontStyle="Italic"
+                                 FontSize="11.5"
+                                 Foreground="#9a9aa6" />
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
                 <StackPanel Spacing="4">
                   <TextBlock Text="Preferred IDE Command (for Open IDE)" FontSize="12" Foreground="#9a9aa6" />
                   <TextBox Text="{Binding PreferredIdeCommand, Mode=TwoWay}" PlaceholderText="zed, code, cursor, rider..." />
@@ -1290,6 +1358,7 @@
                 <ToggleSwitch IsChecked="{Binding ForceSmoothAnimations, Mode=TwoWay}" Content="Force Smooth Animations (override Windows Animation effects Off)" />
                 <ToggleSwitch IsChecked="{Binding ReducedMotion, Mode=TwoWay}" Content="Reduced Motion" />
                 <ToggleSwitch IsChecked="{Binding AutoCheckUpdates, Mode=TwoWay}" Content="Auto-check GitHub Releases for updates" />
+                <ToggleSwitch IsChecked="{Binding AutoGenerateTitles, Mode=TwoWay}" Content="Auto-generate conversation titles" />
 
                 <Border Height="1" Background="#24242a" Margin="0,4" />
                 <TextBlock Text="Windows Notifications" FontSize="13.5" FontWeight="SemiBold" Foreground="#f3f4f6" />

@@ -1,9 +1,50 @@
 namespace KryonDesk.Core.Models;
 
+public sealed record AppFontDefinition(
+    string FamilyName,
+    string DisplayName,
+    string Subtitle);
+
+// Katalog font monospace bawaan yang tertanam di Assets/Fonts/
+public static class AppFontCatalog
+{
+    public const string DefaultFamilyName = "Ioskeley Mono";
+
+    public static IReadOnlyList<AppFontDefinition> BuiltInFonts { get; } =
+    [
+        new("Ioskeley Mono", "Ioskeley Mono", "Default · Light–Bold"),
+        new("Cascadia Code", "Cascadia Code", "Regular · Italic · Bold"),
+        new("Fira Code", "Fira Code", "Regular · Bold"),
+        new("JetBrains Mono", "JetBrains Mono", "Regular · Italic · Bold"),
+        new("Monaspace Neon Frozen", "Monaspace Neon", "Regular · Italic · Bold")
+    ];
+
+    public static AppFontDefinition Resolve(string? familyName)
+    {
+        if (!string.IsNullOrWhiteSpace(familyName))
+        {
+            var trimmed = familyName.Trim();
+            foreach (var font in BuiltInFonts)
+            {
+                if (font.FamilyName.Equals(trimmed, StringComparison.OrdinalIgnoreCase) ||
+                    font.DisplayName.Equals(trimmed, StringComparison.OrdinalIgnoreCase))
+                {
+                    return font;
+                }
+            }
+        }
+
+        return BuiltInFonts[0];
+    }
+
+    public static string NormalizeFamilyName(string? familyName) => Resolve(familyName).FamilyName;
+}
+
 // Pengaturan aplikasi persisten di data/settings.json
 public sealed class AppSettings
 {
     public string DisplayName { get; set; } = "AKZ";
+    public string FontFamily { get; set; } = AppFontCatalog.DefaultFamilyName;
     public string? DefaultProviderId { get; set; }
     public string? DefaultModelId { get; set; }
     public ThinkingEffort DefaultThinkingEffort { get; set; } = ThinkingEffort.Medium;
@@ -14,6 +55,7 @@ public sealed class AppSettings
     public bool ForceSmoothAnimations { get; set; } = true;
     public bool ReducedMotion { get; set; }
     public bool AutoCheckUpdates { get; set; } = true;
+    public bool AutoGenerateTitles { get; set; } = true;
     public int MaxAgentSteps { get; set; } = 15;
     public string SystemPromptOverride { get; set; } = string.Empty;
     public bool SidebarVisible { get; set; } = true;

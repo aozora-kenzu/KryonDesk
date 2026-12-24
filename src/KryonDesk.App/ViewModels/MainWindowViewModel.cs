@@ -95,15 +95,21 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     // Settings observable fields
     [ObservableProperty] private string _displayName = "AKZ";
+    [ObservableProperty] private AppFontOptionViewModel? _selectedFontOption;
     [ObservableProperty] private string _preferredIdeCommand = "zed";
     [ObservableProperty] private bool _forceSmoothAnimations = true;
     [ObservableProperty] private bool _reducedMotion;
     [ObservableProperty] private bool _autoCheckUpdates = true;
+    [ObservableProperty] private bool _autoGenerateTitles = true;
     [ObservableProperty] private bool _enableDesktopNotifications = true;
     [ObservableProperty] private bool _enableNotificationSound = true;
     [ObservableProperty] private bool _notifyOnlyWhenUnfocused;
     [ObservableProperty] private int _maxAgentSteps = 15;
     [ObservableProperty] private string _systemPromptOverride = string.Empty;
+    private bool _suppressFontPersist;
+
+    public ObservableCollection<AppFontOptionViewModel> AvailableFonts { get; } = [];
+    public FontFamily SelectedFontPreviewFamily => SelectedFontOption?.PreviewFontFamily ?? Services.AppFontManager.CurrentFontFamily;
 
     // Active conversation / composer state
     [ObservableProperty] private string _promptText = string.Empty;
@@ -148,6 +154,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
     // GitHub Copilot CLI Portable & Live Quota (%) state
     [ObservableProperty] private string _copilotCliStatusText = "Checking Copilot CLI...";
     [ObservableProperty] private bool _isCopilotCliInstalled;
+    [ObservableProperty] private bool _isCopilotPortableInstalled;
+    [ObservableProperty] private bool _isCopilotUpdateAvailable;
+    [ObservableProperty] private string _copilotLatestVersionText = string.Empty;
+    [ObservableProperty] private bool _isCopilotInPath;
+    [ObservableProperty] private bool _isAddingCopilotToPath;
     [ObservableProperty] private bool _isInstallingCopilotCli;
     [ObservableProperty] private bool _hasCopilotQuota;
     [ObservableProperty] private string _copilotPlanLabel = "GitHub Copilot";
@@ -634,6 +645,18 @@ public sealed partial class MainWindowViewModel : ObservableObject
         });
     }
 
+    partial void OnSelectedFontOptionChanged(AppFontOptionViewModel? value)
+    {
+        if (value is null) return;
+        Services.AppFontManager.ApplyFont(value.FamilyName);
+        OnPropertyChanged(nameof(SelectedFontPreviewFamily));
+        if (!_suppressFontPersist)
+        {
+            _settings.FontFamily = value.FamilyName;
+            _store.SaveSettings(_settings);
+        }
+    }
+
     partial void OnForceSmoothAnimationsChanged(bool value)
     {
         if (value && ReducedMotion) ReducedMotion = false;
@@ -647,6 +670,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (value && ForceSmoothAnimations) ForceSmoothAnimations = false;
         _settings.ReducedMotion = value;
         _settings.ForceSmoothAnimations = ForceSmoothAnimations;
+        _store.SaveSettings(_settings);
+    }
+
+    partial void OnAutoGenerateTitlesChanged(bool value)
+    {
+        if (_settings.AutoGenerateTitles == value) return;
+        _settings.AutoGenerateTitles = value;
         _store.SaveSettings(_settings);
     }
 
@@ -670,11 +700,33 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private void ApplySettingsToVm()
     {
+        if (AvailableFonts.Count == 0)
+        {
+            foreach (var font in AppFontCatalog.BuiltInFonts)
+            {
+                AvailableFonts.Add(new AppFontOptionViewModel(font, Services.AppFontManager.GetFontFamily(font.FamilyName)));
+            }
+        }
+
+        var normalizedFont = AppFontCatalog.NormalizeFamilyName(_settings.FontFamily);
+        _suppressFontPersist = true;
+        try
+        {
+            SelectedFontOption = AvailableFonts.FirstOrDefault(f => f.FamilyName.Equals(normalizedFont, StringComparison.OrdinalIgnoreCase))
+                                 ?? AvailableFonts.FirstOrDefault();
+            Services.AppFontManager.ApplyFont(normalizedFont);
+        }
+        finally
+        {
+            _suppressFontPersist = false;
+        }
+
         DisplayName = string.IsNullOrWhiteSpace(_settings.DisplayName) ? "AKZ" : _settings.DisplayName;
         PreferredIdeCommand = string.IsNullOrWhiteSpace(_settings.PreferredIdeCommand) ? "zed" : _settings.PreferredIdeCommand;
         ForceSmoothAnimations = _settings.ForceSmoothAnimations;
         ReducedMotion = _settings.ReducedMotion;
         AutoCheckUpdates = _settings.AutoCheckUpdates;
+        AutoGenerateTitles = _settings.AutoGenerateTitles;
         EnableDesktopNotifications = _settings.EnableDesktopNotifications;
         EnableNotificationSound = _settings.EnableNotificationSound;
         NotifyOnlyWhenUnfocused = _settings.NotifyOnlyWhenUnfocused;
@@ -1845,6 +1897,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         _renameTarget.Title = trimmed;
+        _renameTarget.HasCustomTitle = true;
         _store.SaveConversation(_renameTarget, touchTimestamp: false);
         IsRenameModalOpen = false;
         _renameTarget = null;
@@ -2398,17 +2451,32 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var targetConversation = _activeConversation;
         var targetProvider = SelectedProvider;
         var targetModel = SelectedModel;
+        var isFirstTurn = targetConversation.Messages.Count == 0;
+        var firstAttachmentLabel = userMsg.Attachments.FirstOrDefault()?.Label;
+        var shouldAutoTitle = isFirstTurn && AutoGenerateTitles && !targetConversation.HasCustomTitle;
+        var useInlineCliTitle = shouldAutoTitle && targetProvider.IsAccountBased;
+        var receivedAiTitle = false;
 
-        if (targetConversation.Messages.Count == 0)
+        if (isFirstTurn)
         {
-            var titleSource = !string.IsNullOrWhiteSpace(input)
-                ? input
-                : userMsg.Attachments.FirstOrDefault()?.Label ?? "New Conversation";
-            targetConversation.Title = titleSource.Length > 42 ? titleSource[..42] + "..." : titleSource;
+            if (AutoGenerateTitles && !targetConversation.HasCustomTitle)
+            {
+                targetConversation.Title = ConversationTitleService.BuildSmartFallbackTitle(
+                    input,
+                    fallbackAttachmentLabel: firstAttachmentLabel);
+            }
+            else if (!targetConversation.HasCustomTitle)
+            {
+                var titleSource = !string.IsNullOrWhiteSpace(input)
+                    ? input
+                    : firstAttachmentLabel ?? "New Conversation";
+                targetConversation.Title = titleSource.Length > 42 ? titleSource[..42] + "..." : titleSource;
+            }
             if (!_conversations.Any(c => c.Id == targetConversation.Id))
             {
                 _conversations.Insert(0, targetConversation);
             }
+            RebuildSidebarCollections();
         }
 
         // Rampingkan jendela UI bila user sebelumnya sempat memuat banyak pesan lama lalu mengirim prompt baru
@@ -2518,9 +2586,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
                     SelectedProject?.Id,
                     SelectedProject?.Name),
                 MaxSteps = MaxAgentSteps,
+                RequestInlineSessionTitle = useInlineCliTitle,
                 SessionApprovedTools = _sessionApprovedTools,
                 OnTextDelta = delta => deltaBuffer.AppendText(delta),
                 OnReasoningDelta = delta => deltaBuffer.AppendReasoning(delta),
+                OnSessionTitleDetected = detectedTitle =>
+                {
+                    receivedAiTitle = true;
+                    Dispatcher.UIThread.Post(() => ApplyAutoGeneratedTitle(targetConversation, detectedTitle, saveConversation: true));
+                },
                 OnStepUpdated = step => Dispatcher.UIThread.Post(() =>
                 {
                     FlushBufferedDeltasOnUi();
@@ -2549,6 +2623,29 @@ public sealed partial class MainWindowViewModel : ObservableObject
             assistantPlaceholder.FileDiffs = completed.FileDiffs;
             assistantPlaceholder.DurationSeconds = completed.DurationSeconds;
             assistantPlaceholder.Usage = completed.Usage;
+
+            if (shouldAutoTitle && !receivedAiTitle && !completed.IsError && !targetConversation.HasCustomTitle)
+            {
+                if (!targetProvider.IsAccountBased)
+                {
+                    _ = GenerateByokTitleInBackgroundAsync(
+                        targetConversation,
+                        targetProvider,
+                        targetModel.Id,
+                        input,
+                        completed.Content,
+                        firstAttachmentLabel);
+                }
+                else if (string.IsNullOrWhiteSpace(input))
+                {
+                    var refined = ConversationTitleService.BuildSmartFallbackTitle(
+                        input,
+                        completed.Content,
+                        firstAttachmentLabel);
+                    await Dispatcher.UIThread.InvokeAsync(() =>
+                        ApplyAutoGeneratedTitle(targetConversation, refined, saveConversation: false));
+                }
+            }
 
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
@@ -2631,6 +2728,96 @@ public sealed partial class MainWindowViewModel : ObservableObject
             {
                 _ = RefreshAgyQuotaAsync(force: true);
             }
+        }
+    }
+
+    private void ApplyAutoGeneratedTitle(ConversationRecord conversation, string? candidateTitle, bool saveConversation)
+    {
+        if (conversation.HasCustomTitle) return;
+        var clean = ConversationTitleService.SanitizeTitle(candidateTitle);
+        if (string.IsNullOrWhiteSpace(clean) ||
+            string.Equals(conversation.Title, clean, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        conversation.Title = clean;
+        if (saveConversation)
+        {
+            _store.SaveConversation(conversation, touchTimestamp: false);
+        }
+
+        var updatedAnySidebarItem = false;
+        foreach (var item in UnassignedConversations)
+        {
+            if (item.Id == conversation.Id)
+            {
+                item.Refresh();
+                updatedAnySidebarItem = true;
+            }
+        }
+        foreach (var group in ProjectGroups)
+        {
+            foreach (var item in group.Conversations)
+            {
+                if (item.Id == conversation.Id)
+                {
+                    item.Refresh();
+                    updatedAnySidebarItem = true;
+                }
+            }
+        }
+        foreach (var item in SearchResults)
+        {
+            if (item.Id == conversation.Id)
+            {
+                item.Refresh();
+            }
+        }
+
+        if (!updatedAnySidebarItem)
+        {
+            RebuildSidebarCollections();
+        }
+
+        if (ReferenceEquals(_activeConversation, conversation))
+        {
+            OnPropertyChanged(nameof(BreadcrumbText));
+            OnPropertyChanged(nameof(HasBreadcrumb));
+        }
+    }
+
+    private async Task GenerateByokTitleInBackgroundAsync(
+        ConversationRecord conversation,
+        ProviderConfig provider,
+        string modelId,
+        string userPrompt,
+        string assistantReply,
+        string? firstAttachmentLabel)
+    {
+        try
+        {
+            var generated = await ConversationTitleService.GenerateTitleWithProviderAsync(
+                _router,
+                provider,
+                modelId,
+                userPrompt,
+                assistantReply,
+                CancellationToken.None);
+
+            var finalTitle = !string.IsNullOrWhiteSpace(generated)
+                ? generated
+                : ConversationTitleService.BuildSmartFallbackTitle(userPrompt, assistantReply, firstAttachmentLabel);
+
+            if (!string.IsNullOrWhiteSpace(finalTitle))
+            {
+                await Dispatcher.UIThread.InvokeAsync(() =>
+                    ApplyAutoGeneratedTitle(conversation, finalTitle, saveConversation: true));
+            }
+        }
+        catch
+        {
+            // Pembuatan judul background tidak boleh mengganggu alur chat utama
         }
     }
 
@@ -3050,10 +3237,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private void SaveGeneralSettings()
     {
         _settings.DisplayName = string.IsNullOrWhiteSpace(DisplayName) ? "AKZ" : DisplayName.Trim();
+        _settings.FontFamily = AppFontCatalog.NormalizeFamilyName(SelectedFontOption?.FamilyName);
+        Services.AppFontManager.ApplyFont(_settings.FontFamily);
         _settings.PreferredIdeCommand = string.IsNullOrWhiteSpace(PreferredIdeCommand) ? "zed" : PreferredIdeCommand.Trim();
         _settings.ForceSmoothAnimations = ForceSmoothAnimations;
         _settings.ReducedMotion = ReducedMotion;
         _settings.AutoCheckUpdates = AutoCheckUpdates;
+        _settings.AutoGenerateTitles = AutoGenerateTitles;
         _settings.EnableDesktopNotifications = EnableDesktopNotifications;
         _settings.EnableNotificationSound = EnableNotificationSound;
         _settings.NotifyOnlyWhenUnfocused = NotifyOnlyWhenUnfocused;
@@ -3506,21 +3696,49 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         if (_copilotBinary is null) return;
         var status = await _copilotBinary.DetectAsync();
+        var inPath = status.IsInstalled && _copilotBinary.IsDirectoryInWindowsPath(status.ExecutablePath);
+        var latestVersion = string.Empty;
+        var updateAvailable = false;
+
+        if (status.IsInstalled && status.IsPortable)
+        {
+            var (okRelease, releaseVer, _) = await _copilotBinary.CheckLatestReleaseVersionAsync();
+            if (okRelease && !string.IsNullOrWhiteSpace(releaseVer))
+            {
+                latestVersion = releaseVer;
+                updateAvailable = CopilotCliBinaryService.IsNewerVersion(releaseVer, status.Version);
+            }
+        }
+
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
             IsCopilotCliInstalled = status.IsInstalled;
+            IsCopilotPortableInstalled = status.IsInstalled && status.IsPortable;
+            IsCopilotInPath = inPath;
+            CopilotLatestVersionText = latestVersion;
+            IsCopilotUpdateAvailable = updateAvailable;
+            var sourceLabel = string.IsNullOrWhiteSpace(status.SourceLabel)
+                ? (status.IsPortable ? "Portable (data/bin/copilot.exe)" : "System PATH")
+                : status.SourceLabel;
             CopilotCliStatusText = status.IsInstalled
-                ? $"Copilot CLI {status.Version} ({(status.IsPortable ? "portable data/bin" : "system PATH")})"
-                : "Copilot CLI not installed";
+                ? (updateAvailable
+                    ? $"copilot {status.Version} ({sourceLabel}) · v{latestVersion} available"
+                    : $"copilot {status.Version} ({sourceLabel})")
+                : "GitHub Copilot CLI (copilot) not installed";
         });
     }
 
     [RelayCommand]
-    private async Task InstallCopilotCliAsync()
+    private Task InstallCopilotCliAsync() => InstallOrUpdateCopilotCliCoreAsync(isUpdate: false);
+
+    [RelayCommand]
+    private Task UpdateCopilotCliAsync() => InstallOrUpdateCopilotCliCoreAsync(isUpdate: true);
+
+    private async Task InstallOrUpdateCopilotCliCoreAsync(bool isUpdate)
     {
         if (_copilotBinary is null || IsInstallingCopilotCli) return;
         IsInstallingCopilotCli = true;
-        CopilotCliStatusText = "Installing portable Copilot CLI...";
+        CopilotCliStatusText = isUpdate ? "Updating portable Copilot CLI..." : "Installing portable Copilot CLI...";
         try
         {
             var progress = new Progress<string>(msg => Dispatcher.UIThread.Post(() => CopilotCliStatusText = msg));
@@ -3528,11 +3746,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
                 IsCopilotCliInstalled = status.IsInstalled;
+                IsCopilotPortableInstalled = status.IsInstalled && status.IsPortable;
+                IsCopilotUpdateAvailable = false;
+                var sourceLabel = string.IsNullOrWhiteSpace(status.SourceLabel)
+                    ? "Portable (data/bin/copilot.exe)"
+                    : status.SourceLabel;
                 CopilotCliStatusText = status.IsInstalled
-                    ? $"Copilot CLI {status.Version} (portable data/bin)"
+                    ? $"copilot {status.Version} ({sourceLabel})"
                     : message;
                 ShowToast(message, ok ? "success" : "error");
             });
+            if (ok)
+            {
+                await RefreshCopilotStatusAsync();
+            }
         }
         catch (Exception ex)
         {
@@ -3545,6 +3772,34 @@ public sealed partial class MainWindowViewModel : ObservableObject
         finally
         {
             IsInstallingCopilotCli = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task AddCopilotToPathAsync()
+    {
+        if (_copilotBinary is null || IsAddingCopilotToPath) return;
+        IsAddingCopilotToPath = true;
+        try
+        {
+            var bin = await _copilotBinary.DetectAsync();
+            if (!bin.IsInstalled)
+            {
+                ShowToast("Install GitHub Copilot CLI first before adding it to PATH.", "warn");
+                return;
+            }
+
+            var (ok, msg) = _copilotBinary.AddToUserPath(bin.ExecutablePath);
+            IsCopilotInPath = _copilotBinary.IsDirectoryInWindowsPath(bin.ExecutablePath);
+            if (_agyBinary is not null && IsAgyCliInstalled)
+            {
+                IsAgyInPath = _agyBinary.IsDirectoryInWindowsPath(_settings.AgyExecutablePath);
+            }
+            ShowToast(msg, ok ? "success" : "error");
+        }
+        finally
+        {
+            IsAddingCopilotToPath = false;
         }
     }
 

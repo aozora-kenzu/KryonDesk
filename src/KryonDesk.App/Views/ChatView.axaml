@@ -148,12 +148,12 @@
                           </DataTemplate>
                         </ItemsControl.ItemTemplate>
                       </ItemsControl>
-                      <SelectableTextBlock IsVisible="{Binding HasContent}"
-                                           Text="{Binding Content}"
-                                           TextWrapping="Wrap"
-                                           FontSize="13"
-                                           Foreground="#f3f4f6"
-                                           LineHeight="20" />
+                      <controls:SafeSelectableTextBlock IsVisible="{Binding HasContent}"
+                                                        Text="{Binding Content}"
+                                                        TextWrapping="Wrap"
+                                                        FontSize="13"
+                                                        Foreground="#f3f4f6"
+                                                        LineHeight="20" />
                     </StackPanel>
                   </Border>
 

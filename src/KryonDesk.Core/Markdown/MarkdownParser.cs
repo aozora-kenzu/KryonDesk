@@ -145,12 +145,16 @@ public static partial class MarkdownParser
                     {
                         CollectInlines(pb.Inline, inlines, false, false, false, null, false, out _);
                     }
-                    blocks.Add(new MdBlock
+                    var plainText = FlattenInlines(inlines);
+                    if (inlines.Count > 0 && !string.IsNullOrWhiteSpace(plainText))
                     {
-                        Kind = MdBlockKind.Paragraph,
-                        Inlines = inlines,
-                        Text = FlattenInlines(inlines)
-                    });
+                        blocks.Add(new MdBlock
+                        {
+                            Kind = MdBlockKind.Paragraph,
+                            Inlines = inlines,
+                            Text = plainText
+                        });
+                    }
                     break;
                 }
 
@@ -199,7 +203,13 @@ public static partial class MarkdownParser
 
                 case HtmlBlock htmlBlock:
                 {
-                    var raw = ExtractCodeLines(htmlBlock).Trim();
+                    // Sembunyikan blok komentar HTML <!-- ... --> di luar code block (seperti preview GitHub)
+                    if (htmlBlock.Type == HtmlBlockType.Comment)
+                    {
+                        break;
+                    }
+
+                    var raw = HtmlCommentRegex().Replace(ExtractCodeLines(htmlBlock), string.Empty).Trim();
                     if (!string.IsNullOrWhiteSpace(raw))
                     {
                         blocks.Add(new MdBlock
@@ -303,6 +313,17 @@ public static partial class MarkdownParser
                         }
                         firstPara = false;
                         CollectInlines(pb.Inline, cellInlines, false, false, false, null, false, out _);
+                    }
+                    else if (cellChild is HtmlBlock cellHtml)
+                    {
+                        if (cellHtml.Type != HtmlBlockType.Comment)
+                        {
+                            var text = HtmlCommentRegex().Replace(ExtractCodeLines(cellHtml), string.Empty).Trim();
+                            if (!string.IsNullOrEmpty(text))
+                            {
+                                cellInlines.Add(new MdInline { Kind = MdInlineKind.Text, Text = text });
+                            }
+                        }
                     }
                     else if (cellChild is LeafBlock lbBlock)
                     {
@@ -472,6 +493,10 @@ public static partial class MarkdownParser
                     if (BrTagRegex().IsMatch(html.Tag))
                     {
                         output.Add(new MdInline { Kind = MdInlineKind.LineBreak, Text = "\n" });
+                    }
+                    else if (HtmlCommentTagRegex().IsMatch(html.Tag))
+                    {
+                        // Sembunyikan komentar HTML inline <!-- ... --> di luar code block
                     }
                     else
                     {
@@ -649,4 +674,10 @@ public static partial class MarkdownParser
 
     [GeneratedRegex(@"^<br\s*/?>$", RegexOptions.IgnoreCase)]
     private static partial Regex BrTagRegex();
+
+    [GeneratedRegex(@"^<!--[\s\S]*?-->$")]
+    private static partial Regex HtmlCommentTagRegex();
+
+    [GeneratedRegex(@"<!--[\s\S]*?-->")]
+    private static partial Regex HtmlCommentRegex();
 }

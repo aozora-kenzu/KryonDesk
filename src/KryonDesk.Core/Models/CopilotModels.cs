@@ -7,6 +7,7 @@ public sealed class CopilotBinaryStatus
     public bool IsPortable { get; set; }
     public string ExecutablePath { get; set; } = string.Empty;
     public string Version { get; set; } = string.Empty;
+    public string SourceLabel { get; set; } = string.Empty;
     public string DiagnosticMessage { get; set; } = string.Empty;
 }
 

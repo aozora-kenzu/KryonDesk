@@ -56,6 +56,9 @@ public sealed partial class MainWindowViewModel
     public bool CanInstallAgyCli => !IsInstallingAgyCli && !IsAgyPortableInstalled;
     public bool CanUpdateAgyCli => !IsInstallingAgyCli && IsAgyPortableInstalled && IsAgyUpdateAvailable;
     public bool CanAddAgyToPath => !IsInstallingAgyCli && !IsAddingAgyToPath && IsAgyCliInstalled && !IsAgyInPath;
+    public bool CanInstallCopilotCli => !IsInstallingCopilotCli && !IsCopilotPortableInstalled;
+    public bool CanUpdateCopilotCli => !IsInstallingCopilotCli && IsCopilotPortableInstalled && IsCopilotUpdateAvailable;
+    public bool CanAddCopilotToPath => !IsInstallingCopilotCli && !IsAddingCopilotToPath && IsCopilotCliInstalled && !IsCopilotInPath;
     public IBrush AgyCliStatusBrush => SolidColorBrush.Parse(IsAgyCliInstalled ? "#34d399" : "#fbbf24");
     public IBrush CopilotCliStatusBrush => SolidColorBrush.Parse(IsCopilotCliInstalled ? "#34d399" : "#fbbf24");
 
@@ -156,7 +159,16 @@ public sealed partial class MainWindowViewModel
         OnPropertyChanged(nameof(AgyCliStatusBrush));
         NotifyAgyActionStatesChanged();
     }
-    partial void OnIsCopilotCliInstalledChanged(bool value) => OnPropertyChanged(nameof(CopilotCliStatusBrush));
+    partial void OnIsCopilotCliInstalledChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CopilotCliStatusBrush));
+        NotifyCopilotActionStatesChanged();
+    }
+    partial void OnIsCopilotPortableInstalledChanged(bool value) => NotifyCopilotActionStatesChanged();
+    partial void OnIsCopilotUpdateAvailableChanged(bool value) => NotifyCopilotActionStatesChanged();
+    partial void OnIsCopilotInPathChanged(bool value) => NotifyCopilotActionStatesChanged();
+    partial void OnIsAddingCopilotToPathChanged(bool value) => NotifyCopilotActionStatesChanged();
+    partial void OnIsInstallingCopilotCliChanged(bool value) => NotifyCopilotActionStatesChanged();
     partial void OnIsAgyPortableInstalledChanged(bool value) => NotifyAgyActionStatesChanged();
     partial void OnIsAgyUpdateAvailableChanged(bool value) => NotifyAgyActionStatesChanged();
     partial void OnIsAgyInPathChanged(bool value) => NotifyAgyActionStatesChanged();
@@ -197,6 +209,13 @@ public sealed partial class MainWindowViewModel
         OnPropertyChanged(nameof(CanInstallAgyCli));
         OnPropertyChanged(nameof(CanUpdateAgyCli));
         OnPropertyChanged(nameof(CanAddAgyToPath));
+    }
+
+    private void NotifyCopilotActionStatesChanged()
+    {
+        OnPropertyChanged(nameof(CanInstallCopilotCli));
+        OnPropertyChanged(nameof(CanUpdateCopilotCli));
+        OnPropertyChanged(nameof(CanAddCopilotToPath));
     }
 
     private void NotifyActiveAccountFooterChanged()
@@ -390,6 +409,10 @@ public sealed partial class MainWindowViewModel
 
             var (ok, msg) = _agyBinary.AddToUserPath(bin.ExecutablePath);
             IsAgyInPath = _agyBinary.IsDirectoryInWindowsPath(bin.ExecutablePath);
+            if (_copilotBinary is not null && IsCopilotCliInstalled)
+            {
+                IsCopilotInPath = _copilotBinary.IsDirectoryInWindowsPath();
+            }
             ShowToast(msg, ok ? "success" : "error");
         }
         finally
@@ -459,7 +482,7 @@ public sealed partial class MainWindowViewModel
                 }
                 item.IsAuthenticated = item.Profile.IsAuthenticated;
                 item.Email = item.Profile.Email;
-                item.StatusText = ok ? $"Signed in ({item.DisplayTitle})" : message;
+                item.StatusText = ok ? "Signed in" : message;
                 item.StatusColorHex = ok ? "#34d399" : "#f87171";
 
                 if (string.IsNullOrWhiteSpace(_accounts.ActiveAgyAccountId))

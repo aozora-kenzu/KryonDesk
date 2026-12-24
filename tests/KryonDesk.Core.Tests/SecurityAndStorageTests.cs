@@ -149,7 +149,7 @@ public sealed class SecurityAndStorageTests
     [Fact]
     public void GitHubUpdateService_CurrentVersion_MatchesAssemblyVersionAndStripsMetadata()
     {
-        Assert.Equal("2.0.1", GitHubUpdateService.CurrentVersion);
+        Assert.Equal("2.1.0", GitHubUpdateService.CurrentVersion);
         Assert.Equal("1.0.5", GitHubUpdateService.ExtractCleanVersion("v1.0.5+abc1234"));
     }
 
@@ -158,5 +158,41 @@ public sealed class SecurityAndStorageTests
     {
         var settings = new KryonDesk.Core.Models.AppSettings();
         Assert.Equal("zed", settings.PreferredIdeCommand);
+        Assert.Equal("Ioskeley Mono", settings.FontFamily);
+    }
+
+    [Fact]
+    public void AppFontCatalog_ContainsAllBundledFonts_NormalizesAndPersists()
+    {
+        var names = KryonDesk.Core.Models.AppFontCatalog.BuiltInFonts.Select(f => f.FamilyName).ToList();
+        Assert.Equal(5, names.Count);
+        Assert.Contains("Ioskeley Mono", names);
+        Assert.Contains("Cascadia Code", names);
+        Assert.Contains("Fira Code", names);
+        Assert.Contains("JetBrains Mono", names);
+        Assert.Contains("Monaspace Neon Frozen", names);
+
+        Assert.Equal("Ioskeley Mono", KryonDesk.Core.Models.AppFontCatalog.NormalizeFamilyName(null));
+        Assert.Equal("Ioskeley Mono", KryonDesk.Core.Models.AppFontCatalog.NormalizeFamilyName("UnknownFont"));
+        Assert.Equal("JetBrains Mono", KryonDesk.Core.Models.AppFontCatalog.NormalizeFamilyName("jetbrains mono"));
+        Assert.Equal("Monaspace Neon Frozen", KryonDesk.Core.Models.AppFontCatalog.NormalizeFamilyName("  Monaspace Neon  "));
+        Assert.Equal("Monaspace Neon Frozen", KryonDesk.Core.Models.AppFontCatalog.NormalizeFamilyName("monaspace neon frozen"));
+
+        var temp = Path.Combine(Path.GetTempPath(), "kryon_font_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new PortablePaths(temp);
+            var store = new WorkspaceStore(paths, new SecretRedactor());
+            var settings = store.LoadSettings();
+            settings.FontFamily = "Cascadia Code";
+            store.SaveSettings(settings);
+
+            var reloaded = store.LoadSettings();
+            Assert.Equal("Cascadia Code", reloaded.FontFamily);
+        }
+        finally
+        {
+            if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+        }
     }
 }

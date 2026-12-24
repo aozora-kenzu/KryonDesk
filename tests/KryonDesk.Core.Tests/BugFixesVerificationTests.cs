@@ -617,6 +617,40 @@ public sealed class BugFixesVerificationTests
         Assert.False(ConversationContextGuard.ShouldSyncConversationProject("", "conv-1"));
     }
 
+    [Fact]
+    public void AcpSubagentOutputFilter_StripsLeakedFinalAnswerAcrossChunks_AndPreservesCodeFences()
+    {
+        var filter = new AcpSubagentOutputFilter();
+        var chunks = new[]
+        {
+            "<final_",
+            "answer>\nD:/Aplikasi/KryonDesk/data/projects.json:20-25\nD:/Aplikasi/KryonDesk/data/logs/kryondesk.log:1-32\n</final",
+            "_answer>Ada alternatif yang lebih ringan.\n\n```xml\n<final_answer>contoh di dalam code block</final_answer>\n```\nSelesai."
+        };
+
+        var sb = new System.Text.StringBuilder();
+        foreach (var chunk in chunks)
+        {
+            sb.Append(filter.ProcessDelta(chunk));
+        }
+        sb.Append(filter.Flush());
+
+        var result = sb.ToString();
+        Assert.StartsWith("Ada alternatif yang lebih ringan.", result);
+        Assert.DoesNotContain("projects.json:20-25", result);
+        Assert.Contains("<final_answer>contoh di dalam code block</final_answer>", result);
+        Assert.EndsWith("Selesai.", result);
+    }
+
+    [Fact]
+    public void CopilotCliBinaryService_IsNewerVersion_ComparesSemVerCorrectly()
+    {
+        Assert.True(KryonDesk.Core.Copilot.CopilotCliBinaryService.IsNewerVersion("1.2.0", "1.1.9"));
+        Assert.False(KryonDesk.Core.Copilot.CopilotCliBinaryService.IsNewerVersion("1.1.9", "1.1.9"));
+        Assert.False(KryonDesk.Core.Copilot.CopilotCliBinaryService.IsNewerVersion("1.1.8", "1.1.9"));
+        Assert.False(KryonDesk.Core.Copilot.CopilotCliBinaryService.IsNewerVersion("", "1.1.9"));
+    }
+
     private sealed class FakeSshClient : ISshSessionClient
     {
         public (bool Handled, bool Exists, string Content, string Error) ReadResult { get; set; }

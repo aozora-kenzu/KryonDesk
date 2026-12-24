@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-24
+Live font switching, hybrid auto-titles, Copilot CLI controls & UI polish.
+
+### Added
+- **Live Application Font Switcher with 5 Bundled Monospace Fonts (`AppFontCatalog`, `AppFontManager`, `MainWindow.axaml`, `MarkdownView`, `CodeBlockEditorControl`):** Added instant, restart-free font switching in **Settings → General & Agent** with per-option font rendering and a live Regular/Italic ligature preview box across **Ioskeley Mono** *(default)*, **Cascadia Code**, **Fira Code**, **JetBrains Mono**, and **Monaspace Neon Frozen** (full coding ligatures baked in across UI, Markdown, and AvaloniaEdit code blocks), persisted in `data/settings.json`.
+- **Hybrid Auto-Generated Conversation Titles (`ConversationTitleService`, `SessionTitleTagFilter`, `CopilotAcpClient`, `AgyAcpClient`, `MainWindowViewModel`, `MainWindow.axaml`):**
+  - **Zero-Quota CLI Inline Tag:** Requests a hidden `<session_title>...</session_title>` on the first turn for **Antigravity CLI** and **GitHub Copilot CLI**, streaming-filtered and stripped before display so zero extra CLI requests or quota credits are consumed.
+  - **Lightweight BYOK Background Generator:** Summarizes the first exchange in the background (`MaxTokens = 48`, low effort) for OpenAI, Gemini API, Anthropic, OpenRouter, and Custom endpoints.
+  - **Smart Fallback, Rename Protection & Settings Toggle:** Strips Indonesian/English conversational filler prefixes, extracts the primary Markdown heading when prompts contain only attachments/images, locks manually renamed sessions (`HasCustomTitle`), and adds an **`Auto-generate conversation titles`** toggle in **Settings → General & Agent**.
+- **GitHub Copilot CLI `Install`, `Update` & `Add PATH` Controls (`CopilotCliBinaryService`, `MainWindowViewModel`, `MainWindow.axaml`):** Brought the **GitHub Copilot (PAT)** binary bar in **Settings → Accounts** to full parity with **Antigravity CLI**, adding GitHub Releases version checking, separate `Install` / `Update` / `Add PATH` / `Sync Models` buttons, and synchronized Windows User `PATH` detection.
+
+### Changed
+- **Markdown Comment Hiding & Code Block Padding (`MarkdownParser`, `CodeBlockEditorControl`):** Hid HTML comments (`<!-- ... -->`) outside code blocks and inline code to match GitHub Markdown preview behavior, and added container padding (`12, 10, 14, 10`) plus wider line-number gutter and viewport margins inside AvaloniaEdit code blocks so long lines never touch the border.
+- **Settings Layout Polish (`MainWindow.axaml`, `AntigravityDarkTheme.axaml`, `UiModels`):** Fixed overflowing text in the **Accounts** isolation banner, reorganized Antigravity and Copilot CLI binary bars into clean 2-row layouts, shortened redundant account status/hint text with ellipsis guards, fixed **API Providers** header wrapping, and widened the **SSH Hosts** Port `NumericUpDown` column (`148px` with explicit field labels and themed styling) so port digits are never obscured by spinner chevrons.
+
+### Fixed
+- **ACP Sub-Agent XML Block Leakage (`AcpUpdateGuard`, `AcpSubagentOutputFilter`, `CopilotAcpClient`, `AgyAcpClient`):** Added stateful streaming filtering to strip leaked internal sub-agent XML blocks (`<final_answer>`, `<subagent_result>`, `<subagent_output>`, `<explore_result>`) across chunk boundaries while preserving tag examples inside fenced code blocks, alongside expanded sub-agent metadata markers.
+- **Clipped User Chat Bubbles on Paths & Hyphens (`SafeSelectableTextBlock`, `ChatView.axaml`):** Introduced `SafeSelectableTextBlock` with a width safety buffer and ceiling rounding in `MeasureOverride` to prevent Avalonia 12 `Measure`/`Arrange` subpixel mismatches from wrapping and clipping trailing Windows paths (`C:\...`) or hyphenated suffixes (`-nya`) inside user message bubbles.
+
 ## [2.0.1] - 2026-12-24
 Workspace link guards, clickable chat URLs, OAuth fixes & 5-phase loader.
 

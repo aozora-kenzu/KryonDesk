@@ -190,16 +190,31 @@ public sealed class CopilotAcpClient
             ct);
 
         var hadToolSinceLastText = false;
+        var subagentFilter = new AcpSubagentOutputFilter();
+        var titleFilter = ctx.RequestInlineSessionTitle
+            ? new SessionTitleTagFilter(title => ctx.OnSessionTitleDetected?.Invoke(title))
+            : null;
 
-        session.OnTextDelta = delta =>
+        void EmitCleanDelta(string cleanText)
         {
+            if (string.IsNullOrEmpty(cleanText)) return;
             if (hadToolSinceLastText && contentBuilder.Length > 0 && !contentBuilder.ToString().EndsWith('\n'))
             {
                 contentBuilder.Append("\n\n");
             }
             hadToolSinceLastText = false;
-            contentBuilder.Append(delta);
-            ctx.OnTextDelta?.Invoke(delta);
+            contentBuilder.Append(cleanText);
+            ctx.OnTextDelta?.Invoke(cleanText);
+        }
+
+        session.OnTextDelta = delta =>
+        {
+            var clean = subagentFilter.ProcessDelta(delta);
+            if (titleFilter is not null)
+            {
+                clean = titleFilter.ProcessDelta(clean);
+            }
+            EmitCleanDelta(clean);
         };
         session.OnReasoningDelta = delta =>
         {
@@ -307,7 +322,12 @@ public sealed class CopilotAcpClient
             catch { }
         }
 
-        var combinedSystemOverride = string.Join("\n\n", new[] { ctx.ProjectContextPrompt?.Trim(), ctx.SystemPromptOverride?.Trim() }
+        var combinedSystemOverride = string.Join("\n\n", new[]
+            {
+                ctx.ProjectContextPrompt?.Trim(),
+                ctx.SystemPromptOverride?.Trim(),
+                ctx.RequestInlineSessionTitle ? ConversationTitleService.InlineTitleInstruction : null
+            }
             .Where(s => !string.IsNullOrWhiteSpace(s)));
         var promptBlocks = BuildAcpPromptBlocks(ctx.History, isChatOnly, ctx.DataDirectory, session.SupportsImagePrompt, combinedSystemOverride);
         var promptParams = new JsonObject
@@ -320,6 +340,16 @@ public sealed class CopilotAcpClient
         try
         {
             await session.SendRequestAsync("session/prompt", promptParams, TimeSpan.FromMinutes(15), ct);
+            var flushed = subagentFilter.Flush();
+            if (titleFilter is not null)
+            {
+                EmitCleanDelta(titleFilter.ProcessDelta(flushed));
+                EmitCleanDelta(titleFilter.Flush());
+            }
+            else
+            {
+                EmitCleanDelta(flushed);
+            }
         }
         finally
         {

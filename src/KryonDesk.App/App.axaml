@@ -3,6 +3,11 @@
              x:Class="KryonDesk.App.App"
              RequestedThemeVariant="Dark">
 
+  <Application.Resources>
+    <!-- Font aktif aplikasi (diperbarui secara dinamis oleh AppFontManager) -->
+    <FontFamily x:Key="AppMonoFont">avares://KryonDesk/Assets/Fonts#Ioskeley Mono</FontFamily>
+  </Application.Resources>
+
   <Application.Styles>
     <FluentTheme />
     <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />

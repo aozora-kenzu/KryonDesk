@@ -175,6 +175,7 @@ public sealed class ConversationRecord
     public string Id { get; set; } = Guid.NewGuid().ToString("N")[..12];
     public string? ProjectId { get; set; }
     public string Title { get; set; } = "New Conversation";
+    public bool HasCustomTitle { get; set; }
     public HostMode HostMode { get; set; } = HostMode.Local;
     public string? SshHostId { get; set; }
     public string GitBranch { get; set; } = string.Empty;

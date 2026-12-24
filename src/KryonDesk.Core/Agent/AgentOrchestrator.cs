@@ -43,10 +43,12 @@ public sealed class AgentRunContext
     public string ProjectContextPrompt { get; set; } = string.Empty;
     public int MaxSteps { get; set; } = 15;
     public string? AccountId { get; set; }
+    public bool RequestInlineSessionTitle { get; set; }
     public HashSet<string> SessionApprovedTools { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public Action<string>? OnTextDelta { get; set; }
     public Action<string>? OnReasoningDelta { get; set; }
+    public Action<string>? OnSessionTitleDetected { get; set; }
     public Action<AgentStepItem>? OnStepUpdated { get; set; }
     public Action<FileDiffRecord>? OnDiffRecorded { get; set; }
     public Func<ToolApprovalRequest, CancellationToken, Task<ToolApprovalDecision>>? OnApprovalRequested { get; set; }

@@ -3,8 +3,10 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using KryonDesk.Core.Agy;
 using KryonDesk.Core.Models;
 using KryonDesk.Core.Storage;
+using KryonDesk.Core.SystemServices;
 
 namespace KryonDesk.Core.Copilot;
 
@@ -54,7 +56,8 @@ public sealed partial class CopilotCliBinaryService
                     IsInstalled = true,
                     IsPortable = c.IsPortable,
                     ExecutablePath = c.Path,
-                    Version = ExtractVersion(stdout)
+                    Version = ExtractVersion(stdout),
+                    SourceLabel = c.IsPortable ? "Portable (data/bin/copilot.exe)" : "System PATH"
                 };
             }
         }
@@ -62,8 +65,122 @@ public sealed partial class CopilotCliBinaryService
         return new CopilotBinaryStatus
         {
             IsInstalled = false,
-            DiagnosticMessage = "GitHub Copilot CLI not found. Click Install CLI to download portable copilot.exe into data/bin/."
+            DiagnosticMessage = "GitHub Copilot CLI not found. Click Install in Settings -> Accounts to download portable copilot.exe into data/bin/."
         };
+    }
+
+    public async Task<(bool Success, string LatestVersion, string Error)> CheckLatestReleaseVersionAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{RepoOwner}/{RepoName}/releases/latest");
+            req.Headers.TryAddWithoutValidation("User-Agent", $"KryonDesk/{GitHubUpdateService.CurrentVersion}");
+            req.Headers.TryAddWithoutValidation("Accept", "application/vnd.github+json");
+
+            using var resp = await _http.SendAsync(req, ct);
+            resp.EnsureSuccessStatusCode();
+            var json = await resp.Content.ReadAsStringAsync(ct);
+            using var doc = JsonDocument.Parse(json);
+            var tag = doc.RootElement.TryGetProperty("tag_name", out var tagEl)
+                ? tagEl.GetString() ?? string.Empty
+                : string.Empty;
+            var latest = ExtractVersion(tag);
+            if (string.IsNullOrWhiteSpace(latest))
+            {
+                return (false, string.Empty, "Latest release version not found.");
+            }
+            return (true, latest, string.Empty);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return (false, string.Empty, ex.Message);
+        }
+    }
+
+    public static bool IsNewerVersion(string? latestVersion, string? installedVersion)
+    {
+        if (string.IsNullOrWhiteSpace(latestVersion) || string.IsNullOrWhiteSpace(installedVersion))
+        {
+            return false;
+        }
+        return GitHubUpdateService.CompareSemVer(latestVersion, installedVersion) > 0;
+    }
+
+    public bool IsDirectoryInWindowsPath(string? executableOrDirPath = null)
+    {
+        var targetDir = ResolveTargetPathDirectory(executableOrDirPath);
+        if (string.IsNullOrWhiteSpace(targetDir)) return false;
+
+        try
+        {
+            var userPath = Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.User);
+            if (AgyCliBinaryService.PathContainsDirectory(userPath, targetDir)) return true;
+
+            var machinePath = Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Machine);
+            if (AgyCliBinaryService.PathContainsDirectory(machinePath, targetDir)) return true;
+        }
+        catch { }
+
+        return false;
+    }
+
+    public (bool Success, string Message) AddToUserPath(string? executableOrDirPath = null)
+    {
+        var targetDir = ResolveTargetPathDirectory(executableOrDirPath);
+        if (string.IsNullOrWhiteSpace(targetDir) || !Directory.Exists(targetDir))
+        {
+            return (false, "Cannot locate Copilot CLI directory to add to PATH.");
+        }
+
+        if (IsDirectoryInWindowsPath(targetDir))
+        {
+            return (true, $"Copilot CLI directory is already in Windows PATH ({targetDir}).");
+        }
+
+        try
+        {
+            var currentUserPath = Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.User);
+            var updatedUserPath = AgyCliBinaryService.AppendDirectoryToPath(currentUserPath, targetDir);
+            Environment.SetEnvironmentVariable("PATH", updatedUserPath, EnvironmentVariableTarget.User);
+
+            var currentProcPath = Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Process);
+            var updatedProcPath = AgyCliBinaryService.AppendDirectoryToPath(currentProcPath, targetDir);
+            if (!string.Equals(currentProcPath, updatedProcPath, StringComparison.Ordinal))
+            {
+                Environment.SetEnvironmentVariable("PATH", updatedProcPath, EnvironmentVariableTarget.Process);
+            }
+
+            _log.Info("Copilot", $"Added '{targetDir}' to Windows User PATH.");
+            return (true, $"Added '{targetDir}' to Windows User PATH. Open a new terminal to run `copilot`.");
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Copilot", $"Failed to add '{targetDir}' to Windows User PATH", ex);
+            return (false, $"Failed to add to PATH: {ex.Message}");
+        }
+    }
+
+    private string ResolveTargetPathDirectory(string? executableOrDirPath)
+    {
+        if (string.IsNullOrWhiteSpace(executableOrDirPath))
+        {
+            return _paths.BinDirectory;
+        }
+
+        var trimmed = executableOrDirPath.Trim().Trim('"');
+        if (File.Exists(trimmed) ||
+            trimmed.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.EndsWith(".bat", StringComparison.OrdinalIgnoreCase))
+        {
+            return Path.GetDirectoryName(trimmed) ?? _paths.BinDirectory;
+        }
+
+        return trimmed;
     }
 
     public async Task<(bool Success, string Message, CopilotBinaryStatus Status)> InstallOrUpdatePortableAsync(

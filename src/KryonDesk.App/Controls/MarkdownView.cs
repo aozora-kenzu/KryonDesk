@@ -12,6 +12,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using KryonDesk.App.Services;
 using KryonDesk.Core.Markdown;
 
 namespace KryonDesk.App.Controls;
@@ -106,6 +107,8 @@ public sealed class MarkdownView : UserControl
     private long _lastRebuildTickMs;
     private bool _rebuildPending;
     private CancellationTokenSource? _detachCts;
+    private FontFamily? _appliedFontFamily;
+    private bool _fontSubscribed;
 
     static MarkdownView()
     {
@@ -127,10 +130,23 @@ public sealed class MarkdownView : UserControl
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
+        if (!_fontSubscribed)
+        {
+            AppFontManager.FontChanged += OnAppFontChanged;
+            _fontSubscribed = true;
+        }
+
         if (_rebuildPending)
         {
             FlushImmediateRebuild();
             return;
+        }
+
+        var activeFont = AppFontManager.CurrentFontFamily;
+        if (_renderedBlocks.Count > 0 && !Equals(_appliedFontFamily, activeFont))
+        {
+            _appliedFontFamily = activeFont;
+            ApplyFontFamilyRecursive(_renderedBlocks, activeFont);
         }
 
         // Pulihkan syntax highlight untuk blok kode yang sempat dibatalkan saat kontrol di-detach
@@ -140,11 +156,110 @@ public sealed class MarkdownView : UserControl
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        if (_fontSubscribed)
+        {
+            AppFontManager.FontChanged -= OnAppFontChanged;
+            _fontSubscribed = false;
+        }
         _throttleTimer?.Stop();
         _rebuildPending = false;
         CancelDetachCts();
         ResetHighlightInFlight(_renderedBlocks);
         base.OnDetachedFromVisualTree(e);
+    }
+
+    private void OnAppFontChanged(FontFamily nextFont)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (VisualRoot is null || _renderedBlocks.Count == 0)
+            {
+                return;
+            }
+            _appliedFontFamily = nextFont;
+            ApplyFontFamilyRecursive(_renderedBlocks, nextFont);
+        });
+    }
+
+    private static void ApplyFontFamilyRecursive(List<RenderedBlockNode> nodes, FontFamily mono)
+    {
+        foreach (var entry in nodes)
+        {
+            if (entry.InlineTextBlock is not null)
+            {
+                ApplyFontToInlineTextBlock(entry.InlineTextBlock, mono);
+            }
+
+            if (entry.CodeEditor is not null)
+            {
+                entry.CodeEditor.SetFontFamily(mono);
+                ApplyFontToVisualDescendants(entry.Visual, mono);
+            }
+
+            if (entry.TableState is not null)
+            {
+                foreach (var row in entry.TableState.CellBlocks)
+                {
+                    foreach (var cell in row)
+                    {
+                        ApplyFontToInlineTextBlock(cell, mono);
+                    }
+                }
+            }
+
+            if (entry.ChildNodes is not null)
+            {
+                ApplyFontFamilyRecursive(entry.ChildNodes, mono);
+            }
+
+            if (entry.ListItems is not null)
+            {
+                foreach (var li in entry.ListItems)
+                {
+                    li.MarkerTextBlock.FontFamily = mono;
+                    ApplyFontFamilyRecursive(li.ChildNodes, mono);
+                }
+            }
+        }
+    }
+
+    private static void ApplyFontToInlineTextBlock(SelectableTextBlock tb, FontFamily mono)
+    {
+        tb.FontFamily = mono;
+        if (tb.Inlines is null) return;
+        foreach (var inline in tb.Inlines)
+        {
+            if (inline is Run run)
+            {
+                run.FontFamily = mono;
+            }
+        }
+    }
+
+    private static void ApplyFontToVisualDescendants(Control root, FontFamily mono)
+    {
+        if (root is TextBlock tb)
+        {
+            tb.FontFamily = mono;
+        }
+        else if (root is Border border && border.Child is Control child)
+        {
+            ApplyFontToVisualDescendants(child, mono);
+        }
+        else if (root is Panel panel)
+        {
+            foreach (var c in panel.Children)
+            {
+                if (c is Control ctrl && ctrl is not CodeBlockEditorControl)
+                {
+                    ApplyFontToVisualDescendants(ctrl, mono);
+                }
+            }
+        }
+        else if (root is ContentControl cc && cc.Content is Control contentCtrl && cc is not CodeBlockEditorControl)
+        {
+            ApplyFontToVisualDescendants(contentCtrl, mono);
+        }
     }
 
     private void RecoverCodeBlockHighlights(List<RenderedBlockNode> nodes, CancellationToken detachCt, bool isRoot)
@@ -325,7 +440,8 @@ public sealed class MarkdownView : UserControl
             return;
         }
 
-        var mono = Application.Current?.FindResource("AppMonoFont") as FontFamily ?? FontFamily.Default;
+        var mono = AppFontManager.CurrentFontFamily;
+        _appliedFontFamily = mono;
         var detachCt = GetDetachToken();
         var allowFade = IsStreaming && VisualRoot is not null;
 

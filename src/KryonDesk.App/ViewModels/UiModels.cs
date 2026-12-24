@@ -985,7 +985,7 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
 
     public bool HasSavedKey => Config.HasApiKey;
     public bool IsGitHubCopilot => Kind == ProviderKind.GitHubModels;
-    public string KeyHint => Config.HasApiKey ? "Saved (encrypted with DPAPI) — enter new key to replace" : (IsGitHubCopilot ? "Fine-Grained PAT (github_pat_...)" : "Not configured");
+    public string KeyHint => Config.HasApiKey ? "Saved (DPAPI) — enter new key" : (IsGitHubCopilot ? "Fine-Grained PAT (github_pat_...)" : "Not configured");
     public string KeyLabel => IsGitHubCopilot ? "GitHub Fine-Grained PAT (PAT-only)" : "API Key / GitHub PAT";
     public int ModelCount => Config.CachedModels.Count;
     public string KindLabel => Kind switch
@@ -1225,7 +1225,7 @@ public sealed partial class AgyAccountItemViewModel : ObservableObject
         IsAuthenticated = profile.IsAuthenticated;
         IsActive = isActive;
         StatusText = profile.IsAuthenticated
-            ? $"Signed in ({profile.DisplayTitle})"
+            ? "Signed in"
             : "Not signed in";
         StatusColorHex = profile.IsAuthenticated ? "#34d399" : "#fbbf24";
     }
@@ -1279,7 +1279,7 @@ public sealed partial class CopilotAccountItemViewModel : ObservableObject
         ? $"{PlanLabel} · DPAPI-encrypted PAT"
         : "No PAT configured";
     public string KeyHint => HasSavedPat
-        ? "Saved (DPAPI encrypted) — enter new PAT to replace"
+        ? "Saved (DPAPI) — enter new PAT"
         : "Paste Fine-Grained PAT (github_pat_...)";
     public bool CanSetActive => !IsActive && !IsBusy;
     public IBrush StatusBrush => SolidColorBrush.Parse(string.IsNullOrWhiteSpace(StatusColorHex) ? "#9a9aa6" : StatusColorHex);
@@ -1396,4 +1396,22 @@ public sealed partial class RewindCheckpointViewModel : ObservableObject
     {
         Checkpoint = checkpoint;
     }
+}
+
+// Item pilihan font aplikasi pada Settings -> General & Agent dengan pratinjau langsung memakai jenis hurufnya sendiri
+public sealed class AppFontOptionViewModel
+{
+    public AppFontDefinition Definition { get; }
+    public string FamilyName => Definition.FamilyName;
+    public string DisplayName => Definition.DisplayName;
+    public string Subtitle => Definition.Subtitle;
+    public FontFamily PreviewFontFamily { get; }
+
+    public AppFontOptionViewModel(AppFontDefinition definition, FontFamily previewFontFamily)
+    {
+        Definition = definition;
+        PreviewFontFamily = previewFontFamily;
+    }
+
+    public override string ToString() => DisplayName;
 }
