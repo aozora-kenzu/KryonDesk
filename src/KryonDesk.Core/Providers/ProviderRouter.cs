@@ -20,6 +20,7 @@ public sealed class ProviderRouter
     private readonly AgyAcpClient? _agyAcp;
     private readonly WorkspaceStore _store;
     private readonly AppLogService _log;
+    private readonly Lock _usageLock = new();
 
     public ProviderRouter(
         HttpClient httpClient,
@@ -99,9 +100,10 @@ public sealed class ProviderRouter
     public IAsyncEnumerable<AiStreamEvent> StreamChatAsync(
         ProviderConfig provider,
         AiChatRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? accountIdOverride = null)
     {
-        var apiKey = ResolveApiKey(provider);
+        var apiKey = ResolveApiKey(provider, accountIdOverride);
         _log.Info("Provider", $"Streaming chat via {provider.Name} ({provider.Kind}) model={request.ModelId}");
         return GetClient(provider.Kind).StreamChatAsync(provider, apiKey, request, cancellationToken);
     }
@@ -116,13 +118,13 @@ public sealed class ProviderRouter
         {
             var activeAccount = ResolveActiveAgyAccount(accountIdOverride);
             var settings = _store.LoadSettings();
-            models = await _agyAcp.DiscoverModelsAsync(provider, activeAccount?.Id, settings, null, cancellationToken);
+            var (discoveredModels, detectedTier) = await _agyAcp.DiscoverModelsWithTierAsync(provider, activeAccount?.Id, settings, null, cancellationToken);
+            models = discoveredModels;
             if (models.Count == 0)
             {
                 models = AgyAcpClient.GetDefaultAgyModels(provider);
             }
 
-            var detectedTier = _agyAcp.LastDetectedTierName;
             if (!string.IsNullOrWhiteSpace(detectedTier) && activeAccount is not null)
             {
                 var latestAccounts = _store.LoadAccounts();
@@ -239,29 +241,33 @@ public sealed class ProviderRouter
         }
 
         usage.EstimatedCostUsd = EstimateCost(model, usage);
-        var summary = _store.LoadUsage();
-        var existing = summary.Entries.FirstOrDefault(e =>
-            e.ProviderId == provider.Id &&
-            e.ModelId.Equals(modelId, StringComparison.OrdinalIgnoreCase));
-
-        if (existing is null)
+        // Sinkronisasi read-modify-write usage.json agar eksekusi paralel tidak saling menimpa
+        lock (_usageLock)
         {
-            existing = new UsageEntry
+            var summary = _store.LoadUsage();
+            var existing = summary.Entries.FirstOrDefault(e =>
+                e.ProviderId == provider.Id &&
+                e.ModelId.Equals(modelId, StringComparison.OrdinalIgnoreCase));
+
+            if (existing is null)
             {
-                ProviderId = provider.Id,
-                ProviderName = provider.Name,
-                ModelId = modelId
-            };
-            summary.Entries.Add(existing);
+                existing = new UsageEntry
+                {
+                    ProviderId = provider.Id,
+                    ProviderName = provider.Name,
+                    ModelId = modelId
+                };
+                summary.Entries.Add(existing);
+            }
+
+            existing.Requests++;
+            existing.InputTokens += usage.InputTokens;
+            existing.OutputTokens += usage.OutputTokens;
+            existing.ReasoningTokens += usage.ReasoningTokens;
+            existing.EstimatedCostUsd += usage.EstimatedCostUsd;
+            existing.LastUsedAt = DateTimeOffset.UtcNow;
+
+            _store.SaveUsage(summary);
         }
-
-        existing.Requests++;
-        existing.InputTokens += usage.InputTokens;
-        existing.OutputTokens += usage.OutputTokens;
-        existing.ReasoningTokens += usage.ReasoningTokens;
-        existing.EstimatedCostUsd += usage.EstimatedCostUsd;
-        existing.LastUsedAt = DateTimeOffset.UtcNow;
-
-        _store.SaveUsage(summary);
     }
 }

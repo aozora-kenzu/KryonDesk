@@ -219,7 +219,7 @@
                                   <Button Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22" ToolTip.Tip="{Binding PinTooltip}"
                                           Command="{Binding $parent[Window].DataContext.TogglePinProjectCommand}"
                                           CommandParameter="{Binding}">
-                                    <controls:SvgIcon IconName="pin" Width="12" Height="12" Foreground="{Binding PinIconBrush}" />
+                                    <controls:SvgIcon IconName="pin" Width="12" Height="12" Foreground="{Binding PinIconBrush}" PreserveExplicitColor="True" />
                                   </Button>
                                   <Button Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22" ToolTip.Tip="New chat in project"
                                           Command="{Binding $parent[Window].DataContext.NewConversationCommand}"
@@ -245,7 +245,7 @@
                                         CommandParameter="{Binding}">
                                   <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="6">
                                     <controls:SvgIcon Grid.Column="0" IconName="{Binding ExpandChevronIcon}" Width="10" Height="10" Foreground="#71717a" />
-                                    <controls:SvgIcon Grid.Column="1" IconName="folder" Width="13" Height="13" Foreground="#9a9aa6" />
+                                    <controls:SvgIcon Grid.Column="1" IconName="{Binding FolderIcon}" Width="13" Height="13" Foreground="#9a9aa6" />
                                     <TextBlock Grid.Column="2" Text="{Binding DisplayHeader}" FontSize="12" Foreground="#c4c4cf" TextTrimming="CharacterEllipsis" />
                                   </Grid>
                                 </Button>
@@ -322,7 +322,7 @@
                                   <Button Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22" ToolTip.Tip="{Binding PinTooltip}"
                                           Command="{Binding $parent[Window].DataContext.TogglePinProjectCommand}"
                                           CommandParameter="{Binding}">
-                                    <controls:SvgIcon IconName="pin" Width="12" Height="12" Foreground="{Binding PinIconBrush}" />
+                                    <controls:SvgIcon IconName="pin" Width="12" Height="12" Foreground="{Binding PinIconBrush}" PreserveExplicitColor="True" />
                                   </Button>
                                   <Button Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22" ToolTip.Tip="New chat on SSH host"
                                           Command="{Binding $parent[Window].DataContext.NewConversationCommand}"
@@ -423,7 +423,7 @@
                                   ToolTip.Tip="{Binding PinTooltip}"
                                   Command="{Binding $parent[Window].DataContext.TogglePinConversationCommand}"
                                   CommandParameter="{Binding}">
-                            <controls:SvgIcon IconName="pin" Width="12" Height="12" Foreground="{Binding PinIconBrush}" />
+                            <controls:SvgIcon IconName="pin" Width="12" Height="12" Foreground="{Binding PinIconBrush}" PreserveExplicitColor="True" />
                           </Button>
                           <Button Classes="ListRow" Padding="8,5"
                                   Command="{Binding $parent[Window].DataContext.OpenConversationCommand}"
@@ -475,6 +475,7 @@
                 PointerPressed="OnSidebarResizePressed"
                 PointerMoved="OnSidebarResizeMoved"
                 PointerReleased="OnSidebarResizeReleased"
+                PointerCaptureLost="OnSidebarResizeCaptureLost"
                 DoubleTapped="OnSidebarResizeDoubleTapped" />
 
         <!-- CENTER WORKSPACE -->
@@ -493,11 +494,12 @@
                 PointerPressed="OnRightPanelResizePressed"
                 PointerMoved="OnRightPanelResizeMoved"
                 PointerReleased="OnRightPanelResizeReleased"
+                PointerCaptureLost="OnRightPanelResizeCaptureLost"
                 DoubleTapped="OnRightPanelResizeDoubleTapped" />
 
         <!-- RIGHT DRAWER: DIFF REVIEW & LIVE LOGS -->
         <Border Grid.Column="4" Width="{Binding RightPanelWidth}"
-                MinWidth="300" MaxWidth="780"
+                MinWidth="300" MaxWidth="1100"
                 IsVisible="{Binding IsRightPanelVisible}"
                 Background="#0c0c0f"
                 BorderBrush="#1d1d24"
@@ -511,21 +513,31 @@
                 </Button>
                 <StackPanel Orientation="Horizontal" Spacing="4">
                   <Button Padding="8,4" CornerRadius="6"
+                          Classes.ActiveTabBtn="{Binding IsDiffTab}"
                           Background="{Binding DiffTabBackground}"
                           Command="{Binding SelectRightPanelTabCommand}" CommandParameter="Diff">
                     <TextBlock Text="Diff" FontSize="11.5" Foreground="{Binding DiffTabForeground}" />
                   </Button>
                   <Button Padding="8,4" CornerRadius="6"
+                          Classes.ActiveTabBtn="{Binding IsGitTab}"
                           Background="{Binding GitTabBackground}"
                           Command="{Binding SelectRightPanelTabCommand}" CommandParameter="Git">
                     <TextBlock Text="Git" FontSize="11.5" Foreground="{Binding GitTabForeground}" />
                   </Button>
                   <Button Padding="8,4" CornerRadius="6"
+                          Classes.ActiveTabBtn="{Binding IsTerminalTab}"
                           Background="{Binding TerminalTabBackground}"
                           Command="{Binding SelectRightPanelTabCommand}" CommandParameter="Terminal">
                     <TextBlock Text="Terminal" FontSize="11.5" Foreground="{Binding TerminalTabForeground}" />
                   </Button>
                   <Button Padding="8,4" CornerRadius="6"
+                          Classes.ActiveTabBtn="{Binding IsFilesTab}"
+                          Background="{Binding FilesTabBackground}"
+                          Command="{Binding SelectRightPanelTabCommand}" CommandParameter="Files">
+                    <TextBlock Text="Files" FontSize="11.5" Foreground="{Binding FilesTabForeground}" />
+                  </Button>
+                  <Button Padding="8,4" CornerRadius="6"
+                          Classes.ActiveTabBtn="{Binding IsLogsTab}"
                           Background="{Binding LogsTabBackground}"
                           Command="{Binding SelectRightPanelTabCommand}" CommandParameter="Logs">
                     <TextBlock Text="Logs" FontSize="11.5" Foreground="{Binding LogsTabForeground}" />
@@ -808,6 +820,164 @@
               </Grid>
             </Grid>
 
+            <!-- FILES TAB (Side Panel Code Viewer) -->
+            <Grid Grid.Row="1" RowDefinitions="Auto,Auto,*,Auto" IsVisible="{Binding IsFilesTab}" Background="#09090c">
+              <TextBlock Grid.Row="0" Grid.RowSpan="4"
+                         IsVisible="{Binding !HasOpenedFiles}"
+                         Text="Click any file link in chat to preview it here."
+                         FontSize="11.5" Foreground="#666672"
+                         TextWrapping="Wrap"
+                         HorizontalAlignment="Center"
+                         VerticalAlignment="Center"
+                         Margin="20" />
+
+              <!-- Multi-tab bar -->
+              <Border Grid.Row="0"
+                      IsVisible="{Binding HasOpenedFiles}"
+                      Background="#0c0c10"
+                      BorderBrush="#1d1d24"
+                      BorderThickness="0,0,0,1"
+                      Padding="6,4">
+                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                  <ItemsControl ItemsSource="{Binding OpenedFileTabs}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal" Spacing="4" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate DataType="vm:OpenedFileTabViewModel">
+                        <Border Background="{Binding TabBackgroundBrush}"
+                                BorderBrush="{Binding TabBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="2,1">
+                          <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                            <Button Background="Transparent"
+                                    BorderThickness="0"
+                                    Padding="6,3"
+                                    CornerRadius="5"
+                                    ToolTip.Tip="{Binding FullPath}"
+                                    Command="{Binding $parent[Window].DataContext.SelectOpenedFileTabCommand}"
+                                    CommandParameter="{Binding}">
+                              <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding BadgeGlyph}"
+                                           FontSize="10"
+                                           FontWeight="Bold"
+                                           Foreground="{Binding BadgeColorBrush}"
+                                           VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding FileName}"
+                                           FontSize="11.5"
+                                           Foreground="{Binding TabForegroundBrush}"
+                                           MaxWidth="180"
+                                           TextTrimming="CharacterEllipsis"
+                                           VerticalAlignment="Center" />
+                              </StackPanel>
+                            </Button>
+                            <Button Classes="IconBtn"
+                                    Padding="3"
+                                    MinWidth="20"
+                                    MinHeight="20"
+                                    ToolTip.Tip="Close tab"
+                                    Command="{Binding $parent[Window].DataContext.CloseOpenedFileTabCommand}"
+                                    CommandParameter="{Binding}">
+                              <controls:SvgIcon IconName="close" Width="10" Height="10" Foreground="#71717a" />
+                            </Button>
+                          </StackPanel>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </Border>
+
+              <!-- Breadcrumb & Toolbar -->
+              <Border Grid.Row="1"
+                      IsVisible="{Binding HasOpenedFiles}"
+                      Background="#0e0e12"
+                      BorderBrush="#1d1d24"
+                      BorderThickness="0,0,0,1"
+                      Padding="10,5">
+                <DockPanel LastChildFill="True">
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="2" Margin="8,0,0,0">
+                    <Button Classes="IconBtn" Padding="4" MinWidth="24" MinHeight="24"
+                            ToolTip.Tip="Toggle word wrap"
+                            Command="{Binding ToggleFileViewerWordWrapCommand}">
+                      <controls:SvgIcon IconName="code" Width="12" Height="12" Foreground="#9a9aa6" />
+                    </Button>
+                    <Button Classes="IconBtn" Padding="4" MinWidth="24" MinHeight="24"
+                            ToolTip.Tip="Refresh from disk"
+                            Command="{Binding RefreshSelectedOpenedFileCommand}">
+                      <controls:SvgIcon IconName="refresh" Width="12" Height="12" Foreground="#9a9aa6" />
+                    </Button>
+                    <Button Classes="IconBtn" Padding="4" MinWidth="24" MinHeight="24"
+                            ToolTip.Tip="Open in external IDE"
+                            Command="{Binding OpenSelectedFileInExternalIdeCommand}">
+                      <controls:SvgIcon IconName="external-link" Width="12" Height="12" Foreground="#9a9aa6" />
+                    </Button>
+                  </StackPanel>
+                  <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding SelectedOpenedFile.BreadcrumbText}"
+                               FontSize="11"
+                               Foreground="#9a9aa6"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" />
+                    <Border IsVisible="{Binding SelectedOpenedFile.HasLineRangeBadge}"
+                            Background="#182032"
+                            BorderBrush="#2a3a58"
+                            BorderThickness="1"
+                            CornerRadius="4"
+                            Padding="5,1"
+                            VerticalAlignment="Center">
+                      <TextBlock Text="{Binding SelectedOpenedFile.LineRangeBadge}"
+                                 FontSize="10"
+                                 Foreground="#60a5fa" />
+                    </Border>
+                  </StackPanel>
+                </DockPanel>
+              </Border>
+
+              <!-- Editor / Binary Notice -->
+              <Grid Grid.Row="2" IsVisible="{Binding HasOpenedFiles}">
+                <controls:FilePreviewEditorControl IsVisible="{Binding !SelectedOpenedFile.IsBinary}"
+                                                   Text="{Binding SelectedOpenedFile.Content}"
+                                                   FilePath="{Binding SelectedOpenedFile.FullPath}"
+                                                   HighlightStartLine="{Binding SelectedOpenedFile.HighlightStartLine}"
+                                                   HighlightEndLine="{Binding SelectedOpenedFile.HighlightEndLine}"
+                                                   ScrollTriggerVersion="{Binding SelectedOpenedFile.ScrollTriggerVersion}"
+                                                   WordWrap="{Binding FileViewerWordWrap}"
+                                                   QuoteSelectionCommand="{Binding QuoteFileSelectionToChatCommand}" />
+                <StackPanel IsVisible="{Binding SelectedOpenedFile.IsBinary}"
+                            Spacing="10"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Margin="24">
+                  <controls:SvgIcon IconName="file" Width="28" Height="28" Foreground="#666672" HorizontalAlignment="Center" />
+                  <TextBlock Text="Binary file cannot be previewed as text."
+                             FontSize="12" Foreground="#9a9aa6" HorizontalAlignment="Center" />
+                  <TextBlock Text="{Binding SelectedOpenedFile.StatusNote}"
+                             FontSize="11" Foreground="#666672" HorizontalAlignment="Center" />
+                  <Button Classes="OutlineBtn" Padding="10,5" HorizontalAlignment="Center"
+                          Command="{Binding OpenSelectedFileInExternalIdeCommand}">
+                    <TextBlock Text="Open Externally" FontSize="11.5" />
+                  </Button>
+                </StackPanel>
+              </Grid>
+
+              <!-- Status Footer -->
+              <Border Grid.Row="3"
+                      IsVisible="{Binding HasOpenedFiles}"
+                      Background="#0c0c10"
+                      BorderBrush="#1d1d24"
+                      BorderThickness="0,1,0,0"
+                      Padding="10,4">
+                <TextBlock Text="{Binding SelectedOpenedFile.StatusNote}"
+                           FontSize="10.5"
+                           Foreground="#666672"
+                           TextTrimming="CharacterEllipsis" />
+              </Border>
+            </Grid>
+
             <!-- LIVE LOGS TAB -->
             <Grid Grid.Row="1" RowDefinitions="Auto,*" IsVisible="{Binding IsLogsTab}" Margin="10">
               <DockPanel Grid.Row="0" Margin="0,0,0,6">
@@ -846,18 +1016,19 @@
 
     <!-- ==================== OVERLAY 1: SETTINGS MODAL ==================== -->
     <Grid IsVisible="{Binding IsSettingsOpen}" Background="#B0000000">
-      <Border Width="920" Height="640"
+      <Border MaxWidth="920" MaxHeight="640" Margin="24"
               Background="#111115"
               BorderBrush="#2a2a33"
               BorderThickness="1"
               CornerRadius="16"
-              HorizontalAlignment="Center"
-              VerticalAlignment="Center">
+              HorizontalAlignment="Stretch"
+              VerticalAlignment="Stretch">
         <Grid ColumnDefinitions="210,*">
 
           <!-- Left Settings Nav -->
           <Border Grid.Column="0" Background="#0c0c0f" BorderBrush="#22222a" BorderThickness="0,0,1,0" CornerRadius="16,0,0,16" Padding="12">
-            <StackPanel Spacing="4">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+              <StackPanel Spacing="4">
               <TextBlock Text="Settings" FontSize="15" FontWeight="SemiBold" Foreground="#f3f4f6" Margin="10,6,0,12" />
               <Button Classes="NavItem" Command="{Binding OpenSettingsCommand}" CommandParameter="Accounts">
                 <StackPanel Orientation="Horizontal" Spacing="9">
@@ -896,7 +1067,8 @@
                   <TextBlock Text="About KryonDesk" FontSize="12" />
                 </StackPanel>
               </Button>
-            </StackPanel>
+              </StackPanel>
+            </ScrollViewer>
           </Border>
 
           <!-- Right Settings Content -->
@@ -1343,6 +1515,41 @@
                     </StackPanel>
                   </Border>
                 </StackPanel>
+                <StackPanel Spacing="6">
+                  <TextBlock Text="Icon Color Style (Applied Live)" FontSize="12" Foreground="#9a9aa6" />
+                  <ComboBox ItemsSource="{Binding AvailableIconColorModes}"
+                            SelectedItem="{Binding SelectedIconColorModeOption, Mode=TwoWay}"
+                            HorizontalAlignment="Stretch">
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate DataType="vm:IconColorModeOptionViewModel">
+                        <StackPanel Spacing="1">
+                          <TextBlock Text="{Binding DisplayName}" FontSize="12" Foreground="#f3f4f6" />
+                          <TextBlock Text="{Binding Subtitle}" FontSize="10.5" Foreground="#71717a" />
+                        </StackPanel>
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
+                  <Border Background="#121217" BorderBrush="#24242c" BorderThickness="1" CornerRadius="8" Padding="11,9">
+                    <StackPanel Spacing="7">
+                      <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                        <controls:SvgIcon IconName="folder-open" Width="16" Height="16" Foreground="#9a9aa6" ToolTip.Tip="Folders &amp; Files" />
+                        <controls:SvgIcon IconName="file" Width="16" Height="16" Foreground="#9a9aa6" ToolTip.Tip="File" />
+                        <controls:SvgIcon IconName="plus" Width="16" Height="16" Foreground="#9a9aa6" ToolTip.Tip="Create / Add" />
+                        <controls:SvgIcon IconName="trash" Width="16" Height="16" Foreground="#9a9aa6" ToolTip.Tip="Delete / Destructive" />
+                        <controls:SvgIcon IconName="git-branch" Width="16" Height="16" Foreground="#9a9aa6" ToolTip.Tip="Git Branch" />
+                        <controls:SvgIcon IconName="sparkles" Width="16" Height="16" Foreground="#9a9aa6" ToolTip.Tip="AI / Reasoning" />
+                        <controls:SvgIcon IconName="terminal" Width="16" Height="16" Foreground="#9a9aa6" ToolTip.Tip="Terminal / Code" />
+                        <controls:SvgIcon IconName="shield" Width="16" Height="16" Foreground="#9a9aa6" ToolTip.Tip="Security / Permissions" />
+                        <controls:SvgIcon IconName="clock" Width="16" Height="16" Foreground="#9a9aa6" ToolTip.Tip="Automations / Time" />
+                        <controls:SvgIcon IconName="settings" Width="16" Height="16" Foreground="#9a9aa6" ToolTip.Tip="Settings" />
+                      </StackPanel>
+                      <TextBlock Text="Live preview — Brand icons and white icons on primary buttons stay preserved for contrast."
+                                 FontSize="10.5"
+                                 Foreground="#71717a"
+                                 TextWrapping="Wrap" />
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
                 <StackPanel Spacing="4">
                   <TextBlock Text="Preferred IDE Command (for Open IDE)" FontSize="12" Foreground="#9a9aa6" />
                   <TextBox Text="{Binding PreferredIdeCommand, Mode=TwoWay}" PlaceholderText="zed, code, cursor, rider..." />
@@ -1364,6 +1571,45 @@
                 <TextBlock Text="Windows Notifications" FontSize="13.5" FontWeight="SemiBold" Foreground="#f3f4f6" />
                 <ToggleSwitch IsChecked="{Binding EnableDesktopNotifications, Mode=TwoWay}" Content="Enable Windows Notifications (with KryonDesk logo)" />
                 <ToggleSwitch IsChecked="{Binding EnableNotificationSound, Mode=TwoWay}" Content="Play Notification Sound" />
+                <StackPanel Spacing="6">
+                  <TextBlock Text="Notification Sound" FontSize="12" Foreground="#9a9aa6" />
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <ComboBox Grid.Column="0"
+                              ItemsSource="{Binding AvailableNotificationSounds}"
+                              SelectedItem="{Binding SelectedNotificationSoundOption, Mode=TwoWay}"
+                              HorizontalAlignment="Stretch">
+                      <ComboBox.ItemTemplate>
+                        <DataTemplate DataType="vm:NotificationSoundOptionViewModel">
+                          <StackPanel Spacing="1">
+                            <TextBlock Text="{Binding DisplayName}" FontSize="12" Foreground="#f3f4f6" />
+                            <TextBlock Text="{Binding Subtitle}" FontSize="10.5" Foreground="#71717a" />
+                          </StackPanel>
+                        </DataTemplate>
+                      </ComboBox.ItemTemplate>
+                    </ComboBox>
+                    <Button Grid.Column="1" Classes="OutlineBtn" Padding="10,6" Command="{Binding PreviewNotificationSoundCommand}">
+                      <TextBlock Text="Preview" FontSize="12" />
+                    </Button>
+                  </Grid>
+                </StackPanel>
+                <StackPanel IsVisible="{Binding IsCustomNotificationSoundSelected}" Spacing="6">
+                  <TextBlock Text="Custom WAV File (copied to data/sounds/)" FontSize="12" Foreground="#9a9aa6" />
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <Border Grid.Column="0" Background="#141417" BorderBrush="#24242a" BorderThickness="1" CornerRadius="6" Padding="10,6">
+                      <TextBlock Text="{Binding CustomNotificationSoundDisplay}" FontSize="12" Foreground="#d4d4d8" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    </Border>
+                    <Button Grid.Column="1" Classes="OutlineBtn" Padding="10,6" Click="OnBrowseNotificationSoundClick">
+                      <TextBlock Text="Browse .wav" FontSize="12" />
+                    </Button>
+                  </Grid>
+                </StackPanel>
+                <StackPanel Spacing="4">
+                  <DockPanel>
+                    <TextBlock DockPanel.Dock="Right" Text="{Binding NotificationVolumeText}" FontSize="11.5" Foreground="#60a5fa" />
+                    <TextBlock Text="Notification Volume" FontSize="12" Foreground="#9a9aa6" />
+                  </DockPanel>
+                  <Slider Minimum="0" Maximum="100" Value="{Binding NotificationVolume, Mode=TwoWay}" />
+                </StackPanel>
                 <ToggleSwitch IsChecked="{Binding NotifyOnlyWhenUnfocused, Mode=TwoWay}" Content="Only notify when window is inactive or minimized" />
                 <StackPanel Orientation="Horizontal" Spacing="10">
                   <Button Classes="PrimaryBtn" Command="{Binding SaveGeneralSettingsCommand}">
@@ -1509,81 +1755,90 @@
 
     <!-- ==================== OVERLAY 2: ABOUT MODAL (Antigravity Dark Card) ==================== -->
     <Grid IsVisible="{Binding IsAboutOpen}" Background="#B5000000">
-      <Border Width="540" Background="#141418" BorderBrush="#2c2c36" BorderThickness="1" CornerRadius="16"
-              HorizontalAlignment="Center" VerticalAlignment="Center" Padding="24">
-        <StackPanel Spacing="16">
-          <DockPanel>
-            <Button DockPanel.Dock="Right" Classes="IconBtn" ToolTip.Tip="Close about" Command="{Binding CloseAboutCommand}" VerticalAlignment="Top">
-              <controls:SvgIcon IconName="close" Width="15" Height="15" />
-            </Button>
-            <StackPanel Orientation="Horizontal" Spacing="14">
-              <Image Source="avares://KryonDesk/Assets/appicon.png" Width="54" Height="54" />
-              <StackPanel VerticalAlignment="Center" Spacing="3">
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                  <TextBlock Text="KryonDesk" FontSize="20" FontWeight="SemiBold" Foreground="#f3f4f6" />
-                  <Border Background="#22222c" BorderBrush="#333342" BorderThickness="1" CornerRadius="6" Padding="7,2" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding AppVersion, StringFormat='v{0}'}" FontSize="11" Foreground="#60a5fa" />
-                  </Border>
-                </StackPanel>
-                <TextBlock Text="Portable Multi-API AI Workspace · .NET 10 + Avalonia 12" FontSize="11.5" Foreground="#9a9aa6" />
-              </StackPanel>
-            </StackPanel>
-          </DockPanel>
-
-          <!-- Application Update Card -->
-          <Border Background="#0f0f13" BorderBrush="#24242d" BorderThickness="1" CornerRadius="11" Padding="14">
+      <Border MaxWidth="540" MaxHeight="560" Margin="24" Background="#141418" BorderBrush="#2c2c36" BorderThickness="1" CornerRadius="16"
+              HorizontalAlignment="Stretch" VerticalAlignment="Center" Padding="24,20">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel Spacing="16" Margin="0,0,4,0">
             <DockPanel>
-              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                <Button Classes="PrimaryBtn" Padding="11,5" IsVisible="{Binding IsUpdateAvailable}"
-                        Command="{Binding InstallUpdateAndRestartCommand}">
-                  <TextBlock Text="Install &amp; Restart" FontSize="11.5" />
-                </Button>
-                <Button Classes="OutlineBtn" Padding="11,5" Command="{Binding CheckForUpdatesCommand}">
-                  <TextBlock Text="Check Update" FontSize="11.5" />
-                </Button>
-              </StackPanel>
-              <StackPanel Spacing="2" VerticalAlignment="Center">
-                <TextBlock Text="Application Update" FontSize="12.5" FontWeight="SemiBold" Foreground="#f3f4f6" />
-                <TextBlock Text="{Binding UpdateStatusText}" FontSize="11" Foreground="#9a9aa6" TextWrapping="Wrap" />
+              <Button DockPanel.Dock="Right" Classes="IconBtn" ToolTip.Tip="Close about" Command="{Binding CloseAboutCommand}" VerticalAlignment="Top">
+                <controls:SvgIcon IconName="close" Width="15" Height="15" />
+              </Button>
+              <StackPanel Orientation="Horizontal" Spacing="14">
+                <Image Source="avares://KryonDesk/Assets/appicon.png" Width="54" Height="54" />
+                <StackPanel VerticalAlignment="Center" Spacing="3">
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="KryonDesk" FontSize="20" FontWeight="SemiBold" Foreground="#f3f4f6" />
+                    <Border Background="#22222c" BorderBrush="#333342" BorderThickness="1" CornerRadius="6" Padding="7,2" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding AppVersion, StringFormat='v{0}'}" FontSize="11" Foreground="#60a5fa" />
+                    </Border>
+                  </StackPanel>
+                  <TextBlock Text="Portable Multi-API AI Workspace · .NET 10 + Avalonia 12" FontSize="11.5" Foreground="#9a9aa6" TextWrapping="Wrap" />
+                </StackPanel>
               </StackPanel>
             </DockPanel>
-          </Border>
 
-          <!-- Metadata Table -->
-          <Border Background="#0f0f13" BorderBrush="#24242d" BorderThickness="1" CornerRadius="11" Padding="14">
-            <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnDefinitions="120,*" RowSpacing="5">
-              <TextBlock Grid.Row="0" Grid.Column="0" Text="Version" FontSize="11.5" Foreground="#71717a" />
-              <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding AppVersion}" FontSize="11.5" Foreground="#e5e7eb" />
-              <TextBlock Grid.Row="1" Grid.Column="0" Text="Developer" FontSize="11.5" Foreground="#71717a" />
-              <TextBlock Grid.Row="1" Grid.Column="1" Text="Aozora Kenzu" FontSize="11.5" Foreground="#e5e7eb" />
-              <TextBlock Grid.Row="2" Grid.Column="0" Text="Organization" FontSize="11.5" Foreground="#71717a" />
-              <TextBlock Grid.Row="2" Grid.Column="1" Text="AKZ Team" FontSize="11.5" Foreground="#e5e7eb" />
-              <TextBlock Grid.Row="3" Grid.Column="0" Text="Email" FontSize="11.5" Foreground="#71717a" />
-              <TextBlock Grid.Row="3" Grid.Column="1" Text="aozora@botsec.dev" FontSize="11.5" Foreground="#e5e7eb" />
-              <TextBlock Grid.Row="4" Grid.Column="0" Text="Website" FontSize="11.5" Foreground="#71717a" />
-              <TextBlock Grid.Row="4" Grid.Column="1" Text="https://botsec.dev" FontSize="11.5" Foreground="#60a5fa" />
-              <TextBlock Grid.Row="5" Grid.Column="0" Text="Telegram" FontSize="11.5" Foreground="#71717a" />
-              <TextBlock Grid.Row="5" Grid.Column="1" Text="@AozoraKZ" FontSize="11.5" Foreground="#60a5fa" />
-              <TextBlock Grid.Row="6" Grid.Column="0" Text="GitHub" FontSize="11.5" Foreground="#71717a" />
-              <TextBlock Grid.Row="6" Grid.Column="1" Text="aozora-kenzu/KryonDesk" FontSize="11.5" Foreground="#60a5fa" />
-              <TextBlock Grid.Row="7" Grid.Column="0" Text="License" FontSize="11.5" Foreground="#71717a" />
-              <TextBlock Grid.Row="7" Grid.Column="1" Text="MIT License (2026)" FontSize="11.5" Foreground="#e5e7eb" />
-              <TextBlock Grid.Row="8" Grid.Column="0" Text="App Folder" FontSize="11.5" Foreground="#71717a" />
-              <TextBlock Grid.Row="8" Grid.Column="1" Text="{Binding AppFolder}" FontSize="10.8" Foreground="#9a9aa6" TextTrimming="CharacterEllipsis" />
-              <TextBlock Grid.Row="9" Grid.Column="0" Text="Data Folder" FontSize="11.5" Foreground="#71717a" />
-              <TextBlock Grid.Row="9" Grid.Column="1" Text="{Binding DataFolder}" FontSize="10.8" Foreground="#9a9aa6" TextTrimming="CharacterEllipsis" />
-            </Grid>
-          </Border>
+            <!-- Application Update Card -->
+            <Border Background="#0f0f13" BorderBrush="#24242d" BorderThickness="1" CornerRadius="11" Padding="14">
+              <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                  <Button Classes="PrimaryBtn" Padding="11,5" IsVisible="{Binding IsUpdateAvailable}"
+                          Command="{Binding InstallUpdateAndRestartCommand}">
+                    <TextBlock Text="Install &amp; Restart" FontSize="11.5" />
+                  </Button>
+                  <Button Classes="OutlineBtn" Padding="11,5" Command="{Binding CheckForUpdatesCommand}">
+                    <TextBlock Text="Check Update" FontSize="11.5" />
+                  </Button>
+                </StackPanel>
+                <StackPanel Spacing="2" VerticalAlignment="Center">
+                  <TextBlock Text="Application Update" FontSize="12.5" FontWeight="SemiBold" Foreground="#f3f4f6" />
+                  <TextBlock Text="{Binding UpdateStatusText}" FontSize="11" Foreground="#9a9aa6" TextWrapping="Wrap" />
+                </StackPanel>
+              </DockPanel>
+            </Border>
 
-          <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-            <Button Classes="OutlineBtn" Click="OnOpenGitHubClick">
-              <TextBlock Text="GitHub Profile" FontSize="12" />
-            </Button>
-            <Button Classes="OutlineBtn" Click="OnOpenTelegramClick">
-              <TextBlock Text="Telegram" FontSize="12" />
-            </Button>
+            <!-- Smooth Animation Preference Card -->
+            <Border Background="#0f0f13" BorderBrush="#24242d" BorderThickness="1" CornerRadius="11" Padding="14,10">
+              <ToggleSwitch IsChecked="{Binding ForceSmoothAnimations, Mode=TwoWay}"
+                            Content="Force Smooth Animations (override Windows Animation effects Off)"
+                            FontSize="11.5" />
+            </Border>
+
+            <!-- Metadata Table -->
+            <Border Background="#0f0f13" BorderBrush="#24242d" BorderThickness="1" CornerRadius="11" Padding="14">
+              <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnDefinitions="120,*" RowSpacing="5">
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="Version" FontSize="11.5" Foreground="#71717a" />
+                <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding AppVersion}" FontSize="11.5" Foreground="#e5e7eb" />
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="Developer" FontSize="11.5" Foreground="#71717a" />
+                <TextBlock Grid.Row="1" Grid.Column="1" Text="Aozora Kenzu" FontSize="11.5" Foreground="#e5e7eb" />
+                <TextBlock Grid.Row="2" Grid.Column="0" Text="Organization" FontSize="11.5" Foreground="#71717a" />
+                <TextBlock Grid.Row="2" Grid.Column="1" Text="AKZ Team" FontSize="11.5" Foreground="#e5e7eb" />
+                <TextBlock Grid.Row="3" Grid.Column="0" Text="Email" FontSize="11.5" Foreground="#71717a" />
+                <TextBlock Grid.Row="3" Grid.Column="1" Text="aozora@botsec.dev" FontSize="11.5" Foreground="#e5e7eb" />
+                <TextBlock Grid.Row="4" Grid.Column="0" Text="Website" FontSize="11.5" Foreground="#71717a" />
+                <TextBlock Grid.Row="4" Grid.Column="1" Text="https://botsec.dev" FontSize="11.5" Foreground="#60a5fa" />
+                <TextBlock Grid.Row="5" Grid.Column="0" Text="Telegram" FontSize="11.5" Foreground="#71717a" />
+                <TextBlock Grid.Row="5" Grid.Column="1" Text="@AozoraKZ" FontSize="11.5" Foreground="#60a5fa" />
+                <TextBlock Grid.Row="6" Grid.Column="0" Text="GitHub" FontSize="11.5" Foreground="#71717a" />
+                <TextBlock Grid.Row="6" Grid.Column="1" Text="aozora-kenzu/KryonDesk" FontSize="11.5" Foreground="#60a5fa" />
+                <TextBlock Grid.Row="7" Grid.Column="0" Text="License" FontSize="11.5" Foreground="#71717a" />
+                <TextBlock Grid.Row="7" Grid.Column="1" Text="MIT License (2026)" FontSize="11.5" Foreground="#e5e7eb" />
+                <TextBlock Grid.Row="8" Grid.Column="0" Text="App Folder" FontSize="11.5" Foreground="#71717a" />
+                <TextBlock Grid.Row="8" Grid.Column="1" Text="{Binding AppFolder}" FontSize="10.8" Foreground="#9a9aa6" TextTrimming="CharacterEllipsis" />
+                <TextBlock Grid.Row="9" Grid.Column="0" Text="Data Folder" FontSize="11.5" Foreground="#71717a" />
+                <TextBlock Grid.Row="9" Grid.Column="1" Text="{Binding DataFolder}" FontSize="10.8" Foreground="#9a9aa6" TextTrimming="CharacterEllipsis" />
+              </Grid>
+            </Border>
+
+            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+              <Button Classes="OutlineBtn" Click="OnOpenGitHubClick">
+                <TextBlock Text="GitHub Profile" FontSize="12" />
+              </Button>
+              <Button Classes="OutlineBtn" Click="OnOpenTelegramClick">
+                <TextBlock Text="Telegram" FontSize="12" />
+              </Button>
+            </StackPanel>
           </StackPanel>
-        </StackPanel>
+        </ScrollViewer>
       </Border>
     </Grid>
 
@@ -1596,7 +1851,7 @@
             <Button DockPanel.Dock="Right" Classes="IconBtn" ToolTip.Tip="Close search" Command="{Binding ToggleSearchCommand}">
               <controls:SvgIcon IconName="close" Width="14" Height="14" />
             </Button>
-            <TextBox Text="{Binding SearchQuery, Mode=TwoWay}" PlaceholderText="Search conversations..." />
+            <TextBox x:Name="QuickSearchBox" Text="{Binding SearchQuery, Mode=TwoWay}" PlaceholderText="Search conversations..." />
           </DockPanel>
           <ScrollViewer MaxHeight="340" VerticalScrollBarVisibility="Auto">
             <ItemsControl ItemsSource="{Binding SearchResults}">
@@ -1745,7 +2000,7 @@
                 <controls:SvgIcon IconName="close" Width="11" Height="11" Foreground="#71717a" />
               </Button>
               <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
-                <controls:SvgIcon IconName="{Binding IconName}" Width="15" Height="15" Foreground="{Binding AccentBrush}" />
+                <controls:SvgIcon IconName="{Binding IconName}" Width="15" Height="15" Foreground="{Binding AccentBrush}" PreserveExplicitColor="True" />
                 <TextBlock Text="{Binding Message}" FontSize="12" Foreground="#f3f4f6" TextWrapping="Wrap" MaxWidth="300" />
               </StackPanel>
             </DockPanel>

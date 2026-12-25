@@ -170,6 +170,45 @@
                       <TextBlock Text="{Binding StreamingStatusText}" FontSize="12" Foreground="#9a9aa6" VerticalAlignment="Center" />
                     </StackPanel>
 
+                    <!-- Live Plan / Task Checklist Card (Antigravity-style) -->
+                    <Border IsVisible="{Binding HasPlanSteps}"
+                            Background="#0a0a0d"
+                            BorderBrush="#24242a"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="14,10"
+                            Margin="0,0,0,2">
+                      <ItemsControl ItemsSource="{Binding PlanSteps}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate DataType="vm:PlanStepViewModel">
+                            <Grid ColumnDefinitions="20,*" ColumnSpacing="10" Margin="0,4">
+                              <Grid Grid.Column="0" Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <controls:SvgIcon IsVisible="{Binding IsDone}" IconName="check-circle" Width="14" Height="14" Foreground="#9a9aa6" />
+                                <controls:OrbitingDotsLoader IsVisible="{Binding IsInProgress}" Width="18" Height="14" VerticalAlignment="Center" />
+                                <Ellipse IsVisible="{Binding IsPending}" Width="13" Height="13" Stroke="#666672" StrokeThickness="1.25" Fill="Transparent" />
+                                <controls:SvgIcon IsVisible="{Binding IsFailed}" IconName="alert" Width="14" Height="14" Foreground="#f87171" />
+                                <controls:SvgIcon IsVisible="{Binding IsSkipped}" IconName="minus" Width="14" Height="14" Foreground="#666672" PreserveExplicitColor="True" />
+                              </Grid>
+                              <TextBlock Grid.Column="1"
+                                         Text="{Binding Title}"
+                                         FontSize="12.5"
+                                         FontWeight="{Binding TitleWeight}"
+                                         Foreground="{Binding TitleForegroundBrush}"
+                                         TextWrapping="Wrap"
+                                         VerticalAlignment="Center" />
+                            </Grid>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </Border>
+
+                    <TextBlock IsVisible="{Binding ShowLivePlanFooter}"
+                               Text="{Binding LivePlanFooterText}"
+                               FontSize="12"
+                               Foreground="#9a9aa6"
+                               Margin="4,0,0,2"
+                               TextTrimming="CharacterEllipsis" />
+
                     <!-- Chronological Segments (Worked/Activity blocks cleanly separated between comments) -->
                     <ItemsControl ItemsSource="{Binding Segments}">
                       <ItemsControl.ItemTemplate>
@@ -396,10 +435,10 @@
                         <controls:SvgIcon IconName="git-fork" Width="13" Height="13" Foreground="#71717a" />
                       </Button>
                       <Button Classes="IconBtn" ToolTip.Tip="Good response" Click="OnFeedbackUpClick" Tag="{Binding Model.Id}">
-                        <controls:SvgIcon IconName="thumbs-up" Width="13" Height="13" Foreground="{Binding FeedbackUpBrush}" />
+                        <controls:SvgIcon IconName="thumbs-up" Width="13" Height="13" Foreground="{Binding FeedbackUpBrush}" PreserveExplicitColor="True" />
                       </Button>
                       <Button Classes="IconBtn" ToolTip.Tip="Needs improvement" Click="OnFeedbackDownClick" Tag="{Binding Model.Id}">
-                        <controls:SvgIcon IconName="thumbs-down" Width="13" Height="13" Foreground="{Binding FeedbackDownBrush}" />
+                        <controls:SvgIcon IconName="thumbs-down" Width="13" Height="13" Foreground="{Binding FeedbackDownBrush}" PreserveExplicitColor="True" />
                       </Button>
                       <TextBlock Text="{Binding RelativeTimeText}" FontSize="11" Foreground="#666672" VerticalAlignment="Center" Margin="6,0,0,0" />
                       <Border IsVisible="{Binding HasUsage}" Background="#141418" BorderBrush="#24242c" BorderThickness="1"
@@ -485,7 +524,9 @@
             </StackPanel>
             <TextBlock Text="{Binding PendingApproval.ToolName}" FontSize="12.5" FontWeight="SemiBold" Foreground="#60a5fa" />
             <Border Background="#0d0d11" BorderBrush="#262630" BorderThickness="1" CornerRadius="7" Padding="8,6">
-              <TextBlock Text="{Binding PendingApproval.ArgumentsPreview}" FontSize="11.5" Foreground="#d4d4d8" TextWrapping="Wrap" MaxHeight="100" />
+              <ScrollViewer MaxHeight="120" VerticalScrollBarVisibility="Auto">
+                <TextBlock Text="{Binding PendingApproval.ArgumentsPreview}" FontSize="11.5" Foreground="#d4d4d8" TextWrapping="Wrap" />
+              </ScrollViewer>
             </Border>
             <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
               <Button Classes="DangerBtn" Padding="12,5" Command="{Binding DenyToolCommand}">
@@ -800,7 +841,7 @@
                 <!-- 5. MODEL & PROVIDER SELECTOR POPOVER -->
                 <Button x:Name="ModelSelectorButton" Classes="ComposerPill">
                   <StackPanel Orientation="Horizontal" Spacing="6">
-                    <controls:SvgIcon IconName="{Binding ActiveModelIconName}" Width="13" Height="13" Foreground="{Binding ActiveModelIconBrush}" />
+                    <controls:SvgIcon IconName="{Binding ActiveModelIconName}" Width="13" Height="13" Foreground="{Binding ActiveModelIconBrush}" PreserveExplicitColor="True" />
                     <TextBlock Text="{Binding ActiveModelLabel}" FontSize="12" Foreground="#e5e7eb" MaxWidth="320" TextTrimming="CharacterEllipsis" />
                     <controls:SvgIcon IconName="chevron-down" Width="11" Height="11" Foreground="#666672" />
                   </StackPanel>
@@ -918,7 +959,7 @@
                                           PointerExited="OnOrchestratorSubModelPointerExited"
                                           Tag="{Binding}">
                                     <Grid ColumnDefinitions="16,*,Auto,Auto" ColumnSpacing="8">
-                                      <controls:SvgIcon Grid.Column="0" IconName="{Binding IconName}" Width="13" Height="13" Foreground="{Binding IconBrush}" VerticalAlignment="Center" />
+                                      <controls:SvgIcon Grid.Column="0" IconName="{Binding IconName}" Width="13" Height="13" Foreground="{Binding IconBrush}" PreserveExplicitColor="True" VerticalAlignment="Center" />
                                       <Grid Grid.Column="1" ColumnDefinitions="*,Auto" ColumnSpacing="6" VerticalAlignment="Center">
                                         <TextBlock Grid.Column="0" Text="{Binding DisplayName}" FontSize="12" FontWeight="Medium" Foreground="#f3f4f6" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                         <TextBlock Grid.Column="1" Text="{Binding ActiveEffortLabel}" IsVisible="{Binding HasActiveEffortLabel}" FontSize="11" Foreground="#71717a" VerticalAlignment="Center" />
@@ -1235,15 +1276,9 @@
                   <controls:SvgIcon IconName="arrow-up" Width="16" Height="16" Foreground="#ffffff" StrokeThickness="2.2" />
                 </Button>
 
-                <Button IsVisible="{Binding IsGenerating}"
+                <Button Classes="StopBtn"
+                        IsVisible="{Binding IsGenerating}"
                         Width="32" Height="32"
-                        Padding="0"
-                        CornerRadius="999"
-                        Background="#dc2626"
-                        BorderBrush="#f87171"
-                        BorderThickness="1"
-                        HorizontalContentAlignment="Center"
-                        VerticalContentAlignment="Center"
                         ToolTip.Tip="Stop generation"
                         Command="{Binding StopGenerationCommand}">
                   <controls:SvgIcon IconName="stop" Width="16" Height="16" Foreground="#ffffff" />

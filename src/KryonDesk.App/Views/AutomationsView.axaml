@@ -19,40 +19,42 @@
       <Grid Grid.Row="1" ColumnDefinitions="340,*" ColumnSpacing="18">
 
         <!-- Form Create Automation -->
-        <Border Grid.Column="0" Background="#121216" BorderBrush="#24242a" BorderThickness="1" CornerRadius="12" Padding="16" VerticalAlignment="Top">
-          <StackPanel Spacing="12">
-            <TextBlock Text="New Automation" FontSize="13.5" FontWeight="SemiBold" Foreground="#f3f4f6" />
+        <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto">
+          <Border Background="#121216" BorderBrush="#24242a" BorderThickness="1" CornerRadius="12" Padding="16" VerticalAlignment="Top">
+            <StackPanel Spacing="12">
+              <TextBlock Text="New Automation" FontSize="13.5" FontWeight="SemiBold" Foreground="#f3f4f6" />
 
-            <StackPanel Spacing="4">
-              <TextBlock Text="Name" FontSize="11.5" Foreground="#9a9aa6" />
-              <TextBox Text="{Binding AutoName, Mode=TwoWay}" PlaceholderText="e.g. Daily Code Audit" />
-            </StackPanel>
-
-            <StackPanel Spacing="4">
-              <TextBlock Text="Interval (minutes)" FontSize="11.5" Foreground="#9a9aa6" />
-              <NumericUpDown Value="{Binding AutoIntervalMinutes, Mode=TwoWay}" Minimum="1" Maximum="10080" Increment="15" />
-            </StackPanel>
-
-            <StackPanel Spacing="4">
-              <TextBlock Text="Cron Expression (optional)" FontSize="11.5" Foreground="#9a9aa6" />
-              <TextBox Text="{Binding AutoCronExpression, Mode=TwoWay}" PlaceholderText="e.g. 0 9 * * 1-5 (Mon-Fri 09:00)" />
-            </StackPanel>
-
-            <StackPanel Spacing="4">
-              <TextBlock Text="Prompt" FontSize="11.5" Foreground="#9a9aa6" />
-              <TextBox Text="{Binding AutoPrompt, Mode=TwoWay}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="110"
-                       PlaceholderText="Describe the task KryonDesk should execute..." />
-            </StackPanel>
-
-            <Button Classes="PrimaryBtn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                    Command="{Binding AddAutomationCommand}">
-              <StackPanel Orientation="Horizontal" Spacing="7">
-                <controls:SvgIcon IconName="plus" Width="14" Height="14" Foreground="#ffffff" />
-                <TextBlock Text="Create Automation" FontSize="12.5" />
+              <StackPanel Spacing="4">
+                <TextBlock Text="Name" FontSize="11.5" Foreground="#9a9aa6" />
+                <TextBox Text="{Binding AutoName, Mode=TwoWay}" PlaceholderText="e.g. Daily Code Audit" />
               </StackPanel>
-            </Button>
-          </StackPanel>
-        </Border>
+
+              <StackPanel Spacing="4">
+                <TextBlock Text="Interval (minutes)" FontSize="11.5" Foreground="#9a9aa6" />
+                <NumericUpDown Value="{Binding AutoIntervalMinutes, Mode=TwoWay}" Minimum="1" Maximum="10080" Increment="15" />
+              </StackPanel>
+
+              <StackPanel Spacing="4">
+                <TextBlock Text="Cron Expression (optional)" FontSize="11.5" Foreground="#9a9aa6" />
+                <TextBox Text="{Binding AutoCronExpression, Mode=TwoWay}" PlaceholderText="e.g. 0 9 * * 1-5 (Mon-Fri 09:00)" />
+              </StackPanel>
+
+              <StackPanel Spacing="4">
+                <TextBlock Text="Prompt" FontSize="11.5" Foreground="#9a9aa6" />
+                <TextBox Text="{Binding AutoPrompt, Mode=TwoWay}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="110"
+                         PlaceholderText="Describe the task KryonDesk should execute..." />
+              </StackPanel>
+
+              <Button Classes="PrimaryBtn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                      Command="{Binding AddAutomationCommand}">
+                <StackPanel Orientation="Horizontal" Spacing="7">
+                  <controls:SvgIcon IconName="plus" Width="14" Height="14" Foreground="#ffffff" />
+                  <TextBlock Text="Create Automation" FontSize="12.5" />
+                </StackPanel>
+              </Button>
+            </StackPanel>
+          </Border>
+        </ScrollViewer>
 
         <!-- Daftar Automations -->
         <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">

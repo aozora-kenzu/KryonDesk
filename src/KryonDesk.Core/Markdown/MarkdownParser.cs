@@ -54,6 +54,8 @@ public enum MdInlineKind
     LineBreak
 }
 
+public readonly record struct ParsedFileLink(string LocalPath, int? StartLine, int? EndLine);
+
 public sealed class MdInline
 {
     public MdInlineKind Kind { get; set; }
@@ -70,6 +72,8 @@ public sealed class MdInline
 // Parser Markdown CommonMark + GFM berbasis Markdig agar output AI (nested inline, tabel, nested list, code fence) selalu rapi
 public static partial class MarkdownParser
 {
+    private const int MaxNestingDepth = 64;
+
     private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
         .UsePipeTables()
         .UseEmphasisExtras()
@@ -84,8 +88,23 @@ public static partial class MarkdownParser
             return [];
         }
 
-        var doc = Markdig.Markdown.Parse(markdown, Pipeline);
-        return ConvertBlocks(doc);
+        try
+        {
+            var doc = Markdig.Markdown.Parse(markdown, Pipeline);
+            return ConvertBlocks(doc);
+        }
+        catch (ArgumentException)
+        {
+            // Fallback teks biasa jika Markdig menolak input karena kedalaman nesting ekstrem
+            return
+            [
+                new MdBlock
+                {
+                    Kind = MdBlockKind.Paragraph,
+                    Inlines = [new MdInline { Kind = MdInlineKind.Text, Text = markdown }]
+                }
+            ];
+        }
     }
 
     public static List<MdInline> ParseInlines(string text)
@@ -95,26 +114,44 @@ public static partial class MarkdownParser
             return [];
         }
 
-        var doc = Markdig.Markdown.Parse(text, Pipeline);
+        MarkdownDocument doc;
+        try
+        {
+            doc = Markdig.Markdown.Parse(text, Pipeline);
+        }
+        catch (ArgumentException)
+        {
+            return [new MdInline { Kind = MdInlineKind.Text, Text = text }];
+        }
         var result = new List<MdInline>();
-        var firstParagraph = true;
+        var firstBlock = true;
         foreach (var block in doc)
         {
-            if (block is ParagraphBlock pb && pb.Inline is not null)
+            if (block is LeafBlock lb && lb.Inline is not null)
             {
-                if (!firstParagraph)
+                if (!firstBlock)
                 {
                     result.Add(new MdInline { Kind = MdInlineKind.LineBreak, Text = "\n" });
                 }
-                firstParagraph = false;
-                CollectInlines(pb.Inline, result, false, false, false, null, false, out _);
+                firstBlock = false;
+                CollectInlines(lb.Inline, result, false, false, false, null, false, out _);
             }
+        }
+        // Fallback ke teks literal jika input ter-parse sebagai blok non-paragraf tanpa inline (mis. list, quote, rule, code block)
+        if (result.Count == 0)
+        {
+            return [new MdInline { Kind = MdInlineKind.Text, Text = text }];
         }
         return result;
     }
 
-    private static List<MdBlock> ConvertBlocks(ContainerBlock container)
+    private static List<MdBlock> ConvertBlocks(ContainerBlock container, int depth = 0)
     {
+        if (depth > MaxNestingDepth)
+        {
+            return [];
+        }
+
         var blocks = new List<MdBlock>();
 
         foreach (var block in container)
@@ -182,7 +219,7 @@ public static partial class MarkdownParser
 
                 case QuoteBlock qb:
                 {
-                    var children = ConvertBlocks(qb);
+                    var children = ConvertBlocks(qb, depth + 1);
                     var plain = string.Join("\n\n", children.Select(c => c.Text).Where(t => !string.IsNullOrWhiteSpace(t)));
                     blocks.Add(new MdBlock
                     {
@@ -194,7 +231,7 @@ public static partial class MarkdownParser
                 }
 
                 case ListBlock lb:
-                    blocks.Add(ConvertList(lb));
+                    blocks.Add(ConvertList(lb, depth + 1));
                     break;
 
                 case Table tbl:
@@ -209,7 +246,7 @@ public static partial class MarkdownParser
                         break;
                     }
 
-                    var raw = HtmlCommentRegex().Replace(ExtractCodeLines(htmlBlock), string.Empty).Trim();
+                    var raw = StripHtmlComments(ExtractCodeLines(htmlBlock)).Trim();
                     if (!string.IsNullOrWhiteSpace(raw))
                     {
                         blocks.Add(new MdBlock
@@ -227,12 +264,17 @@ public static partial class MarkdownParser
         return blocks;
     }
 
-    private static MdBlock ConvertList(ListBlock lb)
+    private static MdBlock ConvertList(ListBlock lb, int depth)
     {
         var mdBlock = new MdBlock
         {
             Kind = lb.IsOrdered ? MdBlockKind.OrderedList : MdBlockKind.BulletList
         };
+
+        if (depth > MaxNestingDepth)
+        {
+            return mdBlock;
+        }
 
         var orderNum = 1;
         if (lb.IsOrdered && !string.IsNullOrWhiteSpace(lb.OrderedStart) && int.TryParse(lb.OrderedStart, out var parsedStart))
@@ -244,7 +286,7 @@ public static partial class MarkdownParser
         {
             if (child is not ListItemBlock lib) continue;
 
-            var childBlocks = ConvertBlocks(lib);
+            var childBlocks = ConvertBlocks(lib, depth + 1);
             bool? isTaskChecked = ExtractTaskListState(lib);
 
             // Hapus inline TaskList marker agar tidak tampil sebagai teks ganda
@@ -318,7 +360,7 @@ public static partial class MarkdownParser
                     {
                         if (cellHtml.Type != HtmlBlockType.Comment)
                         {
-                            var text = HtmlCommentRegex().Replace(ExtractCodeLines(cellHtml), string.Empty).Trim();
+                            var text = StripHtmlComments(ExtractCodeLines(cellHtml)).Trim();
                             if (!string.IsNullOrEmpty(text))
                             {
                                 cellInlines.Add(new MdInline { Kind = MdInlineKind.Text, Text = text });
@@ -354,9 +396,14 @@ public static partial class MarkdownParser
         bool isStrike,
         string? linkUrl,
         bool isFileRef,
-        out bool sawTaskList)
+        out bool sawTaskList,
+        int depth = 0)
     {
         sawTaskList = false;
+        if (depth > MaxNestingDepth)
+        {
+            return;
+        }
 
         foreach (var inline in container)
         {
@@ -432,7 +479,7 @@ public static partial class MarkdownParser
                         else nextItalic = true;
                     }
 
-                    CollectInlines(emp, output, nextBold, nextItalic, nextStrike, linkUrl, isFileRef, out _);
+                    CollectInlines(emp, output, nextBold, nextItalic, nextStrike, linkUrl, isFileRef, out _, depth + 1);
                     break;
                 }
 
@@ -444,7 +491,7 @@ public static partial class MarkdownParser
                     var isExternalWeb = TryNormalizeExternalUrl(url, out _);
                     var targetIsFile = !isExternalWeb && (url.StartsWith("file://", StringComparison.OrdinalIgnoreCase) || IsLikelyFilePath(labelPreview));
                     var beforeCount = output.Count;
-                    CollectInlines(link, output, isBold, isItalic, isStrike, url, targetIsFile, out _);
+                    CollectInlines(link, output, isBold, isItalic, isStrike, url, targetIsFile, out _, depth + 1);
                     if (output.Count == beforeCount && !string.IsNullOrWhiteSpace(url))
                     {
                         output.Add(new MdInline
@@ -494,7 +541,7 @@ public static partial class MarkdownParser
                     {
                         output.Add(new MdInline { Kind = MdInlineKind.LineBreak, Text = "\n" });
                     }
-                    else if (HtmlCommentTagRegex().IsMatch(html.Tag))
+                    else if (IsHtmlCommentTag(html.Tag))
                     {
                         // Sembunyikan komentar HTML inline <!-- ... --> di luar code block
                     }
@@ -533,7 +580,7 @@ public static partial class MarkdownParser
                 }
 
                 case ContainerInline nested:
-                    CollectInlines(nested, output, isBold, isItalic, isStrike, linkUrl, isFileRef, out _);
+                    CollectInlines(nested, output, isBold, isItalic, isStrike, linkUrl, isFileRef, out _, depth + 1);
                     break;
             }
         }
@@ -586,14 +633,19 @@ public static partial class MarkdownParser
         return sb.ToString();
     }
 
-    private static string ExtractInlinePlainText(ContainerInline container)
+    private static string ExtractInlinePlainText(ContainerInline container, int depth = 0)
     {
+        if (depth > MaxNestingDepth)
+        {
+            return string.Empty;
+        }
+
         var sb = new StringBuilder();
         foreach (var inline in container)
         {
             if (inline is LiteralInline lit) sb.Append(lit.Content.ToString());
             else if (inline is CodeInline code) sb.Append(code.Content);
-            else if (inline is ContainerInline nested) sb.Append(ExtractInlinePlainText(nested));
+            else if (inline is ContainerInline nested) sb.Append(ExtractInlinePlainText(nested, depth + 1));
         }
         return sb.ToString();
     }
@@ -657,27 +709,192 @@ public static partial class MarkdownParser
         return false;
     }
 
-    private static bool IsLikelyFilePath(string s)
-        => s.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)
-           || s.EndsWith(".axaml", StringComparison.OrdinalIgnoreCase)
-           || s.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
-           || s.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
-           || s.EndsWith(".ts", StringComparison.OrdinalIgnoreCase)
-           || s.EndsWith(".tsx", StringComparison.OrdinalIgnoreCase)
-           || s.EndsWith(".js", StringComparison.OrdinalIgnoreCase)
-           || s.EndsWith(".jsx", StringComparison.OrdinalIgnoreCase)
-           || s.EndsWith(".go", StringComparison.OrdinalIgnoreCase)
-           || s.EndsWith(".py", StringComparison.OrdinalIgnoreCase)
-           || s.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase)
-           || s.EndsWith(".yml", StringComparison.OrdinalIgnoreCase)
-           || s.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase);
+    // Parsing ketat link file lokal (`file:///path/to/file#L10-L20`), menolak UNC path, host eksternal, dan karakter kontrol
+    public static bool TryParseLocalFileLink(string? rawTarget, out ParsedFileLink parsed)
+    {
+        parsed = default;
+        if (string.IsNullOrWhiteSpace(rawTarget))
+        {
+            return false;
+        }
 
-    [GeneratedRegex(@"^<br\s*/?>$", RegexOptions.IgnoreCase)]
+        var trimmed = rawTarget.Trim();
+        foreach (var ch in trimmed)
+        {
+            if (char.IsControl(ch))
+            {
+                return false;
+            }
+        }
+
+        if (!trimmed.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+        {
+            return false;
+        }
+
+        if (!uri.Scheme.Equals(Uri.UriSchemeFile, StringComparison.OrdinalIgnoreCase) || uri.IsUnc)
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrEmpty(uri.Host) && !uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var rawLocalPath = uri.LocalPath;
+        if (string.IsNullOrWhiteSpace(rawLocalPath))
+        {
+            return false;
+        }
+
+        string fullPath;
+        try
+        {
+            fullPath = Path.GetFullPath(rawLocalPath);
+        }
+        catch
+        {
+            return false;
+        }
+
+        int? startLine = null;
+        int? endLine = null;
+        var fragment = uri.Fragment;
+        if (!string.IsNullOrEmpty(fragment))
+        {
+            var match = FileLineFragmentRegex().Match(fragment);
+            if (match.Success &&
+                int.TryParse(match.Groups["start"].Value, out var parsedStart) &&
+                parsedStart >= 1)
+            {
+                startLine = parsedStart;
+                if (match.Groups["end"].Success &&
+                    int.TryParse(match.Groups["end"].Value, out var parsedEnd) &&
+                    parsedEnd >= parsedStart)
+                {
+                    endLine = parsedEnd;
+                }
+            }
+        }
+
+        parsed = new ParsedFileLink(fullPath, startLine, endLine);
+        return true;
+    }
+
+    private static bool IsLikelyFilePath(string s)
+    {
+        if (string.IsNullOrWhiteSpace(s))
+        {
+            return false;
+        }
+
+        var clean = s.Trim();
+        var hashIdx = clean.IndexOf('#');
+        if (hashIdx >= 0) clean = clean[..hashIdx];
+        var fileName = Path.GetFileName(clean.TrimEnd('/', '\\'));
+        if (fileName.Equals("Dockerfile", StringComparison.OrdinalIgnoreCase) ||
+            fileName.Equals("Makefile", StringComparison.OrdinalIgnoreCase) ||
+            fileName.Equals(".gitignore", StringComparison.OrdinalIgnoreCase) ||
+            fileName.Equals(".editorconfig", StringComparison.OrdinalIgnoreCase) ||
+            fileName.Equals(".env", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return clean.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".axaml", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".xaml", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".ts", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".tsx", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".js", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".jsx", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".go", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".py", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".sh", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".bat", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".yml", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".manifest", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".xml", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".slnx", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".sln", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".props", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".targets", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".config", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".rs", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".java", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".kt", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".cpp", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".c", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".h", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".hpp", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".html", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".htm", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".css", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".scss", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".sql", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".svg", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".toml", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".ini", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".env", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)
+               || clean.EndsWith(".log", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsHtmlCommentTag(string tag)
+        => tag.Length >= 7 &&
+           tag.StartsWith("<!--", StringComparison.Ordinal) &&
+           tag.EndsWith("-->", StringComparison.Ordinal) &&
+           tag.IndexOf("-->", 4, StringComparison.Ordinal) == tag.Length - 3;
+
+    // Penghapus komentar HTML berbasis pemindaian linear O(N) untuk menghindari ReDoS
+    private static string StripHtmlComments(string input)
+    {
+        if (string.IsNullOrEmpty(input) || !input.Contains("<!--", StringComparison.Ordinal))
+        {
+            return input;
+        }
+
+        var sb = new StringBuilder(input.Length);
+        var pos = 0;
+        while (pos < input.Length)
+        {
+            var start = input.IndexOf("<!--", pos, StringComparison.Ordinal);
+            if (start < 0)
+            {
+                sb.Append(input, pos, input.Length - pos);
+                break;
+            }
+
+            sb.Append(input, pos, start - pos);
+            var end = input.IndexOf("-->", start + 4, StringComparison.Ordinal);
+            if (end < 0)
+            {
+                // Komentar tidak tertutup: pertahankan sisa teks tanpa backtracking
+                sb.Append(input, start, input.Length - start);
+                break;
+            }
+
+            pos = end + 3;
+        }
+
+        return sb.ToString();
+    }
+
+    [GeneratedRegex(@"^<br\s*/?>$", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 250)]
     private static partial Regex BrTagRegex();
 
-    [GeneratedRegex(@"^<!--[\s\S]*?-->$")]
-    private static partial Regex HtmlCommentTagRegex();
-
-    [GeneratedRegex(@"<!--[\s\S]*?-->")]
-    private static partial Regex HtmlCommentRegex();
+    [GeneratedRegex(@"^#L(?<start>\d+)(?:-L?(?<end>\d+))?$", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 250)]
+    private static partial Regex FileLineFragmentRegex();
 }

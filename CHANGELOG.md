@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.1] - 2026-12-25
+Side-panel file viewer, live plans, colorful icons, sound presets & 115 fixes.
+
+### Added
+- **Side Panel File Viewer with Multi-Tab Preview & Code Quoting (`FilePreviewEditorControl`, `LocalFilePreviewHelper`, `MainWindowViewModel.FileViewer`, `MainWindow.axaml`):** Expanded the resizable right Side Panel to 5 tabs (**`Files`** | **`Diff`** | **`Git`** | **`Terminal`** | **`Logs`**) with multi-tab file viewing, path breadcrumbs, async TextMateSharp syntax highlighting, automatic `#L10-L20` line-range highlighting, auto-selection & viewport centering on click, floating **`Quote Ctrl+L`** button/shortcut to cite lines directly into chat, and external IDE fallback.
+- **Antigravity-Style Chat File Badges, Clickable `file:///` Links & Inline Code Pills (`FileTypeBadgeHelper`, `MarkdownParser`, `MarkdownView`):** Rendered inline file-type glyph badges (`C#`, `Y`, `>_`, `M↓`, `<>`, `{}`), clickable local `file:///` links opening in the Side Panel File Viewer, and crisp rounded inline code pills drawn behind text via `InlinePillBackdrop` (`TextLayout.HitTestTextRange`) while keeping full drag-selection and `Ctrl+C` copying intact across prose, pills, and links.
+- **Live Plan/Task Checklist Card & Dynamic Open-Folder Sidebar Icon (`PlanChecklistHelper`, `WorkspaceTools`, `AgentOrchestrator`, `AgyAcpClient`, `CopilotAcpClient`, `ChatView.axaml`, `folder-open.svg`):** Added live in-chat task progress checklists powered by the built-in `update_plan` tool (BYOK) and ACP `sessionUpdate: "plan"` (Antigravity & Copilot CLI), plus automatic `folder-open.svg` switching when expanding projects in the sidebar.
+- **Notification Sound Presets & Volume Control (`NotificationSoundCatalog`, `WavAudioProcessor`, `WindowsNotificationService`, `MainWindow.axaml`):** Added 5 synthesized built-in WAV chimes (`Soft Glass`, `Crystal Ping`, `Warm Marimba`, `Subtle Pop`, `Digital Pulse`) alongside `Built-in Default`, `Windows System Default`, and portable `Custom .wav` (copied to `data/sounds/`), complete with a live `Preview` button and a `0–100%` in-memory PCM volume slider.
+- **Live Semantic Colorful Icon Mode (`IconColorModeCatalog`, `AppIconThemeManager`, `SvgIcon`, `MainWindow.axaml`):** Added a restart-free **Icon Color Style** switcher in **Settings → General & Agent** (**`Default (Monochrome)`** vs **`Colorful by Function`** with a live preview strip) that color-codes all 67 functional outline SVG icons for easier visual distinction while preserving official multi-color brand icons, white icons on solid CTA buttons, and dynamic state-encoding colors.
+
+### Changed
+- **Zero-Registry Custom Floating Toast & Smooth Animations (`DesktopToastWindow`, `AppAnimationPolicy`, `WindowsNotificationService`):** Replaced OS-level toast dependencies with a pure portable dark floating notification window and centralized `ForceSmoothAnimations` policy handling.
+
+### Fixed
+- **Comprehensive 115-Bug Audit Across Core, UI, Providers, ACP, MCP, Git & Security:** Resolved all 113 tracked audit findings (15 Critical, 42 High, 41 Medium, 15 Low) plus 2 post-audit regressions across `KryonDesk.Core` and `KryonDesk.App`, including SSH/SFTP POSIX path containment & `known_hosts` verification, ACP/MCP stdio pooling & Streamable HTTP SSE compliance, provider message merging & safe SSE parsing, Avalonia 12 `SelectableTextBlock` `StyleKeyOverride` text selection, back/forward navigation stack pruning after deleting the active conversation, and `apply-update.ps1` post-launch startup verification with automatic `.bak` rollback before cleanup.
+- **CI & Supply-Chain Hardening (`.github/workflows/ci.yml`, `.github/workflows/release.yml`, `scripts/publish.ps1`):** Pinned all external GitHub Actions to 40-character commit SHAs, restricted `ci.yml` permissions to `contents: read`, and added `app.manifest` version synchronization validation to `release.yml`.
+
 ## [2.1.0] - 2026-12-24
 Live font switching, hybrid auto-titles, Copilot CLI controls & UI polish.
 

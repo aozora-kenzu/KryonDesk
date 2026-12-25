@@ -11,7 +11,7 @@ public static partial class ConversationTitleService
     public const int DefaultMaxTitleLength = 52;
 
     public const string InlineTitleInstruction =
-        "[Session Title Instruction: On the very first line of your response, output a concise 3-6 word topic title in the same language as the user's message wrapped in <session_title>Title Here</session_title> (plain text only, no quotes or markdown), then immediately write your normal answer on the next line.]";
+        "[Session Title Instruction: Once only, on the very first line of your initial response, output a concise 3-6 word topic title in the same language as the user's message wrapped in <session_title>Title Here</session_title> (plain text only, no quotes or markdown), then immediately write your normal answer on the next line. Never repeat this tag later in your response or after tool calls.]";
 
     private static readonly Regex[] LeadingFillerPatterns =
     [
@@ -296,23 +296,26 @@ public static partial class ConversationTitleService
 }
 
 // Filter streaming stateful yang menangkap tag <session_title>...</session_title> dari stream CLI (0 request ekstra)
-// lalu menghapusnya dari teks balasan sebelum tampil ke user, sambil tetap aman jika tag muncul di dalam code fence.
+// lalu menghapus seluruh kemunculannya dari teks balasan sebelum tampil ke user (termasuk bila model mengulanginya
+// setelah tool call atau di segmen akhir), sambil tetap aman jika tag muncul di dalam code fence atau inline code.
 public sealed class SessionTitleTagFilter
 {
     private const string TagName = "session_title";
-    private const string OpenTag = "<session_title>";
-    private const string CloseTag = "</session_title>";
+    private const int MaxOpeningTagLength = 64;
     private const int MaxCapturedTitleChars = 240;
 
     private readonly Action<string>? _onTitleDetected;
     private readonly StringBuilder _pending = new();
     private readonly StringBuilder _capturedTitle = new();
     private bool _capturingTitle;
-    private bool _titleFound;
+    private bool _hasDetectedTitle;
+    private bool _tagStartedAtLineStart;
     private bool _inCodeFence;
     private char _fenceChar;
+    private bool _inInlineCode;
+    private int _inlineCodeTickLen;
     private bool _atLineStart = true;
-    private bool _hasEmittedAnyText;
+    private bool _hasEmittedInSegment;
     private bool _trimLeadingNewlines;
 
     public string? DetectedTitle { get; private set; }
@@ -337,24 +340,28 @@ public sealed class SessionTitleTagFilter
             if (_capturingTitle)
             {
                 var bufText = _pending.ToString();
-                var closeIdx = bufText.IndexOf(CloseTag, StringComparison.OrdinalIgnoreCase);
-                if (closeIdx >= 0)
+                var (closeStart, closeEnd) = TryFindClosingTag(bufText);
+                if (closeStart >= 0)
                 {
                     if (_capturedTitle.Length < MaxCapturedTitleChars)
                     {
-                        var take = Math.Min(closeIdx, MaxCapturedTitleChars - _capturedTitle.Length);
+                        var take = Math.Min(closeStart, MaxCapturedTitleChars - _capturedTitle.Length);
                         _capturedTitle.Append(bufText, 0, take);
                     }
-                    _pending.Remove(0, closeIdx + CloseTag.Length);
+                    _pending.Remove(0, closeEnd);
                     _capturingTitle = false;
-                    _titleFound = true;
-                    _trimLeadingNewlines = !_hasEmittedAnyText;
+                    _trimLeadingNewlines = !_hasEmittedInSegment || _tagStartedAtLineStart;
+                    _tagStartedAtLineStart = false;
 
-                    var sanitized = ConversationTitleService.SanitizeTitle(_capturedTitle.ToString());
-                    if (!string.IsNullOrWhiteSpace(sanitized))
+                    if (!_hasDetectedTitle)
                     {
-                        DetectedTitle = sanitized;
-                        _onTitleDetected?.Invoke(sanitized);
+                        var sanitized = ConversationTitleService.SanitizeTitle(_capturedTitle.ToString());
+                        if (!string.IsNullOrWhiteSpace(sanitized))
+                        {
+                            _hasDetectedTitle = true;
+                            DetectedTitle = sanitized;
+                            _onTitleDetected?.Invoke(sanitized);
+                        }
                     }
                     _capturedTitle.Clear();
                     continue;
@@ -367,12 +374,13 @@ public sealed class SessionTitleTagFilter
                     _capturedTitle.Clear();
                     _pending.Clear();
                     _capturingTitle = false;
-                    _titleFound = true;
+                    _tagStartedAtLineStart = false;
                     EmitText(recovered, output);
+                    UpdateLineStateFromText(recovered);
                     break;
                 }
 
-                var keepTail = CloseTag.Length - 1;
+                var keepTail = TagName.Length + 12;
                 if (bufText.Length > keepTail)
                 {
                     var flushLen = bufText.Length - keepTail;
@@ -392,6 +400,7 @@ public sealed class SessionTitleTagFilter
                 if (removeCount > 0)
                 {
                     _pending.Remove(0, removeCount);
+                    _atLineStart = true;
                 }
                 if (_pending.Length == 0)
                 {
@@ -400,27 +409,18 @@ public sealed class SessionTitleTagFilter
                 _trimLeadingNewlines = false;
             }
 
-            // Setelah judul pertama ditemukan dan newline sesudahnya dibersihkan, langsung teruskan sisa stream tanpa overhead
-            if (_titleFound)
-            {
-                EmitText(_pending.ToString(), output);
-                _pending.Clear();
-                break;
-            }
-
             var text = _pending.ToString();
             var idx = 0;
             var emittedUntil = 0;
             var needMoreData = false;
-            var switchedToCapture = false;
+            var switchedState = false;
 
             while (idx < text.Length)
             {
-                if (_atLineStart && (text[idx] == '`' || text[idx] == '~'))
+                if (_atLineStart && text[idx] == '~')
                 {
-                    var ch = text[idx];
                     var runLen = 1;
-                    while (idx + runLen < text.Length && text[idx + runLen] == ch)
+                    while (idx + runLen < text.Length && text[idx + runLen] == '~')
                     {
                         runLen++;
                     }
@@ -438,9 +438,11 @@ public sealed class SessionTitleTagFilter
                         if (!_inCodeFence)
                         {
                             _inCodeFence = true;
-                            _fenceChar = ch;
+                            _fenceChar = '~';
+                            _inInlineCode = false;
+                            _inlineCodeTickLen = 0;
                         }
-                        else if (_fenceChar == ch)
+                        else if (_fenceChar == '~')
                         {
                             _inCodeFence = false;
                             _fenceChar = '\0';
@@ -452,25 +454,103 @@ public sealed class SessionTitleTagFilter
                     continue;
                 }
 
-                if (!_inCodeFence && text[idx] == '<')
+                if (text[idx] == '`')
                 {
-                    var rem = text.AsSpan(idx);
-                    if (rem.Length < OpenTag.Length)
+                    var runLen = 1;
+                    while (idx + runLen < text.Length && text[idx + runLen] == '`')
                     {
-                        if (OpenTag.AsSpan().StartsWith(rem, StringComparison.OrdinalIgnoreCase))
-                        {
-                            EmitRange(text, emittedUntil, idx, output);
-                            _pending.Remove(0, idx);
-                            needMoreData = true;
-                            break;
-                        }
+                        runLen++;
                     }
-                    else if (rem[..OpenTag.Length].Equals(OpenTag.AsSpan(), StringComparison.OrdinalIgnoreCase))
+
+                    if (_inCodeFence)
+                    {
+                        if (_atLineStart && _fenceChar == '`')
+                        {
+                            if (idx + runLen == text.Length && runLen < 3)
+                            {
+                                EmitRange(text, emittedUntil, idx, output);
+                                _pending.Remove(0, idx);
+                                needMoreData = true;
+                                break;
+                            }
+
+                            if (runLen >= 3)
+                            {
+                                _inCodeFence = false;
+                                _fenceChar = '\0';
+                            }
+                        }
+
+                        _atLineStart = false;
+                        idx += runLen;
+                        continue;
+                    }
+
+                    var minWaitLen = Math.Max(3, _inlineCodeTickLen);
+                    if (idx + runLen == text.Length && runLen < minWaitLen)
                     {
                         EmitRange(text, emittedUntil, idx, output);
-                        _pending.Remove(0, idx + OpenTag.Length);
+                        _pending.Remove(0, idx);
+                        needMoreData = true;
+                        break;
+                    }
+
+                    if (_atLineStart && runLen >= 3)
+                    {
+                        _inCodeFence = true;
+                        _fenceChar = '`';
+                        _inInlineCode = false;
+                        _inlineCodeTickLen = 0;
+                    }
+                    else if (!_inInlineCode)
+                    {
+                        _inInlineCode = true;
+                        _inlineCodeTickLen = runLen;
+                    }
+                    else if (runLen == _inlineCodeTickLen)
+                    {
+                        _inInlineCode = false;
+                        _inlineCodeTickLen = 0;
+                    }
+
+                    _atLineStart = false;
+                    idx += runLen;
+                    continue;
+                }
+
+                if (!_inCodeFence && !_inInlineCode && text[idx] == '<')
+                {
+                    var match = InspectTagAt(text, idx);
+                    if (match.Kind == TagMatchKind.IncompletePrefix)
+                    {
+                        EmitRange(text, emittedUntil, idx, output);
+                        _pending.Remove(0, idx);
+                        needMoreData = true;
+                        break;
+                    }
+
+                    if (match.Kind == TagMatchKind.Opening)
+                    {
+                        if (_hasEmittedInSegment || !IsAllWhitespace(text, emittedUntil, idx))
+                        {
+                            EmitRange(text, emittedUntil, idx, output);
+                        }
+                        _tagStartedAtLineStart = _atLineStart;
+                        _pending.Remove(0, match.EndIndex);
                         _capturingTitle = true;
-                        switchedToCapture = true;
+                        switchedState = true;
+                        break;
+                    }
+
+                    if (match.Kind == TagMatchKind.StrayClosing)
+                    {
+                        if (_hasEmittedInSegment || !IsAllWhitespace(text, emittedUntil, idx))
+                        {
+                            EmitRange(text, emittedUntil, idx, output);
+                        }
+                        _trimLeadingNewlines = !_hasEmittedInSegment || _atLineStart;
+                        _pending.Remove(0, match.EndIndex);
+                        switchedState = true;
                         break;
                     }
                 }
@@ -479,6 +559,8 @@ public sealed class SessionTitleTagFilter
                 if (current == '\n')
                 {
                     _atLineStart = true;
+                    _inInlineCode = false;
+                    _inlineCodeTickLen = 0;
                 }
                 else if (current != '\r' && current != ' ' && current != '\t')
                 {
@@ -493,7 +575,7 @@ public sealed class SessionTitleTagFilter
                 break;
             }
 
-            if (switchedToCapture)
+            if (switchedState)
             {
                 continue;
             }
@@ -506,6 +588,21 @@ public sealed class SessionTitleTagFilter
         return output.ToString();
     }
 
+    // Dipanggil saat batas segmen teks (mis. sebelum/sesudah tool call) agar segmen baru mulai di awal baris yang bersih
+    public string FlushSegment()
+    {
+        var remaining = Flush();
+        _inCodeFence = false;
+        _fenceChar = '\0';
+        _inInlineCode = false;
+        _inlineCodeTickLen = 0;
+        _atLineStart = true;
+        _hasEmittedInSegment = false;
+        _trimLeadingNewlines = false;
+        _tagStartedAtLineStart = false;
+        return remaining;
+    }
+
     public string Flush()
     {
         if (_capturingTitle)
@@ -514,6 +611,11 @@ public sealed class SessionTitleTagFilter
             _capturedTitle.Clear();
             _pending.Clear();
             _capturingTitle = false;
+            _tagStartedAtLineStart = false;
+            if (!string.IsNullOrEmpty(recovered))
+            {
+                _hasEmittedInSegment = true;
+            }
             return recovered;
         }
 
@@ -526,7 +628,7 @@ public sealed class SessionTitleTagFilter
         _pending.Clear();
         if (!string.IsNullOrEmpty(remaining))
         {
-            _hasEmittedAnyText = true;
+            _hasEmittedInSegment = true;
         }
         return remaining;
     }
@@ -535,13 +637,146 @@ public sealed class SessionTitleTagFilter
     {
         if (end <= start) return;
         output.Append(text, start, end - start);
-        _hasEmittedAnyText = true;
+        _hasEmittedInSegment = true;
     }
 
     private void EmitText(string text, StringBuilder output)
     {
         if (string.IsNullOrEmpty(text)) return;
         output.Append(text);
-        _hasEmittedAnyText = true;
+        _hasEmittedInSegment = true;
+    }
+
+    private void UpdateLineStateFromText(string text)
+    {
+        foreach (var ch in text)
+        {
+            if (ch == '\n')
+            {
+                _atLineStart = true;
+                _inInlineCode = false;
+                _inlineCodeTickLen = 0;
+            }
+            else if (ch != '\r' && ch != ' ' && ch != '\t')
+            {
+                _atLineStart = false;
+            }
+        }
+    }
+
+    private static bool IsAllWhitespace(string text, int start, int end)
+    {
+        for (var i = start; i < end; i++)
+        {
+            if (!char.IsWhiteSpace(text[i])) return false;
+        }
+        return true;
+    }
+
+    private enum TagMatchKind
+    {
+        NotTag,
+        IncompletePrefix,
+        Opening,
+        StrayClosing
+    }
+
+    private readonly record struct TagMatchResult(TagMatchKind Kind, int EndIndex);
+
+    private static TagMatchResult InspectTagAt(string text, int startIdx)
+    {
+        var remLen = text.Length - startIdx;
+        if (remLen <= 1)
+        {
+            return new TagMatchResult(TagMatchKind.IncompletePrefix, startIdx);
+        }
+
+        var isClosing = text[startIdx + 1] == '/';
+        var nameStart = startIdx + (isClosing ? 2 : 1);
+        if (nameStart >= text.Length)
+        {
+            return new TagMatchResult(TagMatchKind.IncompletePrefix, startIdx);
+        }
+
+        var nameEnd = nameStart;
+        while (nameEnd < text.Length && (char.IsAsciiLetterOrDigit(text[nameEnd]) || text[nameEnd] == '_'))
+        {
+            nameEnd++;
+        }
+
+        var nameSpan = text.AsSpan(nameStart, nameEnd - nameStart);
+        if (nameEnd == text.Length)
+        {
+            if (nameSpan.Length > 0 && TagName.AsSpan().StartsWith(nameSpan, StringComparison.OrdinalIgnoreCase))
+            {
+                return new TagMatchResult(TagMatchKind.IncompletePrefix, startIdx);
+            }
+            return new TagMatchResult(TagMatchKind.NotTag, startIdx);
+        }
+
+        if (!nameSpan.Equals(TagName.AsSpan(), StringComparison.OrdinalIgnoreCase))
+        {
+            return new TagMatchResult(TagMatchKind.NotTag, startIdx);
+        }
+
+        // Setelah nama tag, hanya izinkan '>' atau spasi/atribut sebelum '>' (hindari false positive seperti <session_title_foo>)
+        var afterChar = text[nameEnd];
+        if (afterChar != '>' && !char.IsWhiteSpace(afterChar))
+        {
+            return new TagMatchResult(TagMatchKind.NotTag, startIdx);
+        }
+
+        var searchLimit = Math.Min(text.Length, startIdx + MaxOpeningTagLength);
+        var closeBracket = text.IndexOf('>', nameEnd, searchLimit - nameEnd);
+        if (closeBracket < 0)
+        {
+            return (text.Length - startIdx) < MaxOpeningTagLength
+                ? new TagMatchResult(TagMatchKind.IncompletePrefix, startIdx)
+                : new TagMatchResult(TagMatchKind.NotTag, startIdx);
+        }
+
+        if (isClosing)
+        {
+            for (var i = nameEnd; i < closeBracket; i++)
+            {
+                if (!char.IsWhiteSpace(text[i]))
+                {
+                    return new TagMatchResult(TagMatchKind.NotTag, startIdx);
+                }
+            }
+            return new TagMatchResult(TagMatchKind.StrayClosing, closeBracket + 1);
+        }
+
+        return new TagMatchResult(TagMatchKind.Opening, closeBracket + 1);
+    }
+
+    private static (int TagStart, int TagEnd) TryFindClosingTag(string text)
+    {
+        const string needle = "</" + TagName;
+        var pos = 0;
+
+        while (pos < text.Length)
+        {
+            var found = text.IndexOf(needle, pos, StringComparison.OrdinalIgnoreCase);
+            if (found < 0)
+            {
+                return (-1, -1);
+            }
+
+            var afterName = found + needle.Length;
+            while (afterName < text.Length && char.IsWhiteSpace(text[afterName]))
+            {
+                afterName++;
+            }
+
+            if (afterName < text.Length && text[afterName] == '>')
+            {
+                return (found, afterName + 1);
+            }
+
+            pos = found + 2;
+        }
+
+        return (-1, -1);
     }
 }

@@ -9,60 +9,104 @@ namespace KryonDesk.Core.Storage;
 public sealed partial class ConversationSearchIndex : IDisposable
 {
     private readonly string _connectionString;
+    private readonly Action<string, Exception>? _onError;
     private readonly object _lock = new();
-    private bool _available;
+    private bool _initialized;
+    private bool _disposed;
+    private volatile bool _available;
 
-    public bool IsAvailable => _available;
-
-    public ConversationSearchIndex(string dbPath)
+    public bool IsAvailable
     {
+        get
+        {
+            lock (_lock)
+            {
+                return EnsureInitializedLocked();
+            }
+        }
+    }
+
+    public ConversationSearchIndex(string dbPath, Action<string, Exception>? onError = null)
+    {
+        _onError = onError;
         _connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = dbPath,
             Mode = SqliteOpenMode.ReadWriteCreate,
             Pooling = false
         }.ToString();
-
-        Initialize();
     }
 
-    private void Initialize()
+    // Inisialisasi lazy agar proses anak seperti `--mcp-bridge` tidak membuka/membuat search-index.db
+    private bool EnsureInitializedLocked()
     {
-        lock (_lock)
+        if (_disposed)
         {
-            try
-            {
-                var dir = Path.GetDirectoryName(new SqliteConnectionStringBuilder(_connectionString).DataSource);
-                if (!string.IsNullOrWhiteSpace(dir))
-                {
-                    Directory.CreateDirectory(dir);
-                }
+            return false;
+        }
 
-                using var conn = new SqliteConnection(_connectionString);
-                conn.Open();
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText =
-                    "CREATE VIRTUAL TABLE IF NOT EXISTS conversations_fts USING fts5(" +
-                    "conversation_id UNINDEXED, title, body, tokenize='unicode61');";
-                cmd.ExecuteNonQuery();
-                _available = true;
-            }
-            catch
+        if (_initialized)
+        {
+            return _available;
+        }
+
+        _initialized = true;
+        try
+        {
+            var dir = Path.GetDirectoryName(new SqliteConnectionStringBuilder(_connectionString).DataSource);
+            if (!string.IsNullOrWhiteSpace(dir))
             {
-                _available = false;
+                Directory.CreateDirectory(dir);
             }
+
+            using var conn = OpenConfiguredConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText =
+                "PRAGMA journal_mode=WAL; " +
+                "CREATE VIRTUAL TABLE IF NOT EXISTS conversations_fts USING fts5(" +
+                "conversation_id UNINDEXED, title, body, tokenize='unicode61');";
+            cmd.ExecuteNonQuery();
+            _available = true;
+        }
+        catch (Exception ex)
+        {
+            _available = false;
+            ReportError("Failed to initialize conversation search index.", ex);
+        }
+
+        return _available;
+    }
+
+    private SqliteConnection OpenConfiguredConnection()
+    {
+        var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        using var pragma = conn.CreateCommand();
+        pragma.CommandText = "PRAGMA busy_timeout=5000;";
+        pragma.ExecuteNonQuery();
+        return conn;
+    }
+
+    private void ReportError(string message, Exception ex)
+    {
+        try
+        {
+            _onError?.Invoke(message, ex);
+        }
+        catch
+        {
+            // Jangan biarkan callback logger merusak alur indeks pencarian
         }
     }
 
     public void SyncAll(IEnumerable<ConversationRecord> conversations)
     {
-        if (!_available) return;
         lock (_lock)
         {
+            if (!EnsureInitializedLocked()) return;
             try
             {
-                using var conn = new SqliteConnection(_connectionString);
-                conn.Open();
+                using var conn = OpenConfiguredConnection();
                 using var tx = conn.BeginTransaction();
 
                 using (var delAll = conn.CreateCommand())
@@ -79,21 +123,22 @@ public sealed partial class ConversationSearchIndex : IDisposable
 
                 tx.Commit();
             }
-            catch
+            catch (Exception ex)
             {
+                ReportError("Failed to sync conversation search index.", ex);
             }
         }
     }
 
     public void Upsert(ConversationRecord conversation)
     {
-        if (!_available || string.IsNullOrWhiteSpace(conversation.Id)) return;
+        if (string.IsNullOrWhiteSpace(conversation.Id)) return;
         lock (_lock)
         {
+            if (!EnsureInitializedLocked()) return;
             try
             {
-                using var conn = new SqliteConnection(_connectionString);
-                conn.Open();
+                using var conn = OpenConfiguredConnection();
                 using var tx = conn.BeginTransaction();
 
                 using (var del = conn.CreateCommand())
@@ -107,28 +152,30 @@ public sealed partial class ConversationSearchIndex : IDisposable
                 InsertRow(conn, tx, conversation);
                 tx.Commit();
             }
-            catch
+            catch (Exception ex)
             {
+                ReportError($"Failed to upsert conversation '{conversation.Id}' in search index.", ex);
             }
         }
     }
 
     public void Delete(string conversationId)
     {
-        if (!_available || string.IsNullOrWhiteSpace(conversationId)) return;
+        if (string.IsNullOrWhiteSpace(conversationId)) return;
         lock (_lock)
         {
+            if (!EnsureInitializedLocked()) return;
             try
             {
-                using var conn = new SqliteConnection(_connectionString);
-                conn.Open();
+                using var conn = OpenConfiguredConnection();
                 using var del = conn.CreateCommand();
                 del.CommandText = "DELETE FROM conversations_fts WHERE conversation_id = $id;";
                 del.Parameters.AddWithValue("$id", conversationId);
                 del.ExecuteNonQuery();
             }
-            catch
+            catch (Exception ex)
             {
+                ReportError($"Failed to delete conversation '{conversationId}' from search index.", ex);
             }
         }
     }
@@ -136,8 +183,6 @@ public sealed partial class ConversationSearchIndex : IDisposable
     public List<string> SearchIds(string rawQuery, int limit = 25)
     {
         var results = new List<string>();
-        if (!_available) return results;
-
         var ftsQuery = BuildSafeFtsQuery(rawQuery);
         if (string.IsNullOrWhiteSpace(ftsQuery))
         {
@@ -146,15 +191,15 @@ public sealed partial class ConversationSearchIndex : IDisposable
 
         lock (_lock)
         {
+            if (!EnsureInitializedLocked()) return results;
             try
             {
-                using var conn = new SqliteConnection(_connectionString);
-                conn.Open();
+                using var conn = OpenConfiguredConnection();
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText =
                     "SELECT conversation_id FROM conversations_fts " +
                     "WHERE conversations_fts MATCH $q " +
-                    "ORDER BY bm25(conversations_fts, 3.0, 1.0) " +
+                    "ORDER BY bm25(conversations_fts, 0.0, 3.0, 1.0) " +
                     "LIMIT $limit;";
                 cmd.Parameters.AddWithValue("$q", ftsQuery);
                 cmd.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, 200));
@@ -168,8 +213,9 @@ public sealed partial class ConversationSearchIndex : IDisposable
                     }
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                ReportError("Failed to query conversation search index.", ex);
                 return [];
             }
         }
@@ -220,6 +266,8 @@ public sealed partial class ConversationSearchIndex : IDisposable
     {
         lock (_lock)
         {
+            _disposed = true;
+            _initialized = true;
             _available = false;
             try { SqliteConnection.ClearAllPools(); }
             catch { }

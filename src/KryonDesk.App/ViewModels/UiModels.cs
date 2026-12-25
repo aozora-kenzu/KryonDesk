@@ -443,10 +443,25 @@ public sealed partial class ChatMessageViewModel : ObservableObject, IDisposable
     partial void OnIsDiffListExpandedChanged(bool value) => OnPropertyChanged(nameof(DiffListChevronIcon));
 
     public System.Collections.ObjectModel.ObservableCollection<AssistantSegmentViewModel> Segments { get; } = [];
+    public System.Collections.ObjectModel.ObservableCollection<PlanStepViewModel> PlanSteps { get; } = [];
     public System.Collections.ObjectModel.ObservableCollection<AgentStepViewModel> Steps { get; } = [];
     public System.Collections.ObjectModel.ObservableCollection<FileDiffRecord> FileDiffs { get; } = [];
     public System.Collections.ObjectModel.ObservableCollection<FileDiffItemViewModel> DiffItems { get; } = [];
     public System.Collections.ObjectModel.ObservableCollection<AttachmentViewModel> Attachments { get; } = [];
+
+    public bool HasPlanSteps => PlanSteps.Count > 0;
+    public bool ShowLivePlanFooter => IsStreaming && HasPlanSteps;
+    public string LivePlanFooterText
+    {
+        get
+        {
+            var action = Segments.LastOrDefault(s => s.IsActivity && s.IsWorking)?.LiveActionText;
+            var baseText = string.IsNullOrWhiteSpace(action) ? LiveStatusSummary : action;
+            return DurationSeconds >= 1
+                ? $"{baseText}  {AgentActivityFormatter.FormatDuration(DurationSeconds)}"
+                : baseText;
+        }
+    }
 
     public bool HasSteps => Steps.Count > 0;
     public bool HasContent => !string.IsNullOrWhiteSpace(Content);
@@ -455,7 +470,7 @@ public sealed partial class ChatMessageViewModel : ObservableObject, IDisposable
     public bool HasAttachments => Attachments.Count > 0;
     public bool HasUsage => !string.IsNullOrWhiteSpace(UsageText);
     public bool ShowWorkedHeader => IsAssistant && (IsStreaming || DurationSeconds > 0 || HasSteps);
-    public bool ShowThinkingPlaceholder => IsAssistant && IsStreaming && Segments.Count == 0;
+    public bool ShowThinkingPlaceholder => IsAssistant && IsStreaming && Segments.Count == 0 && !HasPlanSteps;
     public bool IsStreamingAndHasContent => IsAssistant && IsStreaming && Segments.Count > 0 && Segments[^1].IsText && !string.IsNullOrWhiteSpace(Segments[^1].Text);
     public string LiveStatusSummary
     {
@@ -579,6 +594,10 @@ public sealed partial class ChatMessageViewModel : ObservableObject, IDisposable
         foreach (var s in model.Steps)
         {
             Steps.Add(new AgentStepViewModel(s));
+        }
+        foreach (var p in model.PlanSteps)
+        {
+            PlanSteps.Add(new PlanStepViewModel(p));
         }
         foreach (var d in model.FileDiffs)
         {
@@ -730,6 +749,17 @@ public sealed partial class ChatMessageViewModel : ObservableObject, IDisposable
             if (match is not null)
             {
                 match.Sync();
+                // Sinkronkan pula koleksi Steps global bila menggunakan instance terpisah (mis. hasil load riwayat)
+                var globalMatch = Steps.FirstOrDefault(s => s.Model.Id == step.Id);
+                if (globalMatch is null)
+                {
+                    Steps.Add(match);
+                }
+                else if (!ReferenceEquals(globalMatch, match))
+                {
+                    globalMatch.Sync();
+                }
+
                 if (step.Status == AgentStepStatus.Running || match == existingSeg.Steps.LastOrDefault())
                 {
                     existingSeg.LiveActionText = AgentActivityFormatter.FormatLiveAction(step, existingSeg.HasReasoning);
@@ -737,22 +767,51 @@ public sealed partial class ChatMessageViewModel : ObservableObject, IDisposable
                 existingSeg.NotifyStepsChanged();
                 OnPropertyChanged(nameof(LiveStatusSummary));
                 OnPropertyChanged(nameof(StreamingStatusText));
+                OnPropertyChanged(nameof(LivePlanFooterText));
+                OnPropertyChanged(nameof(HasSteps));
                 return;
             }
         }
 
+        var stepVm = new AgentStepViewModel(step);
         var seg = EnsureActiveActivitySegment(AgentActivityFormatter.FormatLiveAction(step, false));
-        seg.Steps.Add(new AgentStepViewModel(step));
+        seg.Steps.Add(stepVm);
         seg.LiveActionText = AgentActivityFormatter.FormatLiveAction(step, seg.HasReasoning);
         seg.NotifyStepsChanged();
 
+        // Bagikan instance AgentStepViewModel yang sama di seg.Steps dan Steps agar status selalu sinkron
         var existingGlobal = Steps.FirstOrDefault(s => s.Model.Id == step.Id);
         if (existingGlobal is null)
         {
-            Steps.Add(new AgentStepViewModel(step));
+            Steps.Add(stepVm);
+        }
+        else if (!ReferenceEquals(existingGlobal, stepVm))
+        {
+            existingGlobal.Sync();
         }
 
         RefreshComputed();
+    }
+
+    public void UpdatePlanSteps(IReadOnlyList<PlanStepItem> steps)
+    {
+        var list = steps.Select(p => new PlanStepItem
+        {
+            Title = p.Title,
+            Status = p.Status
+        }).ToList();
+
+        Model.PlanSteps = list;
+        PlanSteps.Clear();
+        foreach (var item in list)
+        {
+            PlanSteps.Add(new PlanStepViewModel(item));
+        }
+
+        OnPropertyChanged(nameof(HasPlanSteps));
+        OnPropertyChanged(nameof(ShowLivePlanFooter));
+        OnPropertyChanged(nameof(LivePlanFooterText));
+        OnPropertyChanged(nameof(ShowThinkingPlaceholder));
     }
 
     public void TickStreamingDuration(double totalElapsedSeconds)
@@ -762,10 +821,44 @@ public sealed partial class ChatMessageViewModel : ObservableObject, IDisposable
         {
             activeSeg.DurationSeconds = Math.Floor(sw.Elapsed.TotalSeconds);
         }
+        OnPropertyChanged(nameof(LivePlanFooterText));
     }
 
-    public void FinishStreaming(ChatMessage targetModel)
+    public void FinishStreaming(ChatMessage targetModel, AgentStepStatus? incompleteStepStatus = null)
     {
+        // Tandai seluruh langkah yang masih Running sebagai Denied/Failed saat turn dibatalkan atau error
+        if (incompleteStepStatus is { } terminalStatus)
+        {
+            var updatedIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var seg in Segments)
+            {
+                foreach (var stepVm in seg.Steps)
+                {
+                    if (stepVm.Model.Status == AgentStepStatus.Running || stepVm.Status == AgentStepStatus.Running)
+                    {
+                        stepVm.Model.Status = terminalStatus;
+                        stepVm.Sync();
+                        updatedIds.Add(stepVm.Model.Id);
+                    }
+                }
+                seg.NotifyStepsChanged();
+            }
+
+            foreach (var stepVm in Steps)
+            {
+                if (stepVm.Model.Status == AgentStepStatus.Running ||
+                    stepVm.Status == AgentStepStatus.Running ||
+                    updatedIds.Contains(stepVm.Model.Id))
+                {
+                    if (stepVm.Model.Status == AgentStepStatus.Running)
+                    {
+                        stepVm.Model.Status = terminalStatus;
+                    }
+                    stepVm.Sync();
+                }
+            }
+        }
+
         foreach (var seg in Segments)
         {
             seg.IsStreaming = false;
@@ -800,6 +893,106 @@ public sealed partial class ChatMessageViewModel : ObservableObject, IDisposable
         else
         {
             Content = targetModel.Content;
+        }
+
+        // Sinkronkan Steps ke model persisten agar riwayat langkah tetap tersimpan meski turn dibatalkan/error
+        if (targetModel.Steps.Count == 0)
+        {
+            var syncedSteps = Steps.Count > 0
+                ? Steps.Select(s => s.Model).ToList()
+                : Segments.Where(s => s.IsActivity).SelectMany(s => s.Steps.Select(st => st.Model)).ToList();
+            if (syncedSteps.Count > 0)
+            {
+                targetModel.Steps = syncedSteps;
+            }
+        }
+        else if (incompleteStepStatus is { } terminalStepStatus)
+        {
+            foreach (var st in targetModel.Steps)
+            {
+                if (st.Status == AgentStepStatus.Running)
+                {
+                    st.Status = terminalStepStatus;
+                }
+            }
+        }
+
+        // Sinkronkan FileDiffs dua arah agar diff parsial saat cancel/error tetap tersimpan untuk reload dan /rewind
+        if (FileDiffs.Count > 0)
+        {
+            var mergedDiffs = new List<FileDiffRecord>(targetModel.FileDiffs);
+            foreach (var diff in FileDiffs)
+            {
+                var normalized = (diff.RelativePath ?? string.Empty).Replace('\\', '/');
+                var exists = mergedDiffs.Any(d =>
+                    (d.RelativePath ?? string.Empty).Replace('\\', '/')
+                        .Equals(normalized, StringComparison.OrdinalIgnoreCase));
+                if (!exists)
+                {
+                    mergedDiffs.Add(diff);
+                }
+            }
+            targetModel.FileDiffs = mergedDiffs;
+        }
+
+        if (targetModel.FileDiffs.Count > 0)
+        {
+            foreach (var diff in targetModel.FileDiffs)
+            {
+                var normalized = (diff.RelativePath ?? string.Empty).Replace('\\', '/');
+                if (!FileDiffs.Any(d => (d.RelativePath ?? string.Empty).Replace('\\', '/')
+                        .Equals(normalized, StringComparison.OrdinalIgnoreCase)))
+                {
+                    UpsertFileDiff(diff);
+                }
+            }
+        }
+
+        // Sinkronkan ReasoningContent dan DurationSeconds ke model persisten
+        if (!string.IsNullOrWhiteSpace(ReasoningContent) && string.IsNullOrWhiteSpace(targetModel.ReasoningContent))
+        {
+            targetModel.ReasoningContent = ReasoningContent.Trim();
+        }
+        else if (!string.IsNullOrWhiteSpace(targetModel.ReasoningContent) && string.IsNullOrWhiteSpace(ReasoningContent))
+        {
+            ReasoningContent = targetModel.ReasoningContent;
+        }
+
+        if (DurationSeconds > 0 && targetModel.DurationSeconds <= 0)
+        {
+            targetModel.DurationSeconds = Math.Round(DurationSeconds, 1);
+        }
+        else if (targetModel.DurationSeconds > 0)
+        {
+            DurationSeconds = targetModel.DurationSeconds;
+        }
+
+        // Sinkronkan PlanSteps ke model persisten dan ubah langkah InProgress saat turn gagal/dibatalkan
+        if (PlanSteps.Count > 0)
+        {
+            if (incompleteStepStatus is { } terminalPlanStepStatus)
+            {
+                var nextPlanStatus = terminalPlanStepStatus == AgentStepStatus.Denied
+                    ? PlanStepStatus.Skipped
+                    : PlanStepStatus.Failed;
+                foreach (var p in PlanSteps)
+                {
+                    if (p.Status == PlanStepStatus.InProgress)
+                    {
+                        p.Model.Status = nextPlanStatus;
+                        p.Sync();
+                    }
+                }
+            }
+            targetModel.PlanSteps = PlanSteps.Select(p => new PlanStepItem
+            {
+                Title = p.Model.Title,
+                Status = p.Model.Status
+            }).ToList();
+        }
+        else if (targetModel.PlanSteps.Count > 0)
+        {
+            UpdatePlanSteps(targetModel.PlanSteps);
         }
 
         IsStreaming = false;
@@ -863,6 +1056,9 @@ public sealed partial class ChatMessageViewModel : ObservableObject, IDisposable
 
     public void RefreshComputed()
     {
+        OnPropertyChanged(nameof(HasPlanSteps));
+        OnPropertyChanged(nameof(ShowLivePlanFooter));
+        OnPropertyChanged(nameof(LivePlanFooterText));
         OnPropertyChanged(nameof(HasSteps));
         OnPropertyChanged(nameof(HasReasoning));
         OnPropertyChanged(nameof(HasDiffs));
@@ -888,6 +1084,126 @@ public sealed partial class ChatMessageViewModel : ObservableObject, IDisposable
             att.Dispose();
         }
     }
+}
+
+public sealed partial class PlanStepViewModel : ObservableObject
+{
+    private static readonly IBrush DoneBrush = SolidColorBrush.Parse("#9a9aa6");
+    private static readonly IBrush InProgressBrush = SolidColorBrush.Parse("#f3f4f6");
+    private static readonly IBrush PendingBrush = SolidColorBrush.Parse("#e5e7eb");
+    private static readonly IBrush FailedBrush = SolidColorBrush.Parse("#f87171");
+
+    public PlanStepItem Model { get; }
+
+    [ObservableProperty] private string _title = string.Empty;
+    [ObservableProperty] private PlanStepStatus _status;
+
+    public bool IsDone => Status == PlanStepStatus.Done;
+    public bool IsInProgress => Status == PlanStepStatus.InProgress;
+    public bool IsPending => Status == PlanStepStatus.Pending;
+    public bool IsFailed => Status == PlanStepStatus.Failed;
+    public bool IsSkipped => Status == PlanStepStatus.Skipped;
+
+    public FontWeight TitleWeight => Status == PlanStepStatus.InProgress ? FontWeight.SemiBold : FontWeight.Normal;
+    public IBrush TitleForegroundBrush => Status switch
+    {
+        PlanStepStatus.Done or PlanStepStatus.Skipped => DoneBrush,
+        PlanStepStatus.InProgress => InProgressBrush,
+        PlanStepStatus.Failed => FailedBrush,
+        _ => PendingBrush
+    };
+
+    public PlanStepViewModel(PlanStepItem model)
+    {
+        Model = model;
+        Sync();
+    }
+
+    public void Sync()
+    {
+        Title = Model.Title;
+        Status = Model.Status;
+        OnPropertyChanged(nameof(IsDone));
+        OnPropertyChanged(nameof(IsInProgress));
+        OnPropertyChanged(nameof(IsPending));
+        OnPropertyChanged(nameof(IsFailed));
+        OnPropertyChanged(nameof(IsSkipped));
+        OnPropertyChanged(nameof(TitleWeight));
+        OnPropertyChanged(nameof(TitleForegroundBrush));
+    }
+}
+
+public sealed partial class OpenedFileTabViewModel : ObservableObject
+{
+    private static readonly IBrush ActiveBg = SolidColorBrush.Parse("#181822");
+    private static readonly IBrush InactiveBg = Brushes.Transparent;
+    private static readonly IBrush ActiveBorder = SolidColorBrush.Parse("#2f2f3d");
+    private static readonly IBrush InactiveBorder = Brushes.Transparent;
+    private static readonly IBrush ActiveFg = SolidColorBrush.Parse("#f3f4f6");
+    private static readonly IBrush InactiveFg = SolidColorBrush.Parse("#9a9aa6");
+
+    public string FullPath { get; }
+    public string FileName { get; }
+    public string BreadcrumbText { get; }
+    public string BadgeGlyph { get; }
+    public IBrush BadgeColorBrush { get; }
+
+    [ObservableProperty] private string _content = string.Empty;
+    [ObservableProperty] private string _statusNote = string.Empty;
+    [ObservableProperty] private bool _isBinary;
+    [ObservableProperty] private int? _highlightStartLine;
+    [ObservableProperty] private int? _highlightEndLine;
+    [ObservableProperty] private int _scrollTriggerVersion;
+    [ObservableProperty] private bool _isActive;
+
+    public bool HasLineRangeBadge => HighlightStartLine is >= 1;
+    public string LineRangeBadge => HighlightStartLine is { } start && start >= 1
+        ? (HighlightEndLine is { } end && end > start ? $"L{start}–L{end}" : $"L{start}")
+        : string.Empty;
+
+    public IBrush TabBackgroundBrush => IsActive ? ActiveBg : InactiveBg;
+    public IBrush TabBorderBrush => IsActive ? ActiveBorder : InactiveBorder;
+    public IBrush TabForegroundBrush => IsActive ? ActiveFg : InactiveFg;
+
+    partial void OnHighlightStartLineChanged(int? value)
+    {
+        OnPropertyChanged(nameof(HasLineRangeBadge));
+        OnPropertyChanged(nameof(LineRangeBadge));
+    }
+
+    partial void OnHighlightEndLineChanged(int? value)
+    {
+        OnPropertyChanged(nameof(HasLineRangeBadge));
+        OnPropertyChanged(nameof(LineRangeBadge));
+    }
+
+    partial void OnIsActiveChanged(bool value)
+    {
+        OnPropertyChanged(nameof(TabBackgroundBrush));
+        OnPropertyChanged(nameof(TabBorderBrush));
+        OnPropertyChanged(nameof(TabForegroundBrush));
+    }
+
+    public OpenedFileTabViewModel(
+        string fullPath,
+        string breadcrumbText,
+        string badgeGlyph,
+        string badgeColorHex)
+    {
+        FullPath = fullPath;
+        FileName = Path.GetFileName(fullPath);
+        BreadcrumbText = breadcrumbText;
+        BadgeGlyph = badgeGlyph;
+        BadgeColorBrush = SolidColorBrush.Parse(badgeColorHex);
+    }
+}
+
+public sealed class NotificationSoundOptionViewModel(NotificationSoundDefinition definition)
+{
+    public NotificationSoundDefinition Definition { get; } = definition;
+    public string Id => Definition.Id;
+    public string DisplayName => Definition.DisplayName;
+    public string Subtitle => Definition.Subtitle;
 }
 
 public sealed partial class ConversationListItemViewModel : ObservableObject
@@ -941,11 +1257,16 @@ public sealed partial class ProjectGroupViewModel : ObservableObject
     public string Subtitle => Project.HostMode == HostMode.Ssh ? "SSH" : "This computer";
     public string DisplayHeader => Project.Name;
     public string ExpandChevronIcon => IsExpanded ? "chevron-down" : "chevron-right";
+    public string FolderIcon => IsExpanded ? "folder-open" : "folder";
     public IBrush PinIconBrush => SolidColorBrush.Parse(IsPinned ? "#60a5fa" : "#666672");
     public string PinTooltip => IsPinned ? "Unpin project" : "Pin project";
     public string PinMenuHeader => IsPinned ? "Unpin Project" : "Pin Project";
 
-    partial void OnIsExpandedChanged(bool value) => OnPropertyChanged(nameof(ExpandChevronIcon));
+    partial void OnIsExpandedChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ExpandChevronIcon));
+        OnPropertyChanged(nameof(FolderIcon));
+    }
 
     partial void OnIsPinnedChanged(bool value)
     {
@@ -1047,7 +1368,8 @@ public sealed partial class PendingApprovalViewModel : ObservableObject
     public string ToolName { get; set; } = string.Empty;
     public string ArgumentsPreview { get; set; } = string.Empty;
     public string RiskLabel { get; set; } = "File Write";
-    public TaskCompletionSource<KryonDesk.Core.Agent.ToolApprovalDecision> Tcs { get; } = new();
+    public TaskCompletionSource<KryonDesk.Core.Agent.ToolApprovalDecision> Tcs { get; } =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
 }
 
 public sealed partial class EffortOptionViewModel : ObservableObject
@@ -1413,5 +1735,15 @@ public sealed class AppFontOptionViewModel
         PreviewFontFamily = previewFontFamily;
     }
 
+    public override string ToString() => DisplayName;
+}
+
+public sealed class IconColorModeOptionViewModel(IconColorModeDefinition definition)
+{
+    public IconColorModeDefinition Definition { get; } = definition;
+    public IconColorMode Mode => Definition.Mode;
+    public string Id => Definition.Id;
+    public string DisplayName => Definition.DisplayName;
+    public string Subtitle => Definition.Subtitle;
     public override string ToString() => DisplayName;
 }

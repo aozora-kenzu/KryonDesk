@@ -69,6 +69,8 @@ public sealed class App : Application
                 Dispatcher.UIThread.Post(() => WindowsNotificationService.ForceBringToForeground(mainWindow)));
             mainVm.DesktopNotificationRequested = (title, body, kind, forceTest) =>
                 _notifications?.Notify(mainWindow, mainVm.CurrentSettings, title, body, kind, forceTest);
+            mainVm.PreviewNotificationSoundRequested = () =>
+                _notifications?.PreviewSound(mainVm.CurrentSettings);
 
             _scheduler = new AutomationSchedulerService(
                 () => mainVm.GetAutomationsSnapshot(),
@@ -98,8 +100,29 @@ public sealed class App : Application
             desktop.Exit += (_, _) =>
             {
                 _scheduler?.Dispose();
+
+                // Hentikan generasi aktif dan lepaskan langganan VM sebelum mem-dispose store & HttpClient
+                try
+                {
+                    mainVm.StopGenerationCommand.Execute(null);
+                }
+                catch (Exception ex)
+                {
+                    log.Error("App", $"Failed to stop active generation on exit: {ex.Message}");
+                }
+
+                try
+                {
+                    mainVm.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    log.Error("App", $"Failed to dispose MainWindowViewModel on exit: {ex.Message}");
+                }
+
                 _notifications?.Dispose();
                 terminal.Dispose();
+                mcp.Dispose();
                 sshPool.Dispose();
                 tools.Dispose();
                 store.Dispose();

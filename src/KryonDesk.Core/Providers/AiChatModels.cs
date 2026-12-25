@@ -40,6 +40,8 @@ public sealed class AiMessage
 {
     public string Role { get; set; } = "user"; // system | user | assistant | tool
     public string Content { get; set; } = string.Empty;
+    public string? ThinkingContent { get; set; }
+    public string? ThinkingSignature { get; set; }
     public List<AiImageContent> Images { get; set; } = [];
     public List<AiToolCall> ToolCalls { get; set; } = [];
     public AiToolResult? ToolResult { get; set; }
@@ -61,6 +63,7 @@ public enum AiStreamEventKind
 {
     TextDelta,
     ReasoningDelta,
+    ReasoningSignature,
     ToolCallCompleted,
     Usage,
     Error,
@@ -71,6 +74,7 @@ public sealed class AiStreamEvent
 {
     public AiStreamEventKind Kind { get; set; }
     public string Text { get; set; } = string.Empty;
+    public string? Signature { get; set; }
     public AiToolCall? ToolCall { get; set; }
     public TokenUsage? Usage { get; set; }
 }

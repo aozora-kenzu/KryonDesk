@@ -363,7 +363,7 @@ public sealed class AcpSubagentOutputFilter
                         break;
                     }
 
-                    if (match.Kind == TagMatchKind.StrayClosingSuppressed)
+                    if (match.Kind is TagMatchKind.StrayClosingSuppressed or TagMatchKind.SelfClosingSuppressed)
                     {
                         EmitRange(text, emittedUntil, idx, output);
                         _pending.Remove(0, match.EndIndex);
@@ -443,7 +443,8 @@ public sealed class AcpSubagentOutputFilter
         NotSuppressed,
         IncompletePrefix,
         OpeningSuppressed,
-        StrayClosingSuppressed
+        StrayClosingSuppressed,
+        SelfClosingSuppressed
     }
 
     private readonly record struct TagMatchResult(TagMatchKind Kind, string TagName, int EndIndex);
@@ -498,9 +499,9 @@ public sealed class AcpSubagentOutputFilter
             return new TagMatchResult(TagMatchKind.NotSuppressed, string.Empty, startIdx);
         }
 
-        // Setelah nama tag, hanya izinkan '>' atau spasi/atribut sebelum '>' (hindari false positive seperti <final_answer_foo>)
+        // Setelah nama tag, hanya izinkan '>', '/', atau spasi/atribut sebelum '>' (hindari false positive seperti <final_answer_foo>)
         var afterChar = text[nameEnd];
-        if (afterChar != '>' && !char.IsWhiteSpace(afterChar))
+        if (afterChar != '>' && !char.IsWhiteSpace(afterChar) && (isClosing || afterChar != '/'))
         {
             return new TagMatchResult(TagMatchKind.NotSuppressed, string.Empty, startIdx);
         }
@@ -512,6 +513,26 @@ public sealed class AcpSubagentOutputFilter
             return (text.Length - startIdx) < MaxOpeningTagLength
                 ? new TagMatchResult(TagMatchKind.IncompletePrefix, string.Empty, startIdx)
                 : new TagMatchResult(TagMatchKind.NotSuppressed, string.Empty, startIdx);
+        }
+
+        if (!isClosing)
+        {
+            // Deteksi tag self-closing seperti <final_answer/> atau <final_answer /> agar tidak menelan sisa stream
+            var prevIdx = closeBracket - 1;
+            while (prevIdx >= nameEnd && char.IsWhiteSpace(text[prevIdx]))
+            {
+                prevIdx--;
+            }
+
+            if (prevIdx >= nameEnd && text[prevIdx] == '/')
+            {
+                return new TagMatchResult(TagMatchKind.SelfClosingSuppressed, matchedTag, closeBracket + 1);
+            }
+
+            if (afterChar == '/')
+            {
+                return new TagMatchResult(TagMatchKind.NotSuppressed, string.Empty, startIdx);
+            }
         }
 
         return new TagMatchResult(

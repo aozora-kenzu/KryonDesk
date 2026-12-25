@@ -75,14 +75,17 @@ public sealed class ConnectorConfig
     public string LastStatus { get; set; } = "Not connected";
 
     // Nilai terenkripsi DPAPI (mis. "token", "client_id", "client_secret", "access_token", "refresh_token")
+    [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
     public Dictionary<string, string> EncryptedSecrets { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     // Pengaturan non-rahasia (mis. "account_id", "default_owner", "token_expires_utc", "redirect_port")
+    [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
     public Dictionary<string, string> Settings { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     // Kebijakan izin independen dari mode Composer (Request Review / Auto / Turbo)
     public ConnectorActionPermission ReadGroupDefault { get; set; } = ConnectorActionPermission.Allow;
     public ConnectorActionPermission WriteDeleteGroupDefault { get; set; } = ConnectorActionPermission.Ask;
+    [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
     public Dictionary<string, ConnectorActionPermission> ActionOverrides { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     [JsonIgnore]

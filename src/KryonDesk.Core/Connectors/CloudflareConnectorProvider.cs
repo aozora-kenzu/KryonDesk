@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using KryonDesk.Core.Models;
 using KryonDesk.Core.Security;
+using KryonDesk.Core.SystemServices;
 
 namespace KryonDesk.Core.Connectors;
 
@@ -211,14 +212,14 @@ public sealed class CloudflareConnectorProvider : IConnectorProvider
 
     private async Task<ConnectorExecutionResult> ListDnsRecordsAsync(string token, JsonObject args, CancellationToken ct)
     {
-        var zoneId = RequireString(args, "zone_id");
+        var zoneId = ConnectorPathValidator.ValidateAndEncodeSegment(RequireString(args, "zone_id"), "zone_id");
         var type = GetString(args, "type", "");
         var name = GetString(args, "name", "");
         var query = new List<string> { "per_page=100" };
         if (!string.IsNullOrWhiteSpace(type)) query.Add($"type={Uri.EscapeDataString(type)}");
         if (!string.IsNullOrWhiteSpace(name)) query.Add($"name={Uri.EscapeDataString(name)}");
 
-        var (ok, body, status) = await SendAsync(HttpMethod.Get, $"/zones/{Uri.EscapeDataString(zoneId)}/dns_records?{string.Join('&', query)}", token, null, ct);
+        var (ok, body, status) = await SendAsync(HttpMethod.Get, $"/zones/{zoneId}/dns_records?{string.Join('&', query)}", token, null, ct);
         if (!ok) return new ConnectorExecutionResult(true, $"HTTP {status}: {Truncate(body, 1200)}");
 
         var results = JsonNode.Parse(body)?["result"] as JsonArray;
@@ -250,8 +251,9 @@ public sealed class CloudflareConnectorProvider : IConnectorProvider
         {
             return new ConnectorExecutionResult(true, "account_id is required (pass it as an argument or configure default Account ID in Cloudflare Connector settings).");
         }
+        var encodedAccountId = ConnectorPathValidator.ValidateAndEncodeSegment(accountId, "account_id");
 
-        var (ok, body, status) = await SendAsync(HttpMethod.Get, $"/accounts/{Uri.EscapeDataString(accountId)}/{subPath}", token, null, ct);
+        var (ok, body, status) = await SendAsync(HttpMethod.Get, $"/accounts/{encodedAccountId}/{subPath}", token, null, ct);
         if (!ok) return new ConnectorExecutionResult(true, $"HTTP {status}: {Truncate(body, 1200)}");
 
         return new ConnectorExecutionResult(false, $"{label} (account {accountId}):\n{Truncate(body, 14000)}");
@@ -259,7 +261,7 @@ public sealed class CloudflareConnectorProvider : IConnectorProvider
 
     private async Task<ConnectorExecutionResult> CreateDnsRecordAsync(string token, JsonObject args, CancellationToken ct)
     {
-        var zoneId = RequireString(args, "zone_id");
+        var zoneId = ConnectorPathValidator.ValidateAndEncodeSegment(RequireString(args, "zone_id"), "zone_id");
         var payload = new JsonObject
         {
             ["type"] = RequireString(args, "type").ToUpperInvariant(),
@@ -268,13 +270,13 @@ public sealed class CloudflareConnectorProvider : IConnectorProvider
             ["ttl"] = GetInt(args, "ttl", 1),
             ["proxied"] = GetBool(args, "proxied", false)
         };
-        return await SendFormattedAsync(HttpMethod.Post, $"/zones/{Uri.EscapeDataString(zoneId)}/dns_records", token, payload, ct);
+        return await SendFormattedAsync(HttpMethod.Post, $"/zones/{zoneId}/dns_records", token, payload, ct);
     }
 
     private async Task<ConnectorExecutionResult> UpdateDnsRecordAsync(string token, JsonObject args, CancellationToken ct)
     {
-        var zoneId = RequireString(args, "zone_id");
-        var recordId = RequireString(args, "record_id");
+        var zoneId = ConnectorPathValidator.ValidateAndEncodeSegment(RequireString(args, "zone_id"), "zone_id");
+        var recordId = ConnectorPathValidator.ValidateAndEncodeSegment(RequireString(args, "record_id"), "record_id");
         var payload = new JsonObject
         {
             ["type"] = RequireString(args, "type").ToUpperInvariant(),
@@ -283,19 +285,19 @@ public sealed class CloudflareConnectorProvider : IConnectorProvider
             ["ttl"] = GetInt(args, "ttl", 1),
             ["proxied"] = GetBool(args, "proxied", false)
         };
-        return await SendFormattedAsync(HttpMethod.Put, $"/zones/{Uri.EscapeDataString(zoneId)}/dns_records/{Uri.EscapeDataString(recordId)}", token, payload, ct);
+        return await SendFormattedAsync(HttpMethod.Put, $"/zones/{zoneId}/dns_records/{recordId}", token, payload, ct);
     }
 
     private async Task<ConnectorExecutionResult> DeleteDnsRecordAsync(string token, JsonObject args, CancellationToken ct)
     {
-        var zoneId = RequireString(args, "zone_id");
-        var recordId = RequireString(args, "record_id");
-        return await SendFormattedAsync(HttpMethod.Delete, $"/zones/{Uri.EscapeDataString(zoneId)}/dns_records/{Uri.EscapeDataString(recordId)}", token, null, ct);
+        var zoneId = ConnectorPathValidator.ValidateAndEncodeSegment(RequireString(args, "zone_id"), "zone_id");
+        var recordId = ConnectorPathValidator.ValidateAndEncodeSegment(RequireString(args, "record_id"), "record_id");
+        return await SendFormattedAsync(HttpMethod.Delete, $"/zones/{zoneId}/dns_records/{recordId}", token, null, ct);
     }
 
     private async Task<ConnectorExecutionResult> PurgeZoneCacheAsync(string token, JsonObject args, CancellationToken ct)
     {
-        var zoneId = RequireString(args, "zone_id");
+        var zoneId = ConnectorPathValidator.ValidateAndEncodeSegment(RequireString(args, "zone_id"), "zone_id");
         var payload = new JsonObject();
         if (args["files"] is JsonArray files && files.Count > 0)
         {
@@ -306,7 +308,7 @@ public sealed class CloudflareConnectorProvider : IConnectorProvider
             payload["purge_everything"] = GetBool(args, "purge_everything", true);
         }
 
-        return await SendFormattedAsync(HttpMethod.Post, $"/zones/{Uri.EscapeDataString(zoneId)}/purge_cache", token, payload, ct);
+        return await SendFormattedAsync(HttpMethod.Post, $"/zones/{zoneId}/purge_cache", token, payload, ct);
     }
 
     private async Task<ConnectorExecutionResult> DeleteWorkerScriptAsync(ConnectorConfig config, string token, JsonObject args, CancellationToken ct)
@@ -316,8 +318,9 @@ public sealed class CloudflareConnectorProvider : IConnectorProvider
         {
             return new ConnectorExecutionResult(true, "account_id is required.");
         }
-        var scriptName = RequireString(args, "script_name");
-        return await SendFormattedAsync(HttpMethod.Delete, $"/accounts/{Uri.EscapeDataString(accountId)}/workers/scripts/{Uri.EscapeDataString(scriptName)}", token, null, ct);
+        var encodedAccountId = ConnectorPathValidator.ValidateAndEncodeSegment(accountId, "account_id");
+        var scriptName = ConnectorPathValidator.ValidateAndEncodeSegment(RequireString(args, "script_name"), "script_name");
+        return await SendFormattedAsync(HttpMethod.Delete, $"/accounts/{encodedAccountId}/workers/scripts/{scriptName}", token, null, ct);
     }
 
     private async Task<ConnectorExecutionResult> SendFormattedAsync(HttpMethod method, string relativePath, string token, JsonObject? payload, CancellationToken ct)
@@ -338,7 +341,7 @@ public sealed class CloudflareConnectorProvider : IConnectorProvider
         using var req = new HttpRequestMessage(method, ApiBase + relativePath);
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        req.Headers.UserAgent.ParseAdd("KryonDesk/2.0");
+        req.Headers.UserAgent.ParseAdd($"KryonDesk/{GitHubUpdateService.CurrentVersion}");
 
         if (payload is not null)
         {

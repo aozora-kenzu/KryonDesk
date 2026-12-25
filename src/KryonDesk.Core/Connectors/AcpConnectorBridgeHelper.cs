@@ -13,9 +13,14 @@ public static class AcpConnectorBridgeHelper
     public static bool HasActiveConnectors(IEnumerable<ConnectorConfig>? connectors)
         => connectors is not null && connectors.Any(c => c.IsInstalled && c.Enabled && c.IsConnected);
 
+    public static bool HasActiveBridgeTools(
+        IEnumerable<ConnectorConfig>? connectors,
+        IEnumerable<McpPluginConfig>? plugins)
+        => HasActiveConnectors(connectors) || (plugins is not null && plugins.Any(p => p.Enabled));
+
     public static ConnectorApprovalPipeServer? CreateTurnApprovalPipe(AgentRunContext ctx)
     {
-        if (ctx.WorkspaceMode == WorkspaceMode.ChatOnly || !HasActiveConnectors(ctx.EnabledConnectors))
+        if (ctx.WorkspaceMode == WorkspaceMode.ChatOnly || !HasActiveBridgeTools(ctx.EnabledConnectors, ctx.EnabledPlugins))
         {
             return null;
         }
@@ -30,9 +35,15 @@ public static class AcpConnectorBridgeHelper
             var preview = string.IsNullOrWhiteSpace(req.ArgumentsJson) ? "{}" : req.ArgumentsJson;
             if (preview.Length > 500) preview = preview[..500] + "...";
 
+            var isCustomMcp = !string.IsNullOrWhiteSpace(req.ConnectorId)
+                              && req.ConnectorId.StartsWith("mcp:", StringComparison.OrdinalIgnoreCase);
+            var toolTitle = isCustomMcp
+                ? $"MCP {req.ConnectorName}: {req.ActionName}"
+                : $"Connector {req.ConnectorName}: {req.ActionTitle} ({req.ActionName})";
+
             var decision = await ctx.OnApprovalRequested(new ToolApprovalRequest
             {
-                ToolName = $"Connector {req.ConnectorName}: {req.ActionTitle} ({req.ActionName})",
+                ToolName = toolTitle,
                 ArgumentsPreview = preview,
                 RiskLevel = ToolRiskLevel.ShellSensitive
             }, ct).ConfigureAwait(false);
@@ -41,7 +52,10 @@ public static class AcpConnectorBridgeHelper
         });
     }
 
-    public static JsonObject? BuildBridgeMcpServerEntry(string approvalPipeName, string? executablePathOverride = null)
+    public static JsonObject? BuildBridgeMcpServerEntry(
+        string approvalPipeName,
+        string? executablePathOverride = null,
+        string? approvalAuthToken = null)
     {
         if (string.IsNullOrWhiteSpace(approvalPipeName))
         {
@@ -60,12 +74,23 @@ public static class AcpConnectorBridgeHelper
         argsArr.Add("--approval-pipe");
         argsArr.Add(approvalPipeName);
 
+        // Teruskan token rahasia approval pipe lewat environment variable, bukan argumen CLI
+        var envArr = new JsonArray();
+        if (!string.IsNullOrWhiteSpace(approvalAuthToken))
+        {
+            envArr.Add(new JsonObject
+            {
+                ["name"] = ConnectorApprovalPipeServer.AuthTokenEnvVar,
+                ["value"] = approvalAuthToken
+            });
+        }
+
         return new JsonObject
         {
             ["name"] = BridgeServerName,
             ["command"] = command,
             ["args"] = argsArr,
-            ["env"] = new JsonArray()
+            ["env"] = envArr
         };
     }
 

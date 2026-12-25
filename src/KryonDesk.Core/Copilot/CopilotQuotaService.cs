@@ -284,6 +284,12 @@ public sealed partial class CopilotQuotaService
             usedPct = Math.Round(Math.Clamp(((entitlement.Value - remaining.Value) / entitlement.Value) * 100.0, 0, 100), 1);
             return true;
         }
+        if (entitlement is > 0 && creditsUsed is >= 0)
+        {
+            // Fallback perhitungan persentase jika respons API hanya menyertakan entitlement + credits_used
+            usedPct = Math.Round(Math.Clamp((creditsUsed.Value / entitlement.Value) * 100.0, 0, 100), 1);
+            return true;
+        }
         if (TryGetDouble(snap, "percent_remaining", out var pctRem))
         {
             usedPct = Math.Round(Math.Clamp(100.0 - pctRem, 0, 100), 1);

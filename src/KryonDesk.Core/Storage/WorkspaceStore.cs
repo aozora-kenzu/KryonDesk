@@ -12,16 +12,38 @@ public sealed class WorkspaceStore : IDisposable
     private readonly PortablePaths _paths;
     private readonly SecretRedactor _redactor;
     private readonly ConversationSearchIndex _searchIndex;
+    private readonly Lock _secretsSyncLock = new();
 
     public PortablePaths Paths => _paths;
     public ConversationSearchIndex SearchIndex => _searchIndex;
+    internal SecretRedactor Redactor => _redactor;
 
-    public WorkspaceStore(PortablePaths paths, SecretRedactor redactor)
+    public WorkspaceStore(PortablePaths paths, SecretRedactor redactor, Action<string, Exception>? onSearchIndexError = null)
     {
         _paths = paths;
         _redactor = redactor;
         _paths.EnsureDirectories();
-        _searchIndex = new ConversationSearchIndex(_paths.SearchIndexFile);
+        _searchIndex = new ConversationSearchIndex(
+            _paths.SearchIndexFile,
+            onSearchIndexError ?? LogSearchIndexErrorFallback);
+    }
+
+    private void LogSearchIndexErrorFallback(string message, Exception ex)
+    {
+        try
+        {
+            Directory.CreateDirectory(_paths.LogsDirectory);
+            var safeMsg = _redactor.Redact($"{message} | {ex.GetType().Name}: {ex.Message}");
+            var line = $"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff}] [ERROR] [SearchIndex] {safeMsg}{Environment.NewLine}";
+            var path = _paths.GetDailyLogFile(DateTimeOffset.Now);
+            using var fs = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
+            using var writer = new StreamWriter(fs, new System.Text.UTF8Encoding(false));
+            writer.Write(line);
+        }
+        catch
+        {
+            // Jangan ganggu alur penyimpanan bila penulisan log error gagal
+        }
     }
 
     public AppSettings LoadSettings()
@@ -127,8 +149,11 @@ public sealed class WorkspaceStore : IDisposable
 
     public void SaveProviders(List<ProviderConfig> providers)
     {
-        RegisterAllSecrets(providers, null);
-        JsonFileStore.SaveAtomic(_paths.ProvidersFile, providers);
+        lock (_secretsSyncLock)
+        {
+            JsonFileStore.SaveAtomic(_paths.ProvidersFile, providers);
+            RegisterAllSecretsLocked(providers, null, null);
+        }
     }
 
     public CliAccountsStoreData LoadAccounts(List<ProviderConfig>? existingProviders = null)
@@ -200,8 +225,11 @@ public sealed class WorkspaceStore : IDisposable
 
     public void SaveAccounts(CliAccountsStoreData accounts)
     {
-        RegisterAllSecrets(null, accounts);
-        JsonFileStore.SaveAtomic(_paths.AccountsFile, accounts);
+        lock (_secretsSyncLock)
+        {
+            JsonFileStore.SaveAtomic(_paths.AccountsFile, accounts);
+            RegisterAllSecretsLocked(null, accounts, null);
+        }
     }
 
     public List<ProjectItem> LoadProjects()
@@ -223,10 +251,66 @@ public sealed class WorkspaceStore : IDisposable
         => JsonFileStore.SaveAtomic(_paths.AutomationsFile, tasks);
 
     public List<McpPluginConfig> LoadPlugins()
-        => JsonFileStore.LoadOrDefault(_paths.PluginsFile, () => new List<McpPluginConfig>());
+    {
+        var plugins = JsonFileStore.LoadOrDefault(_paths.PluginsFile, () => new List<McpPluginConfig>());
+        // Daftarkan secret dari nilai mentah disk sebelum didekripsi (mendukung nilai terenkripsi DPAPI maupun legacy plaintext)
+        RegisterAllSecrets(null, null, null, plugins);
+
+        foreach (var plugin in plugins)
+        {
+            if (plugin.EnvironmentVariables.Count == 0)
+            {
+                continue;
+            }
+
+            var decrypted = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (key, value) in plugin.EnvironmentVariables)
+            {
+                decrypted[key] = string.IsNullOrEmpty(value) ? string.Empty : DpapiSecretStore.Decrypt(value);
+            }
+            plugin.EnvironmentVariables = decrypted;
+        }
+
+        return plugins;
+    }
 
     public void SavePlugins(List<McpPluginConfig> plugins)
-        => JsonFileStore.SaveAtomic(_paths.PluginsFile, plugins);
+    {
+        // Enkripsi nilai EnvironmentVariables pada salinan objek agar instance caller tetap memegang nilai terdekripsi
+        var snapshot = plugins.Select(ClonePluginWithEncryptedEnv).ToList();
+        lock (_secretsSyncLock)
+        {
+            JsonFileStore.SaveAtomic(_paths.PluginsFile, snapshot);
+            RegisterAllSecretsLocked(null, null, null, snapshot);
+        }
+    }
+
+    private static McpPluginConfig ClonePluginWithEncryptedEnv(McpPluginConfig source)
+    {
+        var encryptedEnv = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, value) in source.EnvironmentVariables)
+        {
+            encryptedEnv[key] = string.IsNullOrEmpty(value) ? string.Empty : DpapiSecretStore.Encrypt(value);
+        }
+
+        return new McpPluginConfig
+        {
+            Id = source.Id,
+            Name = source.Name,
+            Description = source.Description,
+            Transport = source.Transport,
+            Command = source.Command,
+            Arguments = source.Arguments,
+            EndpointUrl = source.EndpointUrl,
+            EnvironmentVariables = encryptedEnv,
+            Enabled = source.Enabled,
+            DiscoveredTools = source.DiscoveredTools,
+            LastStatus = source.LastStatus,
+            ReadGroupDefault = source.ReadGroupDefault,
+            WriteDeleteGroupDefault = source.WriteDeleteGroupDefault,
+            ActionOverrides = new Dictionary<string, ConnectorActionPermission>(source.ActionOverrides, StringComparer.OrdinalIgnoreCase)
+        };
+    }
 
     public List<ConnectorConfig> LoadConnectors()
     {
@@ -237,8 +321,11 @@ public sealed class WorkspaceStore : IDisposable
 
     public void SaveConnectors(List<ConnectorConfig> connectors)
     {
-        RegisterAllSecrets(null, null, connectors);
-        JsonFileStore.SaveAtomic(_paths.ConnectorsFile, connectors);
+        lock (_secretsSyncLock)
+        {
+            JsonFileStore.SaveAtomic(_paths.ConnectorsFile, connectors);
+            RegisterAllSecretsLocked(null, null, connectors);
+        }
     }
 
     public UsageSummary LoadUsage()
@@ -295,7 +382,20 @@ public sealed class WorkspaceStore : IDisposable
     private void RegisterAllSecrets(
         IEnumerable<ProviderConfig>? providers,
         CliAccountsStoreData? accounts,
-        IEnumerable<ConnectorConfig>? connectors = null)
+        IEnumerable<ConnectorConfig>? connectors = null,
+        IEnumerable<McpPluginConfig>? plugins = null)
+    {
+        lock (_secretsSyncLock)
+        {
+            RegisterAllSecretsLocked(providers, accounts, connectors, plugins);
+        }
+    }
+
+    private void RegisterAllSecretsLocked(
+        IEnumerable<ProviderConfig>? providers,
+        CliAccountsStoreData? accounts,
+        IEnumerable<ConnectorConfig>? connectors,
+        IEnumerable<McpPluginConfig>? plugins = null)
     {
         var effectiveProviders = providers ?? (File.Exists(_paths.ProvidersFile)
             ? JsonFileStore.LoadOrDefault(_paths.ProvidersFile, () => new List<ProviderConfig>())
@@ -306,14 +406,20 @@ public sealed class WorkspaceStore : IDisposable
         var effectiveConnectors = connectors ?? (File.Exists(_paths.ConnectorsFile)
             ? JsonFileStore.LoadOrDefault(_paths.ConnectorsFile, () => new List<ConnectorConfig>())
             : []);
+        var effectivePlugins = plugins ?? (File.Exists(_paths.PluginsFile)
+            ? JsonFileStore.LoadOrDefault(_paths.PluginsFile, () => new List<McpPluginConfig>())
+            : []);
 
-        _redactor.ClearRegistered();
+        var collected = new List<string>();
         foreach (var p in effectiveProviders)
         {
             if (p.HasApiKey)
             {
                 var plain = DpapiSecretStore.Decrypt(p.EncryptedApiKey);
-                _redactor.RegisterSecret(plain);
+                if (!string.IsNullOrWhiteSpace(plain))
+                {
+                    collected.Add(plain);
+                }
             }
         }
         foreach (var acc in effectiveAccounts.CopilotAccounts)
@@ -321,7 +427,10 @@ public sealed class WorkspaceStore : IDisposable
             if (acc.HasPat)
             {
                 var plain = DpapiSecretStore.Decrypt(acc.EncryptedPat);
-                _redactor.RegisterSecret(plain);
+                if (!string.IsNullOrWhiteSpace(plain))
+                {
+                    collected.Add(plain);
+                }
             }
         }
         foreach (var conn in effectiveConnectors)
@@ -331,10 +440,30 @@ public sealed class WorkspaceStore : IDisposable
                 if (!string.IsNullOrWhiteSpace(encrypted))
                 {
                     var plain = DpapiSecretStore.Decrypt(encrypted);
-                    _redactor.RegisterSecret(plain);
+                    if (!string.IsNullOrWhiteSpace(plain))
+                    {
+                        collected.Add(plain);
+                    }
                 }
             }
         }
+        foreach (var plugin in effectivePlugins)
+        {
+            foreach (var envVal in plugin.EnvironmentVariables.Values)
+            {
+                if (!string.IsNullOrWhiteSpace(envVal))
+                {
+                    var plain = DpapiSecretStore.Decrypt(envVal);
+                    if (!string.IsNullOrWhiteSpace(plain))
+                    {
+                        collected.Add(plain);
+                    }
+                }
+            }
+        }
+
+        // Ganti seluruh secret secara atomik agar tidak ada jeda log tanpa redaksi
+        _redactor.ReplaceRegistered(collected);
     }
 
     public static ProviderConfig CreateDefaultAntigravityProvider() => new()

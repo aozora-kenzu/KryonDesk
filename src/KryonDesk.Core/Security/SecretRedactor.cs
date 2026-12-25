@@ -1,8 +1,9 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace KryonDesk.Core.Security;
 
-// Redaksi otomatis API key, GitHub PAT, dan secret yang terdaftar sebelum ditulis ke log
+// Redaksi otomatis API key, GitHub PAT, token OAuth, JWT, dan secret yang terdaftar sebelum ditulis ke log
 public sealed partial class SecretRedactor
 {
     public const string Replacement = "[REDACTED]";
@@ -16,7 +17,12 @@ public sealed partial class SecretRedactor
         GitHubClassicRegex(),
         GitHubFineGrainedRegex(),
         GeminiKeyRegex(),
-        BearerHeaderRegex()
+        GoogleOAuthTokenRegex(),
+        JwtRegex(),
+        BearerHeaderRegex(),
+        ApiKeyHeaderRegex(),
+        BareBearerRegex(),
+        SecretParamRegex()
     ];
 
     public void RegisterSecret(string? secret)
@@ -28,7 +34,29 @@ public sealed partial class SecretRedactor
 
         lock (_lock)
         {
-            _registeredSecrets.Add(secret.Trim());
+            AddSecretVariants(_registeredSecrets, secret);
+        }
+    }
+
+    // Ganti seluruh daftar secret terdaftar secara atomik dalam satu lock tanpa celah TOCTOU
+    public void ReplaceRegistered(IEnumerable<string> secrets)
+    {
+        var next = new HashSet<string>(StringComparer.Ordinal);
+        if (secrets is not null)
+        {
+            foreach (var secret in secrets)
+            {
+                AddSecretVariants(next, secret);
+            }
+        }
+
+        lock (_lock)
+        {
+            _registeredSecrets.Clear();
+            foreach (var item in next)
+            {
+                _registeredSecrets.Add(item);
+            }
         }
     }
 
@@ -65,17 +93,51 @@ public sealed partial class SecretRedactor
 
         foreach (var regex in SecretPatterns)
         {
-            result = regex.Replace(result, match =>
+            result = regex.Replace(result, static match =>
             {
-                if (match.Groups.Count > 1 && match.Groups["secret"].Success)
+                var secretGroup = match.Groups["secret"];
+                if (secretGroup.Success)
                 {
-                    return match.Value.Replace(match.Groups["secret"].Value, Replacement, StringComparison.Ordinal);
+                    var relIndex = secretGroup.Index - match.Index;
+                    return string.Concat(
+                        match.Value.AsSpan(0, relIndex),
+                        Replacement,
+                        match.Value.AsSpan(relIndex + secretGroup.Length));
                 }
                 return Replacement;
             });
         }
 
         return result;
+    }
+
+    private static void AddSecretVariants(HashSet<string> target, string? secret)
+    {
+        if (string.IsNullOrWhiteSpace(secret))
+        {
+            return;
+        }
+
+        var trimmed = secret.Trim();
+        if (trimmed.Length < 8)
+        {
+            return;
+        }
+
+        target.Add(trimmed);
+
+        // Daftarkan juga varian URL-encoded dan JSON-escaped agar secret di query string atau payload JSON ikut teredaksi
+        var urlEncoded = Uri.EscapeDataString(trimmed);
+        if (urlEncoded.Length >= 8 && !string.Equals(urlEncoded, trimmed, StringComparison.Ordinal))
+        {
+            target.Add(urlEncoded);
+        }
+
+        var jsonEncoded = JsonEncodedText.Encode(trimmed).ToString();
+        if (jsonEncoded.Length >= 8 && !string.Equals(jsonEncoded, trimmed, StringComparison.Ordinal))
+        {
+            target.Add(jsonEncoded);
+        }
     }
 
     [GeneratedRegex(@"\bsk-(?:ant-|proj-)?[A-Za-z0-9\-_]{16,}\b")]
@@ -93,6 +155,21 @@ public sealed partial class SecretRedactor
     [GeneratedRegex(@"\bAIza[0-9A-Za-z\-_]{25,}\b")]
     private static partial Regex GeminiKeyRegex();
 
-    [GeneratedRegex(@"(?i)(Authorization\s*:\s*Bearer\s+)(?<secret>[^\s""',;}]{12,})")]
+    [GeneratedRegex(@"(?<![A-Za-z0-9\-_])ya29\.[A-Za-z0-9\-_.]{20,}")]
+    private static partial Regex GoogleOAuthTokenRegex();
+
+    [GeneratedRegex(@"(?<![A-Za-z0-9\-_])eyJ[A-Za-z0-9\-_]{10,}\.eyJ[A-Za-z0-9\-_]{10,}\.[A-Za-z0-9\-_]{10,}")]
+    private static partial Regex JwtRegex();
+
+    [GeneratedRegex(@"(?i)(Authorization\s*:\s*Bearer\s+)(?<secret>[^\s""',;}\[\]\r\n]{12,})")]
     private static partial Regex BearerHeaderRegex();
+
+    [GeneratedRegex(@"(?i)((?:x-api-key|x-goog-api-key)\s*[:=]\s*[""']?)(?<secret>[^\s""',;}\[\]\r\n]{8,})")]
+    private static partial Regex ApiKeyHeaderRegex();
+
+    [GeneratedRegex(@"(?i)(\bBearer\s+)(?<secret>[^\s""',;}\[\]\r\n]{12,})")]
+    private static partial Regex BareBearerRegex();
+
+    [GeneratedRegex(@"(?i)([""']?(?:access_token|refresh_token|client_secret|api_key)[""']?\s*[:=]\s*[""']?)(?<secret>[^\s""'&,;}\[\]\r\n]{8,})")]
+    private static partial Regex SecretParamRegex();
 }

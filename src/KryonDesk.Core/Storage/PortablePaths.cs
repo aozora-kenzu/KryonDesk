@@ -13,6 +13,7 @@ public sealed class PortablePaths
     public string AccountsDirectory { get; }
     public string AgyAccountsDirectory { get; }
     public string AttachmentsDirectory { get; }
+    public string SoundsDirectory { get; }
     public string PortableCopilotExecutablePath => Path.Combine(BinDirectory, "copilot.exe");
     public string PortableAgyExecutablePath => Path.Combine(BinDirectory, "agy.exe");
 
@@ -46,6 +47,7 @@ public sealed class PortablePaths
         AccountsDirectory = Path.Combine(DataDirectory, "accounts");
         AgyAccountsDirectory = Path.Combine(AccountsDirectory, "agy");
         AttachmentsDirectory = Path.Combine(DataDirectory, "attachments");
+        SoundsDirectory = Path.Combine(DataDirectory, "sounds");
     }
 
     public void EnsureDirectories()
@@ -59,15 +61,28 @@ public sealed class PortablePaths
         Directory.CreateDirectory(AccountsDirectory);
         Directory.CreateDirectory(AgyAccountsDirectory);
         Directory.CreateDirectory(AttachmentsDirectory);
+        Directory.CreateDirectory(SoundsDirectory);
         Directory.CreateDirectory(SkillsDirectory);
         Directory.CreateDirectory(MemoryDirectory);
     }
 
+    private static readonly HashSet<string> WindowsReservedDeviceNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    };
+
     public string GetAgyAccountHomeDirectory(string? accountId)
     {
-        var safe = SanitizeFileName(string.IsNullOrWhiteSpace(accountId) ? "default" : accountId.Trim());
-        if (string.IsNullOrWhiteSpace(safe)) safe = "default";
-        return Path.Combine(AgyAccountsDirectory, safe);
+        var raw = string.IsNullOrWhiteSpace(accountId) ? "default" : accountId.Trim();
+        var safe = SanitizeFileName(raw);
+        if (string.IsNullOrWhiteSpace(safe))
+        {
+            throw new ArgumentException($"Invalid account ID '{accountId}'.", nameof(accountId));
+        }
+
+        return CombineContained(AgyAccountsDirectory, safe, nameof(accountId));
     }
 
     public string GetAgyAccountGeminiDirectory(string? accountId)
@@ -75,16 +90,60 @@ public sealed class PortablePaths
 
     public string GetConversationFile(string conversationId)
     {
-        var safe = SanitizeFileName(conversationId);
-        return Path.Combine(ConversationsDirectory, $"{safe}.json");
+        if (string.IsNullOrWhiteSpace(conversationId))
+        {
+            throw new ArgumentException("Conversation ID cannot be empty.", nameof(conversationId));
+        }
+
+        var safe = SanitizeFileName(conversationId.Trim());
+        if (string.IsNullOrWhiteSpace(safe))
+        {
+            throw new ArgumentException($"Invalid conversation ID '{conversationId}'.", nameof(conversationId));
+        }
+
+        return CombineContained(ConversationsDirectory, $"{safe}.json", nameof(conversationId));
     }
 
     public string GetDailyLogFile(DateTimeOffset date)
         => Path.Combine(LogsDirectory, $"kryondesk-{date:yyyyMMdd}.log");
 
-    private static string SanitizeFileName(string raw)
+    private static string CombineContained(string baseDirectory, string childName, string paramName)
     {
+        var fullBase = Path.GetFullPath(baseDirectory);
+        var basePrefix = fullBase.EndsWith(Path.DirectorySeparatorChar)
+            ? fullBase
+            : fullBase + Path.DirectorySeparatorChar;
+        var candidate = Path.GetFullPath(Path.Combine(fullBase, childName));
+        if (!candidate.StartsWith(basePrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException($"Resolved path escapes '{fullBase}'.", paramName);
+        }
+
+        return candidate;
+    }
+
+    private static string SanitizeFileName(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return string.Empty;
+        }
+
         var invalid = Path.GetInvalidFileNameChars();
-        return new string(raw.Where(c => !invalid.Contains(c)).ToArray());
+        var cleaned = new string(raw.Where(c => !invalid.Contains(c) && c != '/' && c != '\\').ToArray()).Trim();
+        cleaned = cleaned.TrimEnd('.');
+        if (string.IsNullOrWhiteSpace(cleaned) || cleaned is "." or "..")
+        {
+            return string.Empty;
+        }
+
+        var dotIdx = cleaned.IndexOf('.');
+        var stem = (dotIdx >= 0 ? cleaned[..dotIdx] : cleaned).Trim();
+        if (WindowsReservedDeviceNames.Contains(stem))
+        {
+            return string.Empty;
+        }
+
+        return cleaned;
     }
 }

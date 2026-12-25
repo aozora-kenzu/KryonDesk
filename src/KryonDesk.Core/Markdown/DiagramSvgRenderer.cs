@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Xml;
 using System.Xml.Linq;
 
 namespace KryonDesk.Core.Markdown;
@@ -49,6 +50,51 @@ public static partial class DiagramSvgRenderer
         return TrySanitizeRawSvg(code, out svgMarkup, out error);
     }
 
+    private const string SvgNamespace = "http://www.w3.org/2000/svg";
+    private const string XlinkNamespace = "http://www.w3.org/1999/xlink";
+    private const string XmlNamespace = "http://www.w3.org/XML/1998/namespace";
+
+    // Allowlist ketat elemen SVG geometris, teks, gradien, filter, dan struktur yang aman
+    private static readonly HashSet<string> AllowedSvgElements = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "svg", "g", "defs", "symbol", "use", "title", "desc",
+        "path", "rect", "circle", "ellipse", "line", "polyline", "polygon",
+        "text", "tspan",
+        "linearGradient", "radialGradient", "stop",
+        "clipPath", "mask", "marker", "pattern",
+        "filter", "feGaussianBlur", "feDropShadow", "feOffset", "feBlend", "feColorMatrix", "feMerge", "feMergeNode"
+    };
+
+    // Allowlist ketat atribut SVG yang aman (nilai href/url/style divalidasi terpisah)
+    private static readonly HashSet<string> AllowedSvgAttributes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "id", "class", "viewBox", "preserveAspectRatio", "version",
+        "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry",
+        "dx", "dy", "fx", "fy", "fr",
+        "width", "height", "d", "points", "pathLength",
+        "transform", "transform-origin",
+        "fill", "fill-opacity", "fill-rule",
+        "stroke", "stroke-width", "stroke-opacity", "stroke-linecap", "stroke-linejoin",
+        "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset",
+        "opacity", "color", "visibility", "display", "overflow", "paint-order",
+        "shape-rendering", "text-rendering", "vector-effect",
+        "font-family", "font-size", "font-weight", "font-style", "font-variant",
+        "text-anchor", "dominant-baseline", "alignment-baseline", "baseline-shift",
+        "letter-spacing", "word-spacing", "text-decoration", "space",
+        "offset", "stop-color", "stop-opacity",
+        "gradientUnits", "gradientTransform", "spreadMethod",
+        "clip-path", "clip-rule", "clipPathUnits",
+        "mask", "maskUnits", "maskContentUnits",
+        "marker-start", "marker-mid", "marker-end",
+        "markerWidth", "markerHeight", "markerUnits", "refX", "refY", "orient",
+        "patternUnits", "patternContentUnits", "patternTransform",
+        "filter", "filterUnits", "primitiveUnits",
+        "in", "in2", "result", "stdDeviation", "mode", "type", "values",
+        "flood-color", "flood-opacity", "edgeMode",
+        "href", "style",
+        "role", "aria-label", "aria-hidden", "aria-labelledby", "aria-describedby"
+    };
+
     public static bool TrySanitizeRawSvg(string rawSvg, out string sanitizedSvg, out string? error)
     {
         sanitizedSvg = string.Empty;
@@ -64,27 +110,140 @@ public static partial class DiagramSvgRenderer
                 return false;
             }
 
+            // Tolak dokumen yang mengandung processing instruction berbahaya (mis. <?xml-stylesheet?>) sebelum <svg>
+            var prefix = trimmed[..svgStart];
+            if (prefix.Contains("<?xml-stylesheet", StringComparison.OrdinalIgnoreCase))
+            {
+                error = "Processing instruction xml-stylesheet is not allowed in SVG.";
+                return false;
+            }
+
             var xmlPayload = trimmed[svgStart..];
-            var doc = XDocument.Parse(xmlPayload, LoadOptions.None);
+            var readerSettings = new XmlReaderSettings
+            {
+                DtdProcessing = DtdProcessing.Prohibit,
+                XmlResolver = null,
+                MaxCharactersFromEntities = 1024,
+                MaxCharactersInDocument = 2_000_000
+            };
+
+            XDocument doc;
+            using (var sr = new StringReader(xmlPayload))
+            using (var xmlReader = XmlReader.Create(sr, readerSettings))
+            {
+                doc = XDocument.Load(xmlReader, LoadOptions.None);
+            }
+
             if (doc.Root is null || !doc.Root.Name.LocalName.Equals("svg", StringComparison.OrdinalIgnoreCase))
             {
                 error = "Invalid SVG root element.";
                 return false;
             }
 
-            // Hapus elemen berbahaya seperti <script> dan atribut event handler on*
-            foreach (var script in doc.Descendants().Where(e =>
-                         e.Name.LocalName.Equals("script", StringComparison.OrdinalIgnoreCase) ||
-                         e.Name.LocalName.Equals("foreignObject", StringComparison.OrdinalIgnoreCase)).ToList())
+            var rootNs = doc.Root.Name.NamespaceName;
+            if (!string.IsNullOrEmpty(rootNs) && !rootNs.Equals(SvgNamespace, StringComparison.Ordinal))
             {
-                script.Remove();
+                error = "Invalid SVG root namespace.";
+                return false;
             }
 
-            foreach (var el in doc.Descendants())
+            // Hapus seluruh XProcessingInstruction, XDocumentType, dan XComment di seluruh dokumen
+            foreach (var node in doc.DescendantNodes().Where(n => n is XProcessingInstruction or XDocumentType or XComment).ToList())
             {
-                foreach (var attr in el.Attributes().Where(a => a.Name.LocalName.StartsWith("on", StringComparison.OrdinalIgnoreCase)).ToList())
+                node.Remove();
+            }
+
+            // Hapus seluruh elemen di luar allowlist (termasuk <style>, <script>, <foreignObject>, <iframe>, <object>, <embed>, <image>, <animate*>, <set>, <a>)
+            foreach (var el in doc.Root.Descendants().ToList())
+            {
+                if (el.Parent is null) continue;
+                var ns = el.Name.NamespaceName;
+                var allowedNs = string.IsNullOrEmpty(ns) || ns.Equals(SvgNamespace, StringComparison.Ordinal);
+                if (!allowedNs || !AllowedSvgElements.Contains(el.Name.LocalName))
                 {
-                    attr.Remove();
+                    el.Remove();
+                }
+            }
+
+            // Sanitasi atribut setiap elemen tersisa berdasarkan allowlist ketat
+            foreach (var el in doc.Root.DescendantsAndSelf())
+            {
+                foreach (var attr in el.Attributes().ToList())
+                {
+                    if (attr.IsNamespaceDeclaration)
+                    {
+                        var nsVal = attr.Value;
+                        var isAllowedDecl =
+                            (attr.Name.LocalName == "xmlns" && nsVal.Equals(SvgNamespace, StringComparison.Ordinal)) ||
+                            (attr.Name.LocalName == "xlink" && nsVal.Equals(XlinkNamespace, StringComparison.Ordinal));
+                        if (!isAllowedDecl)
+                        {
+                            attr.Remove();
+                        }
+                        continue;
+                    }
+
+                    var localName = attr.Name.LocalName;
+                    var attrNs = attr.Name.NamespaceName;
+
+                    // Blokir atribut event handler dan namespace selain xlink:href / xml:space
+                    if (localName.StartsWith("on", StringComparison.OrdinalIgnoreCase))
+                    {
+                        attr.Remove();
+                        continue;
+                    }
+
+                    if (!string.IsNullOrEmpty(attrNs))
+                    {
+                        var allowedNamespaced =
+                            (attrNs.Equals(XlinkNamespace, StringComparison.Ordinal) && localName.Equals("href", StringComparison.OrdinalIgnoreCase)) ||
+                            (attrNs.Equals(XmlNamespace, StringComparison.Ordinal) && localName.Equals("space", StringComparison.OrdinalIgnoreCase));
+                        if (!allowedNamespaced)
+                        {
+                            attr.Remove();
+                            continue;
+                        }
+                    }
+
+                    if (!AllowedSvgAttributes.Contains(localName))
+                    {
+                        attr.Remove();
+                        continue;
+                    }
+
+                    if (localName.Equals("href", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // Hanya izinkan referensi fragmen lokal #id yang valid
+                        var trimmedHref = attr.Value.Trim();
+                        if (!LocalFragmentIdRegex().IsMatch(trimmedHref))
+                        {
+                            attr.Remove();
+                        }
+                        else
+                        {
+                            attr.Value = trimmedHref;
+                        }
+                        continue;
+                    }
+
+                    if (localName.Equals("style", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var safeStyle = SanitizeInlineSvgStyle(attr.Value);
+                        if (string.IsNullOrEmpty(safeStyle))
+                        {
+                            attr.Remove();
+                        }
+                        else
+                        {
+                            attr.Value = safeStyle;
+                        }
+                        continue;
+                    }
+
+                    if (!IsSafeSvgAttributeValue(attr.Value))
+                    {
+                        attr.Remove();
+                    }
                 }
             }
 
@@ -96,6 +255,68 @@ public static partial class DiagramSvgRenderer
             error = $"SVG parse error: {ex.Message}";
             return false;
         }
+    }
+
+    private static bool IsSafeSvgAttributeValue(string value)
+    {
+        if (string.IsNullOrEmpty(value)) return true;
+
+        // Blokir skema skrip/eksternal, CSS expression, dan url(...) non-fragmen lokal
+        if (DangerousValueTokenRegex().IsMatch(value))
+        {
+            return false;
+        }
+
+        foreach (Match match in CssUrlCallRegex().Matches(value))
+        {
+            var inner = match.Groups["target"].Value.Trim().Trim('\'', '"');
+            if (!LocalFragmentIdRegex().IsMatch(inner))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static string SanitizeInlineSvgStyle(string rawStyle)
+    {
+        if (string.IsNullOrWhiteSpace(rawStyle)) return string.Empty;
+
+        // Hapus komentar CSS secara linear O(N) agar tidak dipakai menyelipkan token berbahaya atau ReDoS
+        var stripped = StripCssComments(rawStyle);
+        if (stripped.Contains('\\') || DangerousStyleKeywordRegex().IsMatch(stripped))
+        {
+            return string.Empty;
+        }
+
+        var safeDeclarations = new List<string>();
+        foreach (var part in stripped.Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var colonIdx = part.IndexOf(':');
+            if (colonIdx <= 0) continue;
+
+            var prop = part[..colonIdx].Trim();
+            var val = part[(colonIdx + 1)..].Trim();
+            if (string.IsNullOrEmpty(prop) || string.IsNullOrEmpty(val)) continue;
+
+            // Hanya izinkan properti CSS presentasi yang masuk dalam allowlist atribut SVG (kecuali style/href/id/class)
+            if (prop.Equals("style", StringComparison.OrdinalIgnoreCase) ||
+                prop.Equals("href", StringComparison.OrdinalIgnoreCase) ||
+                !AllowedSvgAttributes.Contains(prop))
+            {
+                continue;
+            }
+
+            if (!IsSafeSvgAttributeValue(val))
+            {
+                continue;
+            }
+
+            safeDeclarations.Add($"{prop}:{val}");
+        }
+
+        return string.Join(";", safeDeclarations);
     }
 
     public static bool TryRenderMermaidToSvg(string mermaidSource, out string svgMarkup, out string? error)
@@ -209,22 +430,16 @@ public static partial class DiagramSvgRenderer
                 continue;
             }
 
-            // Tangani edge berantai: A --> B --> C
-            var edgeMatch = FlowEdgeRegex().Match(line);
-            if (edgeMatch.Success)
+            // Tangani edge tunggal maupun berantai (mis. A --> B --> C) secara linear tanpa regex backtracking
+            var parsedEdges = ParseFlowchartEdgeChain(line);
+            if (parsedEdges.Count > 0)
             {
-                var leftRaw = edgeMatch.Groups["left"].Value.Trim();
-                var arrow = edgeMatch.Groups["arrow"].Value.Trim();
-                var labelPipe = edgeMatch.Groups["pipeLabel"].Value.Trim();
-                var labelMid = edgeMatch.Groups["midLabel"].Value.Trim();
-                var rightRaw = edgeMatch.Groups["right"].Value.Trim();
-
-                var from = GetOrAddNode(leftRaw);
-                var to = GetOrAddNode(rightRaw);
-                var label = !string.IsNullOrWhiteSpace(labelPipe) ? labelPipe : labelMid;
-                var dashed = arrow.Contains('.');
-                var thick = arrow.Contains('=');
-                edges.Add(new FlowEdge(from.Id, to.Id, label, dashed, thick));
+                foreach (var parsed in parsedEdges)
+                {
+                    var from = GetOrAddNode(parsed.LeftRaw);
+                    var to = GetOrAddNode(parsed.RightRaw);
+                    edges.Add(new FlowEdge(from.Id, to.Id, parsed.Label, parsed.Dashed, parsed.Thick));
+                }
             }
             else
             {
@@ -262,26 +477,42 @@ public static partial class DiagramSvgRenderer
             visited.Add(r.Id);
         }
 
-        while (queue.Count > 0)
+        void RunBfs()
         {
-            var (currId, rank) = queue.Dequeue();
-            var curr = nodes[currId];
-            if (rank > curr.Rank) curr.Rank = rank;
-
-            foreach (var nextId in outgoing[currId])
+            while (queue.Count > 0)
             {
-                if (!visited.Contains(nextId))
+                var (currId, rank) = queue.Dequeue();
+                var curr = nodes[currId];
+                if (rank > curr.Rank) curr.Rank = rank;
+
+                foreach (var nextId in outgoing[currId])
                 {
-                    visited.Add(nextId);
-                    nodes[nextId].Rank = Math.Max(nodes[nextId].Rank, rank + 1);
-                    queue.Enqueue((nextId, rank + 1));
+                    if (!visited.Contains(nextId))
+                    {
+                        visited.Add(nextId);
+                        nodes[nextId].Rank = Math.Max(nodes[nextId].Rank, rank + 1);
+                        queue.Enqueue((nextId, rank + 1));
+                    }
+                    else if (nodes[nextId].Rank <= rank && !string.Equals(nextId, currId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        // Hindari siklus tak terbatas dengan batas maksimum rank
+                        var nextRank = Math.Min(nodeOrder.Count, rank + 1);
+                        if (nextRank > nodes[nextId].Rank) nodes[nextId].Rank = nextRank;
+                    }
                 }
-                else if (nodes[nextId].Rank <= rank && nextId != currId)
-                {
-                    // Hindari siklus tak terbatas dengan batas maksimum rank
-                    var nextRank = Math.Min(nodeOrder.Count, rank + 1);
-                    if (nextRank > nodes[nextId].Rank) nodes[nextId].Rank = nextRank;
-                }
+            }
+        }
+
+        RunBfs();
+
+        // Kunjungi komponen siklik yang terputus agar node tidak seluruhnya menumpuk di Rank = 0
+        foreach (var node in nodeOrder)
+        {
+            if (!visited.Contains(node.Id))
+            {
+                visited.Add(node.Id);
+                queue.Enqueue((node.Id, 0));
+                RunBfs();
             }
         }
 
@@ -595,7 +826,10 @@ public static partial class DiagramSvgRenderer
             }
 
             var m = PieSliceRegex().Match(line);
-            if (m.Success && double.TryParse(m.Groups["val"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var val) && val > 0)
+            if (m.Success &&
+                double.TryParse(m.Groups["val"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var val) &&
+                double.IsFinite(val) &&
+                val > 0)
             {
                 slices.Add((m.Groups["label"].Value.Trim(), val));
             }
@@ -608,6 +842,10 @@ public static partial class DiagramSvgRenderer
 
         var palette = new[] { "#3b82f6", "#34d399", "#a78bfa", "#fbbf24", "#f87171", "#38bdf8", "#fb923c", "#f472b6" };
         var total = slices.Sum(s => s.Value);
+        if (!double.IsFinite(total) || total <= 0)
+        {
+            return RenderFallbackCard(title, lines.Skip(1).Take(6).ToList());
+        }
         const double totalW = 500;
         var totalH = Math.Max(220, 64 + slices.Count * 24 + 24);
         const double cx = 125;
@@ -711,22 +949,259 @@ public static partial class DiagramSvgRenderer
         return (id, string.IsNullOrWhiteSpace(label) ? id : label, shape);
     }
 
-    private static string F(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
-    private static string Esc(string text) => WebUtility.HtmlEncode(text);
-    private static string Truncate(string s, int max) => s.Length <= max ? s : s[..(max - 1)] + "…";
+    private sealed record FlowEdgeParsed(string LeftRaw, string RightRaw, string Label, bool Dashed, bool Thick);
 
-    [GeneratedRegex(@"^(?<left>.+?)\s*(?<arrow>-->|-.->|==>|---|->)(?:\|(?<pipeLabel>[^|]+)\|)?\s*(?<right>.+?)$|^(?<left>.+?)\s*--\s*(?<midLabel>[^-]+?)\s*(?<arrow>-->)\s*(?<right>.+?)$")]
-    private static partial Regex FlowEdgeRegex();
+    private static List<FlowEdgeParsed> ParseFlowchartEdgeChain(string line)
+    {
+        var results = new List<FlowEdgeParsed>();
+        var bracketDepth = 0;
+        var inDoubleQuote = false;
+        var segStart = 0;
+        var i = 0;
 
-    [GeneratedRegex(@"^(?<id>[A-Za-z0-9_\-]+)\s*(?<open>\(\[|\(\(|\{\{|\{|\[|\()(?<label>.+?)(?:\]\)|\)\)|\}\}|\}|\]|\))$")]
+        var tokens = new List<(string NodeText, string Arrow, string Label)>();
+        string? pendingArrow = null;
+        string? pendingLabel = null;
+
+        while (i < line.Length)
+        {
+            var ch = line[i];
+            if (inDoubleQuote)
+            {
+                if (ch == '"' && (i == 0 || line[i - 1] != '\\'))
+                {
+                    inDoubleQuote = false;
+                }
+                i++;
+                continue;
+            }
+
+            if (ch == '"')
+            {
+                inDoubleQuote = true;
+                i++;
+                continue;
+            }
+
+            if (ch is '[' or '(' or '{')
+            {
+                bracketDepth++;
+                i++;
+                continue;
+            }
+
+            if (ch is ']' or ')' or '}')
+            {
+                if (bracketDepth > 0) bracketDepth--;
+                i++;
+                continue;
+            }
+
+            if (bracketDepth == 0 && TryMatchFlowArrow(line, i, out var arrow, out var label, out var advance))
+            {
+                var nodeText = line[segStart..i].Trim();
+                if (!string.IsNullOrWhiteSpace(nodeText))
+                {
+                    tokens.Add((nodeText, pendingArrow ?? string.Empty, pendingLabel ?? string.Empty));
+                    pendingArrow = arrow;
+                    pendingLabel = label;
+                }
+                i += advance;
+                segStart = i;
+                continue;
+            }
+
+            i++;
+        }
+
+        if (pendingArrow is not null)
+        {
+            var lastNode = line[segStart..].Trim();
+            if (!string.IsNullOrWhiteSpace(lastNode))
+            {
+                tokens.Add((lastNode, pendingArrow, pendingLabel ?? string.Empty));
+            }
+        }
+
+        for (var idx = 0; idx + 1 < tokens.Count; idx++)
+        {
+            results.Add(new FlowEdgeParsed(
+                tokens[idx].NodeText,
+                tokens[idx + 1].NodeText,
+                tokens[idx + 1].Label,
+                tokens[idx + 1].Arrow.Contains('.'),
+                tokens[idx + 1].Arrow.Contains('=')));
+        }
+
+        return results;
+    }
+
+    private static bool TryMatchFlowArrow(string line, int index, out string arrow, out string label, out int advance)
+    {
+        arrow = string.Empty;
+        label = string.Empty;
+        advance = 0;
+
+        var rem = line.AsSpan(index);
+        if (rem.StartsWith("-.->", StringComparison.Ordinal))
+        {
+            arrow = "-.->";
+            advance = 4;
+        }
+        else if (rem.StartsWith("==>", StringComparison.Ordinal))
+        {
+            arrow = "==>";
+            advance = 3;
+        }
+        else if (rem.StartsWith("-->", StringComparison.Ordinal))
+        {
+            arrow = "-->";
+            advance = 3;
+        }
+        else if (rem.StartsWith("---", StringComparison.Ordinal))
+        {
+            arrow = "---";
+            advance = 3;
+        }
+        else if (rem.StartsWith("->", StringComparison.Ordinal))
+        {
+            arrow = "->";
+            advance = 2;
+        }
+        else if (rem.StartsWith("--", StringComparison.Ordinal) && rem.Length > 2 && char.IsWhiteSpace(rem[2]))
+        {
+            // Bentuk label inline: A -- teks label --> B
+            var endArrow = line.IndexOf("-->", index + 2, StringComparison.Ordinal);
+            if (endArrow > index + 2)
+            {
+                var mid = line.AsSpan(index + 2, endArrow - (index + 2));
+                if (mid.IndexOfAny(['[', ']', '(', ')', '{', '}', '|']) < 0)
+                {
+                    arrow = "-->";
+                    label = mid.Trim().ToString();
+                    advance = (endArrow + 3) - index;
+                    return true;
+                }
+            }
+            return false;
+        }
+        else
+        {
+            return false;
+        }
+
+        // Cek label opsional berformat |label| tepat sesudah operator panah
+        var pos = index + advance;
+        while (pos < line.Length && char.IsWhiteSpace(line[pos]))
+        {
+            pos++;
+        }
+
+        if (pos < line.Length && line[pos] == '|')
+        {
+            var closePipe = line.IndexOf('|', pos + 1);
+            if (closePipe > pos)
+            {
+                label = line[(pos + 1)..closePipe].Trim();
+                advance = (closePipe + 1) - index;
+            }
+        }
+
+        return true;
+    }
+
+    private static string StripCssComments(string input)
+    {
+        if (string.IsNullOrEmpty(input) || !input.Contains("/*", StringComparison.Ordinal))
+        {
+            return input;
+        }
+
+        var sb = new StringBuilder(input.Length);
+        var pos = 0;
+        while (pos < input.Length)
+        {
+            var start = input.IndexOf("/*", pos, StringComparison.Ordinal);
+            if (start < 0)
+            {
+                sb.Append(input, pos, input.Length - pos);
+                break;
+            }
+
+            sb.Append(input, pos, start - pos);
+            var end = input.IndexOf("*/", start + 2, StringComparison.Ordinal);
+            if (end < 0)
+            {
+                // Komentar tidak tertutup dibuang agar tidak membocorkan fragmen berbahaya
+                break;
+            }
+
+            pos = end + 2;
+        }
+
+        return sb.ToString();
+    }
+
+    private static string F(double v) => double.IsFinite(v) ? v.ToString("0.##", CultureInfo.InvariantCulture) : "0";
+
+    private static string Esc(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return string.Empty;
+
+        // Buang karakter kontrol XML ilegal (< 0x20 kecuali \t, \r, \n)
+        StringBuilder? sb = null;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var ch = text[i];
+            if (ch < 0x20 && ch is not ('\t' or '\r' or '\n'))
+            {
+                sb ??= new StringBuilder(text, 0, i, text.Length);
+                continue;
+            }
+
+            sb?.Append(ch);
+        }
+
+        return WebUtility.HtmlEncode(sb is null ? text : sb.ToString());
+    }
+
+    private static string Truncate(string s, int max)
+    {
+        if (string.IsNullOrEmpty(s) || max <= 0) return string.Empty;
+        if (s.Length <= max) return s;
+        if (max == 1) return "…";
+
+        // Jangan membelah UTF-16 surrogate pair di batas pemotongan
+        var cut = max - 1;
+        if (cut > 0 && char.IsHighSurrogate(s[cut - 1]))
+        {
+            cut--;
+        }
+
+        return s[..cut] + "…";
+    }
+
+    [GeneratedRegex(@"^(?<id>[A-Za-z0-9_\-]+)\s*(?<open>\(\[|\(\(|\{\{|\{|\[|\()(?<label>.+?)(?:\]\)|\)\)|\}\}|\}|\]|\))$", RegexOptions.None, matchTimeoutMilliseconds: 250)]
     private static partial Regex NodeShapeRegex();
 
-    [GeneratedRegex(@"^(?:participant|actor)\s+(?<id>[A-Za-z0-9_\-]+)(?:\s+as\s+(?<alias>.+))?$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^(?:participant|actor)\s+(?<id>[A-Za-z0-9_\-]+)(?:\s+as\s+(?<alias>.+))?$", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 250)]
     private static partial Regex SeqParticipantRegex();
 
-    [GeneratedRegex(@"^(?<from>[A-Za-z0-9_\-]+)\s*(?<arrow>-->>|->>|-->|->)\s*(?<to>[A-Za-z0-9_\-]+)\s*:\s*(?<text>.+)$")]
+    [GeneratedRegex(@"^(?<from>[A-Za-z0-9_\-]+)\s*(?<arrow>-->>|->>|-->|->)\s*(?<to>[A-Za-z0-9_\-]+)\s*:\s*(?<text>.+)$", RegexOptions.None, matchTimeoutMilliseconds: 250)]
     private static partial Regex SeqMessageRegex();
 
-    [GeneratedRegex(@"^""(?<label>[^""]+)""\s*:\s*(?<val>[0-9]+(?:\.[0-9]+)?)$")]
+    [GeneratedRegex(@"^""(?<label>[^""]+)""\s*:\s*(?<val>[0-9]+(?:\.[0-9]+)?)$", RegexOptions.None, matchTimeoutMilliseconds: 250)]
     private static partial Regex PieSliceRegex();
+
+    [GeneratedRegex(@"^#[A-Za-z_][A-Za-z0-9_:\-\.]*$", RegexOptions.None, matchTimeoutMilliseconds: 250)]
+    private static partial Regex LocalFragmentIdRegex();
+
+    [GeneratedRegex(@"url\s*\((?<target>[^)]*)\)", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 250)]
+    private static partial Regex CssUrlCallRegex();
+
+    [GeneratedRegex(@"(?:javascript\s*:|vbscript\s*:|data\s*:|file\s*:|expression\s*\(|@import\b|behavior\s*:|-moz-binding\s*:)", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 250)]
+    private static partial Regex DangerousValueTokenRegex();
+
+    [GeneratedRegex(@"(?:@import\b|expression\s*\(|javascript\s*:|vbscript\s*:|behavior\s*:|-moz-binding\s*:)", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 250)]
+    private static partial Regex DangerousStyleKeywordRegex();
 }

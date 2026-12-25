@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json.Nodes;
 using KryonDesk.Core.Models;
+using KryonDesk.Core.SystemServices;
 
 namespace KryonDesk.Core.Connectors;
 
@@ -206,7 +207,7 @@ public sealed class OneDriveConnectorProvider : IConnectorProvider
     {
         var req = new HttpRequestMessage(method, url);
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        req.Headers.UserAgent.ParseAdd("KryonDesk/2.0");
+        req.Headers.UserAgent.ParseAdd($"KryonDesk/{GitHubUpdateService.CurrentVersion}");
         return req;
     }
 
@@ -227,7 +228,7 @@ public sealed class OneDriveConnectorProvider : IConnectorProvider
     }
 
     private static string EncodePath(string path)
-        => string.Join('/', path.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.EscapeDataString));
+        => ConnectorPathValidator.ValidateAndEncodePath(path, "path", allowEmpty: false, disallowColon: true);
 
     private static string Truncate(string text, int max)
         => string.IsNullOrEmpty(text) || text.Length <= max ? text : text[..max] + "\n...[truncated]";

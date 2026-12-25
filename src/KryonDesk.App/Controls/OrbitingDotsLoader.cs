@@ -1,9 +1,13 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using KryonDesk.App.Services;
+using KryonDesk.App.ViewModels;
 
 namespace KryonDesk.App.Controls;
 
@@ -36,18 +40,20 @@ public sealed class OrbitingDotsLoader : Control
     private const double CometDotGapRad = 0.63;
     private const double FlipPortion = 0.76;
 
-    private readonly SolidColorBrush[] _brushes =
+    // Gunakan ImmutableSolidColorBrush statis agar Render() bebas mutasi properti brush
+    private static readonly ImmutableSolidColorBrush[] DotBrushes =
     [
         new(Color.Parse("#60a5fa")),
         new(Color.Parse("#818cf8")),
         new(Color.Parse("#a78bfa"))
     ];
 
-    private readonly SolidColorBrush _trailBrush = new(Color.Parse("#818cf8"));
+    private static readonly ImmutableSolidColorBrush TrailBrush = new(Color.Parse("#818cf8"));
 
     private readonly DispatcherTimer _timer;
     private readonly Stopwatch _clock = new();
     private readonly List<Visual> _trackedAncestors = [];
+    private MainWindowViewModel? _subscribedVm;
     private bool _isAttached;
 
     public OrbitingDotsLoader()
@@ -60,9 +66,10 @@ public sealed class OrbitingDotsLoader : Control
         };
         _timer.Tick += (_, _) =>
         {
-            if (!_isAttached || !IsEffectivelyVisible || !IsEnabled)
+            if (!_isAttached || !IsEffectivelyVisible || !IsEnabled || !ShouldAnimate())
             {
                 UpdateTimerState();
+                InvalidateVisual();
                 return;
             }
             InvalidateVisual();
@@ -74,6 +81,7 @@ public sealed class OrbitingDotsLoader : Control
         base.OnAttachedToVisualTree(e);
         _isAttached = true;
         AttachAncestorVisibilityWatchers();
+        AttachAnimationVmWatcher();
         UpdateTimerState();
     }
 
@@ -82,7 +90,42 @@ public sealed class OrbitingDotsLoader : Control
         base.OnDetachedFromVisualTree(e);
         _isAttached = false;
         DetachAncestorVisibilityWatchers();
+        DetachAnimationVmWatcher();
         UpdateTimerState();
+    }
+
+    private bool ShouldAnimate()
+    {
+        var reducedMotion = TopLevel.GetTopLevel(this)?.DataContext is MainWindowViewModel vm && vm.ReducedMotion;
+        return AppAnimationPolicy.ShouldAnimate(reducedMotion);
+    }
+
+    private void AttachAnimationVmWatcher()
+    {
+        DetachAnimationVmWatcher();
+        if (TopLevel.GetTopLevel(this)?.DataContext is MainWindowViewModel vm)
+        {
+            _subscribedVm = vm;
+            _subscribedVm.PropertyChanged += OnVmPropertyChanged;
+        }
+    }
+
+    private void DetachAnimationVmWatcher()
+    {
+        if (_subscribedVm is not null)
+        {
+            _subscribedVm.PropertyChanged -= OnVmPropertyChanged;
+            _subscribedVm = null;
+        }
+    }
+
+    private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(MainWindowViewModel.ForceSmoothAnimations) or nameof(MainWindowViewModel.ReducedMotion))
+        {
+            UpdateTimerState();
+            InvalidateVisual();
+        }
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
@@ -97,14 +140,14 @@ public sealed class OrbitingDotsLoader : Control
     private void AttachAncestorVisibilityWatchers()
     {
         DetachAncestorVisibilityWatchers();
+        // Telusuri seluruh visual ancestor hingga VisualRoot (null) tanpa batas hop agar
+        // loader pada pohon visual dalam (mis. ChatView) selalu bangun kembali saat tab aktif lagi
         var current = this.GetVisualParent();
-        var hops = 0;
-        while (current is not null && hops < 12)
+        while (current is not null)
         {
             current.PropertyChanged += OnAncestorPropertyChanged;
             _trackedAncestors.Add(current);
             current = current.GetVisualParent();
-            hops++;
         }
     }
 
@@ -127,7 +170,7 @@ public sealed class OrbitingDotsLoader : Control
 
     private void UpdateTimerState()
     {
-        var shouldRun = _isAttached && IsEffectivelyVisible && IsEnabled;
+        var shouldRun = _isAttached && IsEffectivelyVisible && IsEnabled && ShouldAnimate();
         if (shouldRun)
         {
             if (!_clock.IsRunning) _clock.Start();
@@ -153,6 +196,17 @@ public sealed class OrbitingDotsLoader : Control
         var baseRadius = Math.Clamp(Math.Min(w, h) * 0.135, 1.7, 2.7);
         var spacing = Math.Min(w * 0.30, orbitR * 1.28);
         var waveAmp = Math.Min(h * 0.25, orbitR * 0.76);
+
+        // Bila animasi dimatikan (ReducedMotion / OS animation off & ForceSmoothAnimations false), gambar 3 titik statis
+        if (!ShouldAnimate())
+        {
+            for (var i = 0; i < 3; i++)
+            {
+                var x = cx + (i - 1) * spacing;
+                context.DrawEllipse(DotBrushes[i], null, new Point(x, cy), baseRadius, baseRadius);
+            }
+            return;
+        }
 
         var t = (_clock.Elapsed.TotalSeconds * TempoMultiplier) % BaseCycleSeconds;
 
@@ -239,7 +293,7 @@ public sealed class OrbitingDotsLoader : Control
             var angleOffset = EaseInOutBlend(p) * 4.0 * Math.PI;
             var trailEnv = Math.Sin(Math.PI * p);
 
-            // Gambar jejak komet halus di belakang dot ekor (indeks 2)
+            // Gambar jejak komet halus di belakang dot ekor (indeks 2) memakai PushOpacity
             if (trailEnv > 0.05)
             {
                 var tailAngle = CometBaseAngle(2) + angleOffset;
@@ -249,8 +303,14 @@ public sealed class OrbitingDotsLoader : Control
                     var tx = cx + Math.Cos(ta) * orbitR;
                     var ty = cy + Math.Sin(ta) * orbitR;
                     var tr = baseRadius * (0.62 - step * 0.13);
-                    _trailBrush.Opacity = Math.Clamp((0.36 - step * 0.09) * trailEnv, 0.0, 0.4);
-                    context.DrawEllipse(_trailBrush, null, new Point(tx, ty), tr, tr);
+                    var trailOpacity = Math.Clamp((0.36 - step * 0.09) * trailEnv, 0.0, 0.4);
+                    if (trailOpacity > 0.005)
+                    {
+                        using (context.PushOpacity(trailOpacity))
+                        {
+                            context.DrawEllipse(TrailBrush, null, new Point(tx, ty), tr, tr);
+                        }
+                    }
                 }
             }
 
@@ -354,9 +414,11 @@ public sealed class OrbitingDotsLoader : Control
         for (var i = 0; i < 3; i++)
         {
             var d = dots[i];
-            var brush = _brushes[d.Index];
-            brush.Opacity = Math.Clamp(d.Opacity, 0.15, 1.0);
-            context.DrawEllipse(brush, null, new Point(d.X, d.Y), d.Radius, d.Radius);
+            var dotOpacity = Math.Clamp(d.Opacity, 0.15, 1.0);
+            using (context.PushOpacity(dotOpacity))
+            {
+                context.DrawEllipse(DotBrushes[d.Index], null, new Point(d.X, d.Y), d.Radius, d.Radius);
+            }
         }
     }
 

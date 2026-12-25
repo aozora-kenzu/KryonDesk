@@ -7,6 +7,8 @@ using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Media;
 using Avalonia.Platform;
+using KryonDesk.App.Services;
+using KryonDesk.Core.Models;
 
 namespace KryonDesk.App.Controls;
 
@@ -148,6 +150,9 @@ public sealed partial class SvgIcon : Control
     public static readonly StyledProperty<double> StrokeThicknessProperty =
         AvaloniaProperty.Register<SvgIcon, double>(nameof(StrokeThickness), defaultValue: 1.65);
 
+    public static readonly StyledProperty<bool> PreserveExplicitColorProperty =
+        AvaloniaProperty.Register<SvgIcon, bool>(nameof(PreserveExplicitColor), defaultValue: false);
+
     public string IconName
     {
         get => GetValue(IconNameProperty);
@@ -166,11 +171,52 @@ public sealed partial class SvgIcon : Control
         set => SetValue(StrokeThicknessProperty, value);
     }
 
+    public bool PreserveExplicitColor
+    {
+        get => GetValue(PreserveExplicitColorProperty);
+        set => SetValue(PreserveExplicitColorProperty, value);
+    }
+
     static SvgIcon()
     {
-        AffectsRender<SvgIcon>(IconNameProperty, ForegroundProperty, StrokeThicknessProperty);
+        AffectsRender<SvgIcon>(IconNameProperty, ForegroundProperty, StrokeThicknessProperty, PreserveExplicitColorProperty);
         WidthProperty.OverrideDefaultValue<SvgIcon>(15);
         HeightProperty.OverrideDefaultValue<SvgIcon>(15);
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        AppIconThemeManager.ModeChanged += OnIconColorModeChanged;
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        AppIconThemeManager.ModeChanged -= OnIconColorModeChanged;
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private void OnIconColorModeChanged(IconColorMode _) => InvalidateVisual();
+
+    private IBrush ResolveOutlineBrush()
+    {
+        if (!AppIconThemeManager.IsColorfulEnabled || PreserveExplicitColor)
+        {
+            return Foreground ?? Brushes.White;
+        }
+
+        // Pertahankan ikon putih eksplisit di atas tombol solid (Send, Stop, PrimaryBtn) agar kontras tetap tinggi
+        if (IsSet(ForegroundProperty) &&
+            Foreground is ISolidColorBrush solid &&
+            solid.Color.A >= 240 &&
+            solid.Color.R >= 250 &&
+            solid.Color.G >= 250 &&
+            solid.Color.B >= 250)
+        {
+            return Foreground;
+        }
+
+        return AppIconThemeManager.ResolveSemanticBrush(IconName) ?? Foreground ?? Brushes.White;
     }
 
     public override void Render(DrawingContext context)
@@ -265,7 +311,7 @@ public sealed partial class SvgIcon : Control
                 return;
             }
 
-            var brush = Foreground ?? Brushes.White;
+            var brush = ResolveOutlineBrush();
             var outlinePen = new Pen(brush, StrokeThickness, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
             foreach (var geo in parsed.Geometries)
             {

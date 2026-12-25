@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Avalonia;
 using Avalonia.Media;
+using Avalonia.Threading;
 using KryonDesk.Core.Models;
 
 namespace KryonDesk.App.Services;
@@ -13,6 +14,8 @@ public static class AppFontManager
 
     private static readonly ConcurrentDictionary<string, FontFamily> Cache =
         new(StringComparer.OrdinalIgnoreCase);
+
+    private static string _lastUiFamilyName = AppFontCatalog.DefaultFamilyName;
 
     public static string CurrentFamilyName { get; private set; } = AppFontCatalog.DefaultFamilyName;
     public static FontFamily CurrentFontFamily { get; private set; } = GetFontFamily(AppFontCatalog.DefaultFamilyName);
@@ -29,19 +32,36 @@ public static class AppFontManager
     {
         var normalized = AppFontCatalog.NormalizeFamilyName(familyName);
         var font = GetFontFamily(normalized);
-        var changed = !string.Equals(CurrentFamilyName, normalized, StringComparison.OrdinalIgnoreCase);
 
         CurrentFamilyName = normalized;
         CurrentFontFamily = font;
 
-        if (Application.Current is { } app)
+        void ApplyOnUiThread()
         {
-            app.Resources[ResourceKey] = font;
+            var latestName = CurrentFamilyName;
+            var latestFont = CurrentFontFamily;
+            var changed = !string.Equals(_lastUiFamilyName, latestName, StringComparison.OrdinalIgnoreCase);
+            _lastUiFamilyName = latestName;
+
+            if (Application.Current is { } app)
+            {
+                app.Resources[ResourceKey] = latestFont;
+            }
+
+            if (changed)
+            {
+                FontChanged?.Invoke(latestFont);
+            }
         }
 
-        if (changed)
+        // Pastikan mutasi Application.Current.Resources dan event FontChanged selalu berjalan di UI thread
+        if (Dispatcher.UIThread.CheckAccess())
         {
-            FontChanged?.Invoke(font);
+            ApplyOnUiThread();
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(ApplyOnUiThread);
         }
 
         return font;

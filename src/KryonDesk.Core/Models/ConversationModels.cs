@@ -149,6 +149,23 @@ public sealed class AssistantSegment
     public double DurationSeconds { get; set; }
 }
 
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum PlanStepStatus
+{
+    Pending,
+    InProgress,
+    Done,
+    Skipped,
+    Failed
+}
+
+// Satu item checklist rencana/tugas yang ditampilkan secara live di giliran Assistant
+public sealed class PlanStepItem
+{
+    public string Title { get; set; } = string.Empty;
+    public PlanStepStatus Status { get; set; } = PlanStepStatus.Pending;
+}
+
 // Satu pesan dalam percakapan
 public sealed class ChatMessage
 {
@@ -157,6 +174,7 @@ public sealed class ChatMessage
     public string Content { get; set; } = string.Empty;
     public string ReasoningContent { get; set; } = string.Empty;
     public List<AgentStepItem> Steps { get; set; } = [];
+    public List<PlanStepItem> PlanSteps { get; set; } = [];
     public List<AssistantSegment> Segments { get; set; } = [];
     public List<FileDiffRecord> FileDiffs { get; set; } = [];
     public List<ContextAttachment> Attachments { get; set; } = [];

@@ -203,7 +203,10 @@ public sealed class ConnectorRuntimeAndBridgeTests : IDisposable
             return Task.FromResult(allowNextApproval);
         });
 
-        var bridge = new ConnectorMcpBridgeServer(manager, approvalPipeName: pipeServer.PipeName);
+        using var bridge = new ConnectorMcpBridgeServer(
+            manager,
+            approvalPipeName: pipeServer.PipeName,
+            approvalAuthToken: pipeServer.AuthToken);
 
         // 1. tools/list hanya mengekspos list_repositories & create_issue (delete_file berstatus Off harus hilang)
         var listResp = await bridge.HandleMessageAsync("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{}}");

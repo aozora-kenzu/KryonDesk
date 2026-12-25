@@ -1,14 +1,16 @@
 using System.Runtime.InteropServices;
 using Avalonia.Controls;
+using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Threading;
-using CommunityToolkit.WinUI.Notifications;
 using KryonDesk.Core.Models;
+using KryonDesk.Core.SystemServices;
 
 namespace KryonDesk.App.Services;
 
-// Mengirim Windows Toast Notification resmi (Notification Center) lengkap dengan logo "K" KryonDesk,
+// Mengirim notifikasi desktop portable via custom borderless floating toast Avalonia (Antigravity Dark OLED),
 // klik-untuk-fokus jendela, taskbar flash, dan pemutaran custom WAV dari memori via PlaySoundW.
+// 100% Zero Registry & Zero %AppData% (tanpa CommunityToolkit.WinUI.Notifications / ToastNotificationManagerCompat).
 public sealed class WindowsNotificationService : IDisposable
 {
     private const uint SndAsync = 0x0001;
@@ -18,12 +20,20 @@ public sealed class WindowsNotificationService : IDisposable
     private const uint FlashwAll = 3;
     private const uint FlashwTimerNoFg = 12;
     private const int SwRestore = 9;
+    private const int MaxVisibleToasts = 3;
+    private const double ToastStackSpacingDip = 6.0;
 
-    private static readonly Lazy<IntPtr> CustomWavPointer = new(LoadEmbeddedNotificationWav);
-
+    private readonly Lock _soundLock = new();
+    private readonly List<DesktopToastWindow> _activeToasts = [];
     private readonly string _dataDirectory;
+
     private Action? _onActivated;
-    private string? _logoFilePath;
+    private Bitmap? _logoBitmap;
+    private bool _logoLoadAttempted;
+    private volatile bool _hasUiResources;
+    private GCHandle _wavHandle;
+    private IntPtr _wavPointer;
+    private readonly Dictionary<string, byte[]> _presetWavCache = new(StringComparer.OrdinalIgnoreCase);
     private bool _toastRegistered;
     private bool _toastAvailable;
     private bool _disposed;
@@ -63,7 +73,8 @@ public sealed class WindowsNotificationService : IDisposable
 
     public WindowsNotificationService(string dataDirectory)
     {
-        _dataDirectory = dataDirectory ?? throw new ArgumentNullException(nameof(dataDirectory));
+        ArgumentNullException.ThrowIfNull(dataDirectory);
+        _dataDirectory = dataDirectory;
     }
 
     public bool IsToastAvailable => _toastAvailable;
@@ -76,19 +87,8 @@ public sealed class WindowsNotificationService : IDisposable
         }
 
         _onActivated = onActivated;
-        _logoFilePath = ExtractToastLogoFile();
-
-        try
-        {
-            ToastNotificationManagerCompat.OnActivated += OnToastActivated;
-            _toastRegistered = true;
-            _toastAvailable = true;
-        }
-        catch
-        {
-            // Fallback senyap ke suara & taskbar flash bila WinRT Toast tidak tersedia
-            _toastAvailable = false;
-        }
+        _toastRegistered = true;
+        _toastAvailable = true;
     }
 
     public void Notify(
@@ -115,7 +115,7 @@ public sealed class WindowsNotificationService : IDisposable
 
             if (NotificationPolicyEvaluator.ShouldPlaySound(settings, isForeground, forceTest))
             {
-                PlayCustomSound();
+                PlayConfiguredSound(settings);
             }
 
             if (!isForeground)
@@ -125,7 +125,7 @@ public sealed class WindowsNotificationService : IDisposable
 
             if (NotificationPolicyEvaluator.ShouldShowToast(settings, isForeground, forceTest))
             {
-                ShowWindowsToast(title, message, kind, forceTest);
+                ShowCustomToast(owner, title, message, kind, forceTest);
             }
         });
     }
@@ -177,32 +177,72 @@ public sealed class WindowsNotificationService : IDisposable
         }
 
         _disposed = true;
+        _toastAvailable = false;
+        _toastRegistered = false;
         _onActivated = null;
 
-        if (_toastRegistered)
+        // Hentikan audio async yang mungkin masih membaca buffer WAV sebelum membebaskan GCHandle
+        lock (_soundLock)
         {
             try
             {
-                ToastNotificationManagerCompat.OnActivated -= OnToastActivated;
+                PlaySoundW(IntPtr.Zero, IntPtr.Zero, 0);
             }
             catch { }
-            _toastRegistered = false;
-        }
-    }
 
-    private void OnToastActivated(ToastNotificationActivatedEventArgsCompat e)
-    {
-        if (_disposed)
+            if (_wavHandle.IsAllocated)
+            {
+                _wavHandle.Free();
+            }
+            _wavPointer = IntPtr.Zero;
+        }
+
+        void CleanupUiResources()
         {
-            return;
+            var snapshot = _activeToasts.ToArray();
+            _activeToasts.Clear();
+            foreach (var toast in snapshot)
+            {
+                try
+                {
+                    toast.Dismiss();
+                }
+                catch { }
+            }
+
+            try
+            {
+                _logoBitmap?.Dispose();
+            }
+            catch { }
+            _logoBitmap = null;
         }
 
-        _onActivated?.Invoke();
+        if (_hasUiResources)
+        {
+            try
+            {
+                if (Dispatcher.UIThread.CheckAccess())
+                {
+                    CleanupUiResources();
+                }
+                else
+                {
+                    Dispatcher.UIThread.Post(CleanupUiResources);
+                }
+            }
+            catch { }
+        }
     }
 
-    private void ShowWindowsToast(string title, string message, DesktopNotificationKind kind, bool forceTest)
+    private void ShowCustomToast(
+        Window owner,
+        string title,
+        string message,
+        DesktopNotificationKind kind,
+        bool forceTest)
     {
-        if (!_toastAvailable)
+        if (!_toastAvailable || _disposed)
         {
             return;
         }
@@ -211,39 +251,91 @@ public sealed class WindowsNotificationService : IDisposable
         {
             var safeTitle = NotificationPolicyEvaluator.NormalizeToastText(title, "KryonDesk", 120);
             var safeBody = NotificationPolicyEvaluator.NormalizeToastText(message, "Click to open KryonDesk.", 320);
+            var tag = forceTest ? "kryondesk-test" : $"kryondesk-{kind}";
 
-            var builder = new ToastContentBuilder()
-                .AddArgument("action", "focus")
-                .AddArgument("kind", kind.ToString())
-                .AddText(safeTitle)
-                .AddText(safeBody)
-                // Matikan suara default Windows agar tidak berbunyi ganda dengan custom WAV chime
-                .AddAudio(new Uri("ms-winsoundevent:Notification.Default"), silent: true);
-
-            if (string.IsNullOrWhiteSpace(_logoFilePath) || !File.Exists(_logoFilePath))
+            // Gantikan toast aktif dengan tag yang sama agar tidak menumpuk duplikat
+            for (var i = _activeToasts.Count - 1; i >= 0; i--)
             {
-                _logoFilePath = ExtractToastLogoFile();
+                if (string.Equals(_activeToasts[i].ToastTag, tag, StringComparison.Ordinal))
+                {
+                    var existing = _activeToasts[i];
+                    _activeToasts.RemoveAt(i);
+                    existing.Dismiss();
+                }
             }
 
-            if (!string.IsNullOrWhiteSpace(_logoFilePath) && File.Exists(_logoFilePath))
+            // Batasi jumlah toast mengambang agar pojok kanan bawah tetap rapi
+            while (_activeToasts.Count >= MaxVisibleToasts)
             {
-                builder.AddAppLogoOverride(new Uri(_logoFilePath), ToastGenericAppLogoCrop.Default);
+                var oldest = _activeToasts[0];
+                _activeToasts.RemoveAt(0);
+                oldest.Dismiss();
             }
 
-            builder.Show(toast =>
+            var toast = new DesktopToastWindow(
+                tag,
+                safeTitle,
+                safeBody,
+                kind,
+                GetOrLoadLogoBitmap(),
+                onActivated: () => HandleToastActivated(owner),
+                onLayoutChanged: () => RepositionActiveToasts(owner));
+
+            toast.Closed += (_, _) =>
             {
-                toast.Tag = forceTest ? "kryondesk-test" : $"kryondesk-{kind}";
-                toast.Group = "KryonDesk";
-            });
+                if (_activeToasts.Remove(toast) && !_disposed)
+                {
+                    RepositionActiveToasts(owner);
+                }
+            };
+
+            _hasUiResources = true;
+            _activeToasts.Add(toast);
+            RepositionActiveToasts(owner);
+            // Tampilkan tanpa owner Win32 agar toast tetap terlihat meski jendela utama sedang minimize
+            toast.Show();
+            RepositionActiveToasts(owner);
         }
         catch
         {
-            _toastAvailable = false;
+            // Fallback aman: suara & taskbar flash tetap berjalan jika window toast gagal dibuat
         }
     }
 
-    private string? ExtractToastLogoFile()
+    private void HandleToastActivated(Window owner)
     {
+        if (_disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            ForceBringToForeground(owner);
+            _onActivated?.Invoke();
+        }
+        catch { }
+    }
+
+    private void RepositionActiveToasts(Window owner)
+    {
+        double offsetDip = 0;
+        for (var i = _activeToasts.Count - 1; i >= 0; i--)
+        {
+            var toast = _activeToasts[i];
+            toast.UpdatePosition(owner, offsetDip);
+            offsetDip += Math.Max(0, toast.EffectiveHeightDip - 16.0) + ToastStackSpacingDip;
+        }
+    }
+
+    private Bitmap? GetOrLoadLogoBitmap()
+    {
+        if (_logoLoadAttempted)
+        {
+            return _logoBitmap;
+        }
+
+        _logoLoadAttempted = true;
         try
         {
             var uri = new Uri("avares://KryonDesk/Assets/appicon.png");
@@ -252,12 +344,11 @@ public sealed class WindowsNotificationService : IDisposable
                 return null;
             }
 
-            Directory.CreateDirectory(_dataDirectory);
-            var logoPath = Path.Combine(_dataDirectory, "appicon.png");
-            using var src = AssetLoader.Open(uri);
-            using var dst = File.Create(logoPath);
-            src.CopyTo(dst);
-            return logoPath;
+            // Muat logo langsung dari Avalonia resource di memori (zero disk I/O)
+            using var stream = AssetLoader.Open(uri);
+            _logoBitmap = new Bitmap(stream);
+            _hasUiResources = true;
+            return _logoBitmap;
         }
         catch
         {
@@ -304,44 +395,151 @@ public sealed class WindowsNotificationService : IDisposable
         catch { }
     }
 
-    private static void PlayCustomSound()
+    // Putar suara notifikasi untuk tombol Preview di Settings (mengabaikan toggle mute, tetap menghormati slider volume)
+    public void PreviewSound(AppSettings settings)
+    {
+        if (_disposed || settings is null)
+        {
+            return;
+        }
+
+        PlayConfiguredSound(settings);
+    }
+
+    private void PlayConfiguredSound(AppSettings settings)
     {
         try
         {
-            var ptr = CustomWavPointer.Value;
-            if (ptr != IntPtr.Zero)
+            var volume = Math.Clamp(settings.NotificationVolume, 0, 100);
+            if (volume <= 0)
             {
-                PlaySoundW(ptr, IntPtr.Zero, SndMemory | SndAsync | SndNoDefault);
+                return;
+            }
+
+            var rawBytes = LoadConfiguredSoundBytes(settings);
+            if (rawBytes is null || rawBytes.Length < 44)
+            {
+                return;
+            }
+
+            var scaled = WavAudioProcessor.ApplyVolumeToPcmWav(rawBytes, volume);
+            if (scaled is null || scaled.Length < 44)
+            {
+                return;
+            }
+
+            lock (_soundLock)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                PlaySoundW(IntPtr.Zero, IntPtr.Zero, 0);
+                if (_wavHandle.IsAllocated)
+                {
+                    _wavHandle.Free();
+                }
+
+                // Simpan GCHandle baru agar tetap pinned selama PlaySoundW async dan bebas saat Dispose()
+                _wavHandle = GCHandle.Alloc(scaled, GCHandleType.Pinned);
+                _wavPointer = _wavHandle.AddrOfPinnedObject();
+                PlaySoundW(_wavPointer, IntPtr.Zero, SndMemory | SndAsync | SndNoDefault);
             }
         }
         catch { }
     }
 
-    private static IntPtr LoadEmbeddedNotificationWav()
+    private byte[]? LoadConfiguredSoundBytes(AppSettings settings)
     {
+        var def = NotificationSoundCatalog.Resolve(settings.NotificationSoundId);
+
+        if (def.IsSystemDefault)
+        {
+            try
+            {
+                var winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+                var sysWav = Path.Combine(winDir, "Media", "Windows Notify System Generic.wav");
+                if (File.Exists(sysWav))
+                {
+                    return File.ReadAllBytes(sysWav);
+                }
+            }
+            catch { }
+            return LoadPresetWavBytes("notification.wav");
+        }
+
+        if (def.IsCustom)
+        {
+            var customName = Path.GetFileName(settings.CustomNotificationSoundFileName ?? string.Empty);
+            if (!string.IsNullOrWhiteSpace(customName))
+            {
+                try
+                {
+                    var soundsDir = Path.GetFullPath(Path.Combine(_dataDirectory, "sounds"));
+                    var candidate = Path.GetFullPath(Path.Combine(soundsDir, customName));
+                    var prefix = soundsDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                    if (candidate.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && File.Exists(candidate))
+                    {
+                        var info = new FileInfo(candidate);
+                        if (info.Length is >= 44 and <= WavAudioProcessor.MaxCustomWavBytes)
+                        {
+                            var bytes = File.ReadAllBytes(candidate);
+                            if (WavAudioProcessor.IsValidWavHeader(bytes))
+                            {
+                                return bytes;
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+            return LoadPresetWavBytes("notification.wav");
+        }
+
+        return LoadPresetWavBytes(def.AssetFileName ?? "notification.wav");
+    }
+
+    private byte[]? LoadPresetWavBytes(string assetFileName)
+    {
+        lock (_soundLock)
+        {
+            if (_presetWavCache.TryGetValue(assetFileName, out var cached))
+            {
+                return cached;
+            }
+        }
+
         try
         {
-            var uri = new Uri("avares://KryonDesk/Assets/Sounds/notification.wav");
+            var uri = new Uri($"avares://KryonDesk/Assets/Sounds/{assetFileName}");
             if (!AssetLoader.Exists(uri))
             {
-                return IntPtr.Zero;
+                if (!assetFileName.Equals("notification.wav", StringComparison.OrdinalIgnoreCase))
+                {
+                    return LoadPresetWavBytes("notification.wav");
+                }
+                return null;
             }
 
             using var stream = AssetLoader.Open(uri);
             using var ms = new MemoryStream();
             stream.CopyTo(ms);
             var bytes = ms.ToArray();
-            if (bytes.Length < 44)
+            if (!WavAudioProcessor.IsValidWavHeader(bytes))
             {
-                return IntPtr.Zero;
+                return null;
             }
 
-            var handle = GCHandle.Alloc(bytes, GCHandleType.Pinned);
-            return handle.AddrOfPinnedObject();
+            lock (_soundLock)
+            {
+                _presetWavCache[assetFileName] = bytes;
+            }
+            return bytes;
         }
         catch
         {
-            return IntPtr.Zero;
+            return null;
         }
     }
 }

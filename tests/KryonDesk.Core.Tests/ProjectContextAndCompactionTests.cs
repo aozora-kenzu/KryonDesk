@@ -116,11 +116,16 @@ public sealed class ProjectContextAndCompactionTests : IDisposable
 
         Assert.True(outcome.Compacted);
         Assert.Equal(10, outcome.OriginalMessageCount);
-        Assert.Equal(5, outcome.NewMessageCount); // 1 compacted summary + 4 recent
+        Assert.Equal(4, outcome.NewMessageCount); // summary (user) digabung dengan Turn 7 (user) agar role tetap bergantian (BUG-T18)
         Assert.True(outcome.EstimatedTokensAfter < outcome.EstimatedTokensBefore);
+        Assert.Equal("user", messages[0].Role);
         Assert.Contains("Compacted Context Summary", messages[0].Content);
         Assert.Contains("src/App.cs", messages[0].Content);
-        Assert.StartsWith("Turn 7:", messages[1].Content);
+        Assert.Contains("Turn 7:", messages[0].Content);
         Assert.StartsWith("Turn 10:", messages[^1].Content);
+        for (var i = 1; i < messages.Count; i++)
+        {
+            Assert.NotEqual(messages[i - 1].Role, messages[i].Role);
+        }
     }
 }

@@ -43,9 +43,9 @@ public sealed class OpenAiCompatibleClient : IAiProviderClient
                 setupError = $"HTTP {(int)resp.StatusCode} {resp.ReasonPhrase}: {TruncateError(body)}";
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            setupError = ex.Message;
+            setupError = FormatRequestException(ex);
         }
 
         if (setupError is not null || resp is null)
@@ -56,55 +56,178 @@ public sealed class OpenAiCompatibleClient : IAiProviderClient
         }
 
         using (resp)
-        using (var stream = await resp.Content.ReadAsStreamAsync(cancellationToken))
-        using (var reader = new StreamReader(stream, Encoding.UTF8))
         {
-            var toolAccumulators = new SortedDictionary<int, (string Id, string Name, StringBuilder Args)>();
-            TokenUsage? usage = null;
-
-            while (await reader.ReadLineAsync(cancellationToken) is { } line)
+            // Cek Content-Type HTTP 200: jika application/json (bukan text/event-stream), baca & parse respons non-streaming atau error
+            var mediaType = resp.Content.Headers.ContentType?.MediaType;
+            if (IsJsonContentType(mediaType))
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (string.IsNullOrWhiteSpace(line) || !line.StartsWith("data:", StringComparison.Ordinal))
+                string? jsonBody = null;
+                string? bodyReadError = null;
+                try
                 {
-                    continue;
+                    jsonBody = await resp.Content.ReadAsStringAsync(cancellationToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                {
+                    bodyReadError = FormatRequestException(ex);
                 }
 
-                var data = line[5..].Trim();
-                if (data == "[DONE]")
+                if (bodyReadError is not null)
                 {
-                    break;
+                    yield return new AiStreamEvent { Kind = AiStreamEventKind.Error, Text = bodyReadError };
+                    yield break;
                 }
 
-                foreach (var evt in ParseSseChunk(data, toolAccumulators, ref usage))
+                foreach (var evt in ParseNonStreamingJsonResponse(jsonBody ?? string.Empty))
                 {
                     yield return evt;
-                }
-            }
-
-            foreach (var item in toolAccumulators.Values)
-            {
-                if (!string.IsNullOrWhiteSpace(item.Name))
-                {
-                    yield return new AiStreamEvent
+                    if (evt.Kind == AiStreamEventKind.Error)
                     {
-                        Kind = AiStreamEventKind.ToolCallCompleted,
-                        ToolCall = new AiToolCall
-                        {
-                            Id = string.IsNullOrWhiteSpace(item.Id) ? $"call_{Guid.NewGuid():N}"[..16] : item.Id,
-                            Name = item.Name,
-                            ArgumentsJson = item.Args.Length == 0 ? "{}" : item.Args.ToString()
-                        }
-                    };
+                        yield break;
+                    }
                 }
+                yield break;
             }
 
-            if (usage is not null)
+            Stream? stream = null;
+            string? streamOpenError = null;
+            try
             {
-                yield return new AiStreamEvent { Kind = AiStreamEventKind.Usage, Usage = usage };
+                stream = await resp.Content.ReadAsStreamAsync(cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                streamOpenError = FormatRequestException(ex);
             }
 
-            yield return new AiStreamEvent { Kind = AiStreamEventKind.Completed };
+            if (streamOpenError is not null || stream is null)
+            {
+                stream?.Dispose();
+                yield return new AiStreamEvent { Kind = AiStreamEventKind.Error, Text = streamOpenError ?? "Failed to open response stream." };
+                yield break;
+            }
+
+            using (stream)
+            using (var reader = new StreamReader(stream, Encoding.UTF8))
+            {
+                var toolAccumulators = new SortedDictionary<int, (string Id, string Name, StringBuilder Args)>();
+                TokenUsage? usage = null;
+                var dataBuffer = new StringBuilder();
+                string? streamReadError = null;
+                var hitDone = false;
+
+                while (true)
+                {
+                    string? line;
+                    try
+                    {
+                        line = await reader.ReadLineAsync(cancellationToken);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                    {
+                        streamReadError = FormatRequestException(ex);
+                        break;
+                    }
+
+                    if (line is null)
+                    {
+                        break;
+                    }
+
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    // Framing SSE standar: baris kosong men-dispatch akumulasi multi-line data:
+                    if (line.Length == 0)
+                    {
+                        if (dataBuffer.Length == 0)
+                        {
+                            continue;
+                        }
+
+                        var data = dataBuffer.ToString().Trim();
+                        dataBuffer.Clear();
+
+                        if (data == "[DONE]")
+                        {
+                            hitDone = true;
+                            break;
+                        }
+
+                        foreach (var evt in ParseSseChunk(data, toolAccumulators, ref usage))
+                        {
+                            yield return evt;
+                            if (evt.Kind == AiStreamEventKind.Error)
+                            {
+                                yield break;
+                            }
+                        }
+                        continue;
+                    }
+
+                    if (line.StartsWith(':'))
+                    {
+                        continue;
+                    }
+
+                    if (line.StartsWith("data:", StringComparison.Ordinal))
+                    {
+                        var part = line.Length > 5 && line[5] == ' ' ? line[6..] : line[5..];
+                        if (dataBuffer.Length > 0)
+                        {
+                            dataBuffer.Append('\n');
+                        }
+                        dataBuffer.Append(part);
+                    }
+                }
+
+                if (streamReadError is not null)
+                {
+                    yield return new AiStreamEvent { Kind = AiStreamEventKind.Error, Text = streamReadError };
+                    yield break;
+                }
+
+                // Flush sisa buffer SSE jika stream berakhir tanpa baris kosong penutup
+                if (!hitDone && dataBuffer.Length > 0)
+                {
+                    var remaining = dataBuffer.ToString().Trim();
+                    dataBuffer.Clear();
+                    if (!string.IsNullOrEmpty(remaining) && remaining != "[DONE]")
+                    {
+                        foreach (var evt in ParseSseChunk(remaining, toolAccumulators, ref usage))
+                        {
+                            yield return evt;
+                            if (evt.Kind == AiStreamEventKind.Error)
+                            {
+                                yield break;
+                            }
+                        }
+                    }
+                }
+
+                foreach (var item in toolAccumulators.Values)
+                {
+                    if (!string.IsNullOrWhiteSpace(item.Name))
+                    {
+                        yield return new AiStreamEvent
+                        {
+                            Kind = AiStreamEventKind.ToolCallCompleted,
+                            ToolCall = new AiToolCall
+                            {
+                                Id = string.IsNullOrWhiteSpace(item.Id) ? $"call_{Guid.NewGuid():N}"[..16] : item.Id,
+                                Name = item.Name,
+                                ArgumentsJson = item.Args.Length == 0 ? "{}" : item.Args.ToString()
+                            }
+                        };
+                    }
+                }
+
+                if (usage is not null)
+                {
+                    yield return new AiStreamEvent { Kind = AiStreamEventKind.Usage, Usage = usage };
+                }
+
+                yield return new AiStreamEvent { Kind = AiStreamEventKind.Completed };
+            }
         }
     }
 
@@ -119,7 +242,7 @@ public sealed class OpenAiCompatibleClient : IAiProviderClient
             : $"{baseUrl}/models";
 
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
-        ApplyHeaders(req, provider, apiKey);
+        ApplyHeaders(req, provider, apiKey, includeGitHubAccept: true);
 
         using var resp = await _http.SendAsync(req, cancellationToken);
         if (!resp.IsSuccessStatusCode)
@@ -164,22 +287,24 @@ public sealed class OpenAiCompatibleClient : IAiProviderClient
             return events;
         }
 
-        if (root is null)
+        if (root is not JsonObject rootObj)
         {
             return events;
         }
 
-        if (root["error"]?["message"]?.GetValue<string>() is { Length: > 0 } errMsg)
+        var errMsg = ExtractErrorMessage(rootObj["error"]);
+        if (!string.IsNullOrEmpty(errMsg))
         {
             events.Add(new AiStreamEvent { Kind = AiStreamEventKind.Error, Text = errMsg });
             return events;
         }
 
-        if (root["usage"] is JsonObject usageObj)
+        if (rootObj["usage"] is JsonObject usageObj)
         {
-            var promptTokens = usageObj["prompt_tokens"]?.GetValue<int>() ?? 0;
-            var completionTokens = usageObj["completion_tokens"]?.GetValue<int>() ?? 0;
-            var reasoningTokens = usageObj["completion_tokens_details"]?["reasoning_tokens"]?.GetValue<int>() ?? 0;
+            var promptTokens = TryGetInt(usageObj["prompt_tokens"]);
+            var completionTokens = TryGetInt(usageObj["completion_tokens"]);
+            var detailsObj = usageObj["completion_tokens_details"] as JsonObject;
+            var reasoningTokens = TryGetInt(detailsObj?["reasoning_tokens"]);
             usage = new TokenUsage
             {
                 InputTokens = promptTokens,
@@ -188,26 +313,25 @@ public sealed class OpenAiCompatibleClient : IAiProviderClient
             };
         }
 
-        var choices = root["choices"]?.AsArray();
-        if (choices is null || choices.Count == 0)
+        if (rootObj["choices"] is not JsonArray { Count: > 0 } choices || choices[0] is not JsonObject firstChoice)
         {
             return events;
         }
 
-        var delta = choices[0]?["delta"]?.AsObject();
-        if (delta is null)
+        if (firstChoice["delta"] is not JsonObject delta)
         {
             return events;
         }
 
-        var reasoning = delta["reasoning_content"]?.GetValue<string>()
-                        ?? delta["reasoning"]?.GetValue<string>();
+        var reasoning = TryGetText(delta["reasoning_content"])
+                        ?? TryGetText(delta["reasoning"])
+                        ?? TryGetText(delta["reasoning_details"]);
         if (!string.IsNullOrEmpty(reasoning))
         {
             events.Add(new AiStreamEvent { Kind = AiStreamEventKind.ReasoningDelta, Text = reasoning });
         }
 
-        var content = delta["content"]?.GetValue<string>();
+        var content = TryGetText(delta["content"]);
         if (!string.IsNullOrEmpty(content))
         {
             events.Add(new AiStreamEvent { Kind = AiStreamEventKind.TextDelta, Text = content });
@@ -217,26 +341,71 @@ public sealed class OpenAiCompatibleClient : IAiProviderClient
         {
             foreach (var tc in toolCalls)
             {
-                if (tc is null) continue;
-                var idx = tc["index"]?.GetValue<int>() ?? 0;
+                if (tc is not JsonObject tcObj) continue;
+
+                var id = TryGetString(tcObj["id"]);
+                int idx;
+                if (TryGetIntNullable(tcObj["index"], out var parsedIdx))
+                {
+                    idx = parsedIdx;
+                }
+                else if (!string.IsNullOrEmpty(id))
+                {
+                    // Jika field "index" tidak ada, cocokkan dengan akumulator ber-id sama; jika id baru berbeda dari index 0 yang sudah terisi, alokasikan indeks baru
+                    var matchedIdx = -1;
+                    foreach (var kv in toolAccumulators)
+                    {
+                        if (string.Equals(kv.Value.Id, id, StringComparison.Ordinal))
+                        {
+                            matchedIdx = kv.Key;
+                            break;
+                        }
+                    }
+
+                    if (matchedIdx >= 0)
+                    {
+                        idx = matchedIdx;
+                    }
+                    else if (toolAccumulators.TryGetValue(0, out var zeroAcc) && !string.IsNullOrEmpty(zeroAcc.Id))
+                    {
+                        idx = toolAccumulators.Keys.Max() + 1;
+                    }
+                    else
+                    {
+                        idx = 0;
+                    }
+                }
+                else
+                {
+                    idx = toolAccumulators.Count > 0 ? toolAccumulators.Keys.Max() : 0;
+                }
+
                 if (!toolAccumulators.TryGetValue(idx, out var acc))
                 {
                     acc = (string.Empty, string.Empty, new StringBuilder());
                 }
 
-                var id = tc["id"]?.GetValue<string>();
                 if (!string.IsNullOrEmpty(id))
                 {
                     acc.Id = id;
                 }
 
-                var fnName = tc["function"]?["name"]?.GetValue<string>();
+                var fnObj = tcObj["function"] as JsonObject;
+                var fnName = TryGetString(fnObj?["name"]);
                 if (!string.IsNullOrEmpty(fnName))
                 {
-                    acc.Name = string.IsNullOrEmpty(acc.Name) ? fnName : acc.Name + fnName;
+                    // Hindari duplikasi nama fungsi bila provider mengirim nama lengkap berulang pada tiap delta
+                    if (string.IsNullOrEmpty(acc.Name))
+                    {
+                        acc.Name = fnName;
+                    }
+                    else if (!string.Equals(acc.Name, fnName, StringComparison.Ordinal))
+                    {
+                        acc.Name += fnName;
+                    }
                 }
 
-                var fnArgs = tc["function"]?["arguments"]?.GetValue<string>();
+                var fnArgs = TryGetString(fnObj?["arguments"]);
                 if (!string.IsNullOrEmpty(fnArgs))
                 {
                     acc.Args.Append(fnArgs);
@@ -248,6 +417,196 @@ public sealed class OpenAiCompatibleClient : IAiProviderClient
 
         return events;
     }
+
+    internal static List<AiStreamEvent> ParseNonStreamingJsonResponse(string jsonBody)
+    {
+        var events = new List<AiStreamEvent>();
+        if (string.IsNullOrWhiteSpace(jsonBody))
+        {
+            events.Add(new AiStreamEvent { Kind = AiStreamEventKind.Error, Text = "Empty JSON response from provider." });
+            return events;
+        }
+
+        JsonNode? root;
+        try
+        {
+            root = JsonNode.Parse(jsonBody);
+        }
+        catch (Exception ex)
+        {
+            events.Add(new AiStreamEvent { Kind = AiStreamEventKind.Error, Text = $"Invalid JSON response from provider: {ex.Message}" });
+            return events;
+        }
+
+        if (root is not JsonObject rootObj)
+        {
+            events.Add(new AiStreamEvent { Kind = AiStreamEventKind.Error, Text = $"Unexpected JSON response: {TruncateError(jsonBody)}" });
+            return events;
+        }
+
+        var errMsg = ExtractErrorMessage(rootObj["error"]);
+        if (!string.IsNullOrEmpty(errMsg))
+        {
+            events.Add(new AiStreamEvent { Kind = AiStreamEventKind.Error, Text = errMsg });
+            return events;
+        }
+
+        if (rootObj["choices"] is not JsonArray { Count: > 0 } choices || choices[0] is not JsonObject firstChoice)
+        {
+            events.Add(new AiStreamEvent { Kind = AiStreamEventKind.Error, Text = $"Unexpected JSON response instead of SSE stream: {TruncateError(jsonBody)}" });
+            return events;
+        }
+
+        var msgObj = firstChoice["message"] as JsonObject ?? firstChoice["delta"] as JsonObject;
+        if (msgObj is not null)
+        {
+            var reasoning = TryGetText(msgObj["reasoning_content"])
+                            ?? TryGetText(msgObj["reasoning"])
+                            ?? TryGetText(msgObj["reasoning_details"]);
+            if (!string.IsNullOrEmpty(reasoning))
+            {
+                events.Add(new AiStreamEvent { Kind = AiStreamEventKind.ReasoningDelta, Text = reasoning });
+            }
+
+            var content = TryGetText(msgObj["content"]);
+            if (!string.IsNullOrEmpty(content))
+            {
+                events.Add(new AiStreamEvent { Kind = AiStreamEventKind.TextDelta, Text = content });
+            }
+
+            if (msgObj["tool_calls"] is JsonArray toolCalls)
+            {
+                foreach (var tc in toolCalls)
+                {
+                    if (tc is not JsonObject tcObj) continue;
+                    var fnObj = tcObj["function"] as JsonObject;
+                    var fnName = TryGetString(fnObj?["name"]);
+                    if (string.IsNullOrWhiteSpace(fnName)) continue;
+                    var tcId = TryGetString(tcObj["id"]);
+                    var fnArgs = TryGetString(fnObj?["arguments"]);
+                    events.Add(new AiStreamEvent
+                    {
+                        Kind = AiStreamEventKind.ToolCallCompleted,
+                        ToolCall = new AiToolCall
+                        {
+                            Id = string.IsNullOrWhiteSpace(tcId) ? $"call_{Guid.NewGuid():N}"[..16] : tcId,
+                            Name = fnName,
+                            ArgumentsJson = string.IsNullOrWhiteSpace(fnArgs) ? "{}" : fnArgs
+                        }
+                    });
+                }
+            }
+        }
+
+        if (rootObj["usage"] is JsonObject usageObj)
+        {
+            var detailsObj = usageObj["completion_tokens_details"] as JsonObject;
+            events.Add(new AiStreamEvent
+            {
+                Kind = AiStreamEventKind.Usage,
+                Usage = new TokenUsage
+                {
+                    InputTokens = TryGetInt(usageObj["prompt_tokens"]),
+                    OutputTokens = TryGetInt(usageObj["completion_tokens"]),
+                    ReasoningTokens = TryGetInt(detailsObj?["reasoning_tokens"])
+                }
+            });
+        }
+
+        events.Add(new AiStreamEvent { Kind = AiStreamEventKind.Completed });
+        return events;
+    }
+
+    private static string? ExtractErrorMessage(JsonNode? errNode)
+    {
+        if (errNode is null) return null;
+        if (errNode is JsonValue val)
+        {
+            return val.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s : null;
+        }
+        if (errNode is JsonObject errObj)
+        {
+            return TryGetString(errObj["message"])
+                   ?? TryGetString(errObj["error"])
+                   ?? errObj.ToJsonString();
+        }
+        return errNode.ToJsonString();
+    }
+
+    private static string? TryGetString(JsonNode? node)
+    {
+        if (node is JsonValue val && val.TryGetValue<string>(out var s))
+        {
+            return s;
+        }
+        return null;
+    }
+
+    private static string? TryGetText(JsonNode? node)
+    {
+        if (node is null) return null;
+        if (node is JsonValue val)
+        {
+            return val.TryGetValue<string>(out var s) && !string.IsNullOrEmpty(s) ? s : null;
+        }
+        if (node is JsonObject obj)
+        {
+            return TryGetText(obj["text"])
+                   ?? TryGetText(obj["content"])
+                   ?? TryGetText(obj["thinking"])
+                   ?? TryGetText(obj["summary"])
+                   ?? TryGetText(obj["reasoning"])
+                   ?? TryGetText(obj["value"]);
+        }
+        if (node is JsonArray arr)
+        {
+            var sb = new StringBuilder();
+            foreach (var item in arr)
+            {
+                var part = TryGetText(item);
+                if (!string.IsNullOrEmpty(part))
+                {
+                    sb.Append(part);
+                }
+            }
+            return sb.Length > 0 ? sb.ToString() : null;
+        }
+        return null;
+    }
+
+    private static int TryGetInt(JsonNode? node)
+        => TryGetIntNullable(node, out var value) ? value : 0;
+
+    private static bool TryGetIntNullable(JsonNode? node, out int value)
+    {
+        value = 0;
+        if (node is not JsonValue val) return false;
+        if (val.TryGetValue<int>(out var i))
+        {
+            value = i;
+            return true;
+        }
+        if (val.TryGetValue<long>(out var l))
+        {
+            value = (int)Math.Clamp(l, int.MinValue, int.MaxValue);
+            return true;
+        }
+        if (val.TryGetValue<double>(out var d) && double.IsFinite(d))
+        {
+            value = (int)Math.Clamp(Math.Round(d), int.MinValue, int.MaxValue);
+            return true;
+        }
+        return false;
+    }
+
+    private static bool IsJsonContentType(string? mediaType)
+        => string.Equals(mediaType, "application/json", StringComparison.OrdinalIgnoreCase)
+           || (mediaType is not null && mediaType.EndsWith("+json", StringComparison.OrdinalIgnoreCase));
+
+    private static string FormatRequestException(Exception ex)
+        => ex is OperationCanceledException
+            ? "Request timed out while waiting for the provider."
+            : ex.Message;
 
     internal static List<ModelDescriptor> ParseModelsResponse(string json, ProviderConfig provider)
     {
@@ -421,7 +780,7 @@ public sealed class OpenAiCompatibleClient : IAiProviderClient
         {
             if (kind == ProviderKind.OpenRouter)
             {
-                payload["reasoning"] = request.ThinkingEffort == ThinkingEffort.ExtraHigh
+                payload["reasoning"] = request.ThinkingEffort is ThinkingEffort.ExtraHigh or ThinkingEffort.Max
                     ? new JsonObject { ["max_tokens"] = 32000 }
                     : new JsonObject
                     {
@@ -438,7 +797,7 @@ public sealed class OpenAiCompatibleClient : IAiProviderClient
                 payload["reasoning_effort"] = request.ThinkingEffort switch
                 {
                     ThinkingEffort.Low => "low",
-                    ThinkingEffort.High or ThinkingEffort.ExtraHigh => "high",
+                    ThinkingEffort.High or ThinkingEffort.ExtraHigh or ThinkingEffort.Max => "high",
                     _ => "medium"
                 };
             }
@@ -471,7 +830,11 @@ public sealed class OpenAiCompatibleClient : IAiProviderClient
         return payload;
     }
 
-    private static void ApplyHeaders(HttpRequestMessage req, ProviderConfig provider, string apiKey)
+    private static void ApplyHeaders(
+        HttpRequestMessage req,
+        ProviderConfig provider,
+        string apiKey,
+        bool includeGitHubAccept = false)
     {
         if (!string.IsNullOrWhiteSpace(apiKey))
         {
@@ -491,7 +854,12 @@ public sealed class OpenAiCompatibleClient : IAiProviderClient
 
         if (provider.Kind == ProviderKind.GitHubModels)
         {
-            req.Headers.TryAddWithoutValidation("Accept", "application/vnd.github+json");
+            // Header Accept github+json hanya dipakai pada endpoint katalog model, bukan streaming /chat/completions
+            if (includeGitHubAccept)
+            {
+                req.Headers.Remove("Accept");
+                req.Headers.TryAddWithoutValidation("Accept", "application/vnd.github+json");
+            }
             req.Headers.TryAddWithoutValidation("X-GitHub-Api-Version", "2022-11-28");
         }
 
@@ -499,7 +867,10 @@ public sealed class OpenAiCompatibleClient : IAiProviderClient
         {
             if (!string.IsNullOrWhiteSpace(kv.Key) && !string.IsNullOrWhiteSpace(kv.Value))
             {
-                req.Headers.TryAddWithoutValidation(kv.Key.Trim(), kv.Value.Trim());
+                var headerName = kv.Key.Trim();
+                // Hapus nilai lama terlebih dahulu agar custom header tidak terduplikasi dengan header bawaan
+                req.Headers.Remove(headerName);
+                req.Headers.TryAddWithoutValidation(headerName, kv.Value.Trim());
             }
         }
     }

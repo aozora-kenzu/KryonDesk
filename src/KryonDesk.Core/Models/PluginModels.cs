@@ -19,6 +19,7 @@ public sealed class McpPluginConfig
     public string Command { get; set; } = string.Empty;
     public string Arguments { get; set; } = string.Empty;
     public string EndpointUrl { get; set; } = string.Empty;
+    [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
     public Dictionary<string, string> EnvironmentVariables { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public bool Enabled { get; set; }
     public List<McpToolDefinition> DiscoveredTools { get; set; } = [];
@@ -27,6 +28,7 @@ public sealed class McpPluginConfig
     // Kebijakan izin granular independen dari Composer (sama dengan Built-in Connectors)
     public ConnectorActionPermission ReadGroupDefault { get; set; } = ConnectorActionPermission.Allow;
     public ConnectorActionPermission WriteDeleteGroupDefault { get; set; } = ConnectorActionPermission.Ask;
+    [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
     public Dictionary<string, ConnectorActionPermission> ActionOverrides { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 

@@ -16,6 +16,7 @@ public sealed partial class MainWindowViewModel
     private readonly AgyUsageService? _agyUsage;
     private CliAccountsStoreData _accounts = new();
     private DateTimeOffset _lastAgyQuotaRefresh = DateTimeOffset.MinValue;
+    private int _agyQuotaVersion;
     private bool _suppressProviderEnableCallbacks;
 
     // Antigravity CLI runtime & binary status
@@ -285,68 +286,82 @@ public sealed partial class MainWindowViewModel
     private async Task RefreshAgyStatusAsync()
     {
         if (_agyBinary is null) return;
-        var status = await _agyBinary.DetectAsync(_settings.AgyExecutablePath);
-        var inPath = status.IsInstalled && _agyBinary.IsDirectoryInWindowsPath(status.ExecutablePath);
-        var latestVersion = string.Empty;
-        var updateAvailable = false;
-
-        if (status.IsInstalled && status.IsPortable)
+        try
         {
-            var (okManifest, manifestVer, _) = await _agyBinary.CheckLatestManifestVersionAsync();
-            if (okManifest && !string.IsNullOrWhiteSpace(manifestVer))
+            var status = await _agyBinary.DetectAsync(_settings.AgyExecutablePath);
+            var inPath = status.IsInstalled && _agyBinary.IsDirectoryInWindowsPath(status.ExecutablePath);
+            var latestVersion = string.Empty;
+            var updateAvailable = false;
+
+            if (status.IsInstalled && status.IsPortable)
             {
-                latestVersion = manifestVer;
-                updateAvailable = AgyCliBinaryService.IsNewerVersion(manifestVer, status.Version);
-            }
-        }
-
-        // Cek status autentikasi setiap profil akun yang tersimpan secara terisolasi
-        var authResults = new List<(AgyAccountProfile Profile, AgyAuthStatus Auth)>();
-        if (status.IsInstalled)
-        {
-            foreach (var acc in _accounts.AgyAccounts.ToList())
-            {
-                var auth = await _agyBinary.CheckAuthStatusAsync(acc.Id, _settings.AgyExecutablePath);
-                authResults.Add((acc, auth));
-            }
-        }
-
-        await Dispatcher.UIThread.InvokeAsync(() =>
-        {
-            IsAgyCliInstalled = status.IsInstalled;
-            IsAgyPortableInstalled = status.IsInstalled && status.IsPortable;
-            IsAgyInPath = inPath;
-            AgyLatestVersionText = latestVersion;
-            IsAgyUpdateAvailable = updateAvailable;
-            AgyCliStatusText = status.IsInstalled
-                ? (updateAvailable
-                    ? $"agy {status.Version} ({status.SourceLabel}) · v{latestVersion} available"
-                    : $"agy {status.Version} ({status.SourceLabel})")
-                : "Antigravity CLI (agy) not installed";
-
-            var changed = false;
-            foreach (var (profile, auth) in authResults)
-            {
-                if (auth.CheckFailed) continue;
-                var newEmail = auth.IsAuthenticated && auth.AccountLabel.Contains('@')
-                    ? auth.AccountLabel
-                    : (auth.IsAuthenticated ? profile.Email : string.Empty);
-
-                if (profile.IsAuthenticated != auth.IsAuthenticated ||
-                    !string.Equals(profile.Email, newEmail, StringComparison.Ordinal))
+                var (okManifest, manifestVer, _) = await _agyBinary.CheckLatestManifestVersionAsync();
+                if (okManifest && !string.IsNullOrWhiteSpace(manifestVer))
                 {
-                    profile.IsAuthenticated = auth.IsAuthenticated;
-                    profile.Email = newEmail;
-                    changed = true;
+                    latestVersion = manifestVer;
+                    updateAvailable = AgyCliBinaryService.IsNewerVersion(manifestVer, status.Version);
                 }
             }
 
-            if (changed)
+            // Cek status autentikasi setiap profil akun yang tersimpan secara terisolasi
+            var authResults = new List<(AgyAccountProfile Profile, AgyAuthStatus Auth)>();
+            if (status.IsInstalled)
             {
-                _store.SaveAccounts(_accounts);
+                foreach (var acc in _accounts.AgyAccounts.ToList())
+                {
+                    var auth = await _agyBinary.CheckAuthStatusAsync(acc.Id, _settings.AgyExecutablePath);
+                    authResults.Add((acc, auth));
+                }
             }
-            RebuildAccountCollections();
-        });
+
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                IsAgyCliInstalled = status.IsInstalled;
+                IsAgyPortableInstalled = status.IsInstalled && status.IsPortable;
+                IsAgyInPath = inPath;
+                AgyLatestVersionText = latestVersion;
+                IsAgyUpdateAvailable = updateAvailable;
+                AgyCliStatusText = status.IsInstalled
+                    ? (updateAvailable
+                        ? $"agy {status.Version} ({status.SourceLabel}) · v{latestVersion} available"
+                        : $"agy {status.Version} ({status.SourceLabel})")
+                    : "Antigravity CLI (agy) not installed";
+
+                var changed = false;
+                foreach (var (profile, auth) in authResults)
+                {
+                    if (auth.CheckFailed) continue;
+                    // Pastikan profil belum dihapus saat pengecekan auth berlangsung
+                    if (!_accounts.AgyAccounts.Contains(profile)) continue;
+
+                    var newEmail = auth.IsAuthenticated && auth.AccountLabel.Contains('@')
+                        ? auth.AccountLabel
+                        : (auth.IsAuthenticated ? profile.Email : string.Empty);
+
+                    if (profile.IsAuthenticated != auth.IsAuthenticated ||
+                        !string.Equals(profile.Email, newEmail, StringComparison.Ordinal))
+                    {
+                        profile.IsAuthenticated = auth.IsAuthenticated;
+                        profile.Email = newEmail;
+                        changed = true;
+                    }
+                }
+
+                if (changed)
+                {
+                    _store.SaveAccounts(_accounts);
+                }
+                RebuildAccountCollections();
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            // Abaikan pembatalan normal
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Agy", "Failed to refresh Antigravity CLI status", ex);
+        }
     }
 
     [RelayCommand]
@@ -415,6 +430,11 @@ public sealed partial class MainWindowViewModel
             }
             ShowToast(msg, ok ? "success" : "error");
         }
+        catch (Exception ex)
+        {
+            _log.Error("Agy", "Failed to add Antigravity CLI to PATH", ex);
+            ShowToast($"Failed to add Antigravity CLI to PATH: {ex.Message}", "error");
+        }
         finally
         {
             IsAddingAgyToPath = false;
@@ -429,7 +449,7 @@ public sealed partial class MainWindowViewModel
         _settings.AgyDisableTelemetry = AgyDisableTelemetry;
         _store.SaveSettings(_settings);
         ShowToast("Saved Antigravity CLI runtime options.", "success");
-        _ = RefreshAgyStatusAsync();
+        FireAndForget(RefreshAgyStatusAsync(), nameof(RefreshAgyStatusAsync));
     }
 
     // ==================== Antigravity CLI Multi-Account Commands ====================
@@ -500,6 +520,16 @@ public sealed partial class MainWindowViewModel
                 await RefreshAgyQuotaAsync(force: true);
             }
         }
+        catch (Exception ex)
+        {
+            _log.Error("Agy", $"Sign-in failed for account '{item.DisplayTitle}'", ex);
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                item.StatusText = $"Sign-in failed: {ex.Message}";
+                item.StatusColorHex = "#f87171";
+                ShowToast($"Antigravity sign-in failed: {ex.Message}", "error");
+            });
+        }
         finally
         {
             item.IsBusy = false;
@@ -527,11 +557,23 @@ public sealed partial class MainWindowViewModel
                 RebuildAccountCollections();
                 if (string.Equals(_accounts.ActiveAgyAccountId, item.Id, StringComparison.OrdinalIgnoreCase))
                 {
+                    Interlocked.Increment(ref _agyQuotaVersion);
                     AgyQuotaGroups.Clear();
                     OnPropertyChanged(nameof(HasAgyQuotaGroups));
                     AgyQuotaSummary = "Sign in to an Antigravity CLI account to view live quota";
+                    NotifyActiveAccountFooterChanged();
                 }
                 ShowToast(message, ok ? "info" : "warn");
+            });
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Agy", $"Sign-out failed for account '{item.DisplayTitle}'", ex);
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                item.StatusText = $"Sign-out failed: {ex.Message}";
+                item.StatusColorHex = "#f87171";
+                ShowToast($"Antigravity sign-out failed: {ex.Message}", "error");
             });
         }
         finally
@@ -554,16 +596,25 @@ public sealed partial class MainWindowViewModel
         RebuildAccountCollections();
         ShowToast($"Active Antigravity account switched to '{item.DisplayTitle}'.", "success");
 
-        if (item.Profile.IsAuthenticated)
+        try
         {
-            await RefreshAgyQuotaAsync(force: true);
-            await SyncAgyModelsAsync();
+            if (item.Profile.IsAuthenticated)
+            {
+                await RefreshAgyQuotaAsync(force: true);
+                await SyncAgyModelsAsync();
+            }
+            else
+            {
+                Interlocked.Increment(ref _agyQuotaVersion);
+                AgyQuotaGroups.Clear();
+                OnPropertyChanged(nameof(HasAgyQuotaGroups));
+                AgyQuotaSummary = $"Account '{item.DisplayTitle}' is not signed in yet.";
+                NotifyActiveAccountFooterChanged();
+            }
         }
-        else
+        catch (Exception ex)
         {
-            AgyQuotaGroups.Clear();
-            OnPropertyChanged(nameof(HasAgyQuotaGroups));
-            AgyQuotaSummary = $"Account '{item.DisplayTitle}' is not signed in yet.";
+            _log.Error("Agy", $"Failed to refresh state after switching Antigravity account to '{item.DisplayTitle}'", ex);
         }
     }
 
@@ -582,15 +633,98 @@ public sealed partial class MainWindowViewModel
                 }
                 _store.SaveAccounts(_accounts);
                 _agyBinary?.DeleteAccountSessionDirectory(item.Id);
+                Interlocked.Increment(ref _agyQuotaVersion);
                 RebuildAccountCollections();
                 AgyQuotaGroups.Clear();
                 OnPropertyChanged(nameof(HasAgyQuotaGroups));
+                NotifyActiveAccountFooterChanged();
                 ShowToast($"Removed Antigravity account '{item.DisplayTitle}'.", "info");
                 if (_accounts.GetActiveAgyAccount()?.IsAuthenticated == true)
                 {
-                    _ = RefreshAgyQuotaAsync(force: true);
+                    FireAndForget(RefreshAgyQuotaAsync(force: true), nameof(RefreshAgyQuotaAsync));
                 }
             });
+    }
+
+    // Gabungkan hasil muat ulang akun secara in-place agar referensi profil akun aktif tidak terputus
+    private void MergeAccountsFromStoreInPlace(CliAccountsStoreData loaded)
+    {
+        var loadedAgyById = loaded.AgyAccounts.ToDictionary(a => a.Id, StringComparer.OrdinalIgnoreCase);
+        _accounts.AgyAccounts.RemoveAll(a => !loadedAgyById.ContainsKey(a.Id));
+        foreach (var src in loaded.AgyAccounts)
+        {
+            var existing = _accounts.AgyAccounts.FirstOrDefault(a => a.Id.Equals(src.Id, StringComparison.OrdinalIgnoreCase));
+            if (existing is not null)
+            {
+                if (!string.IsNullOrWhiteSpace(src.PlanLabel))
+                {
+                    existing.PlanLabel = src.PlanLabel;
+                }
+                if (!string.IsNullOrWhiteSpace(src.Email))
+                {
+                    existing.Email = src.Email;
+                }
+                if (!string.IsNullOrWhiteSpace(src.Label))
+                {
+                    existing.Label = src.Label;
+                }
+                existing.IsAuthenticated = src.IsAuthenticated;
+                if (src.LastUsedAt.HasValue && (!existing.LastUsedAt.HasValue || src.LastUsedAt > existing.LastUsedAt))
+                {
+                    existing.LastUsedAt = src.LastUsedAt;
+                }
+            }
+            else
+            {
+                _accounts.AgyAccounts.Add(src);
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(_accounts.ActiveAgyAccountId) ||
+            !_accounts.AgyAccounts.Any(a => a.Id.Equals(_accounts.ActiveAgyAccountId, StringComparison.OrdinalIgnoreCase)))
+        {
+            _accounts.ActiveAgyAccountId = loaded.ActiveAgyAccountId;
+        }
+
+        var loadedCopilotById = loaded.CopilotAccounts.ToDictionary(a => a.Id, StringComparer.OrdinalIgnoreCase);
+        _accounts.CopilotAccounts.RemoveAll(a => !loadedCopilotById.ContainsKey(a.Id));
+        foreach (var src in loaded.CopilotAccounts)
+        {
+            var existing = _accounts.CopilotAccounts.FirstOrDefault(a => a.Id.Equals(src.Id, StringComparison.OrdinalIgnoreCase));
+            if (existing is not null)
+            {
+                if (!string.IsNullOrWhiteSpace(src.PlanLabel))
+                {
+                    existing.PlanLabel = src.PlanLabel;
+                }
+                if (!string.IsNullOrWhiteSpace(src.AccountLogin))
+                {
+                    existing.AccountLogin = src.AccountLogin;
+                }
+                if (!string.IsNullOrWhiteSpace(src.Label))
+                {
+                    existing.Label = src.Label;
+                }
+                if (!string.IsNullOrWhiteSpace(src.EncryptedPat))
+                {
+                    existing.EncryptedPat = src.EncryptedPat;
+                }
+                if (src.LastUsedAt.HasValue && (!existing.LastUsedAt.HasValue || src.LastUsedAt > existing.LastUsedAt))
+                {
+                    existing.LastUsedAt = src.LastUsedAt;
+                }
+            }
+            else
+            {
+                _accounts.CopilotAccounts.Add(src);
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(_accounts.ActiveCopilotAccountId) ||
+            !_accounts.CopilotAccounts.Any(a => a.Id.Equals(_accounts.ActiveCopilotAccountId, StringComparison.OrdinalIgnoreCase)))
+        {
+            _accounts.ActiveCopilotAccountId = loaded.ActiveCopilotAccountId;
+        }
     }
 
     [RelayCommand]
@@ -610,13 +744,14 @@ public sealed partial class MainWindowViewModel
         {
             var models = await _router.RefreshModelsAsync(agyProvider, CancellationToken.None, activeAccount.Id);
             _store.SaveProviders(_providers);
-            _accounts = _store.LoadAccounts(_providers);
+            MergeAccountsFromStoreInPlace(_store.LoadAccounts(_providers));
             RebuildAccountCollections();
             RefreshAvailableModels();
             ShowToast($"Synced {models.Count} Antigravity CLI models ({activeAccount.DisplayTitle}).", "success");
         }
         catch (Exception ex)
         {
+            _log.Error("Agy", "Antigravity model sync failed", ex);
             ShowToast($"Antigravity model sync failed: {ex.Message}", "error");
         }
     }
@@ -630,14 +765,17 @@ public sealed partial class MainWindowViewModel
 
     private async Task RefreshAgyQuotaAsync(bool force)
     {
-        if (_agyUsage is null || IsRefreshingAgyQuota) return;
-        if (!force && (DateTimeOffset.UtcNow - _lastAgyQuotaRefresh).TotalSeconds < 20) return;
+        if (_agyUsage is null) return;
+        if (!force && (IsRefreshingAgyQuota || (DateTimeOffset.UtcNow - _lastAgyQuotaRefresh).TotalSeconds < 20)) return;
 
+        var version = Interlocked.Increment(ref _agyQuotaVersion);
         var activeAccount = _accounts.GetActiveAgyAccount();
         if (activeAccount is null || !activeAccount.IsAuthenticated)
         {
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
+                if (Volatile.Read(ref _agyQuotaVersion) != version) return;
+                IsRefreshingAgyQuota = false;
                 AgyQuotaGroups.Clear();
                 OnPropertyChanged(nameof(HasAgyQuotaGroups));
                 AgyQuotaSummary = activeAccount is null
@@ -648,15 +786,24 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
+        var targetAccountId = activeAccount.Id;
         IsRefreshingAgyQuota = true;
         _lastAgyQuotaRefresh = DateTimeOffset.UtcNow;
         try
         {
-            var quota = await _agyUsage.TryFetchRealtimeQuotaAsync(activeAccount.Id, _settings.AgyExecutablePath);
+            var quota = await _agyUsage.TryFetchRealtimeQuotaAsync(targetAccountId, _settings.AgyExecutablePath);
             if (quota is null) return;
 
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
+                // Abaikan respons terlambat jika permintaan lebih baru sudah jalan atau akun aktif berganti
+                if (Volatile.Read(ref _agyQuotaVersion) != version) return;
+                var currentActive = _accounts.GetActiveAgyAccount();
+                if (currentActive is null || !currentActive.Id.Equals(targetAccountId, StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+
                 AgyQuotaGroups.Clear();
                 foreach (var grp in quota.Groups)
                 {
@@ -668,15 +815,15 @@ public sealed partial class MainWindowViewModel
                 var changed = false;
                 if (!string.IsNullOrWhiteSpace(quota.PlanLabel) &&
                     !quota.PlanLabel.Equals("Antigravity CLI", StringComparison.OrdinalIgnoreCase) &&
-                    !string.Equals(activeAccount.PlanLabel, quota.PlanLabel, StringComparison.Ordinal))
+                    !string.Equals(currentActive.PlanLabel, quota.PlanLabel, StringComparison.Ordinal))
                 {
-                    activeAccount.PlanLabel = quota.PlanLabel;
+                    currentActive.PlanLabel = quota.PlanLabel;
                     changed = true;
                 }
                 if (!string.IsNullOrWhiteSpace(quota.AccountEmail) &&
-                    !string.Equals(activeAccount.Email, quota.AccountEmail, StringComparison.Ordinal))
+                    !string.Equals(currentActive.Email, quota.AccountEmail, StringComparison.Ordinal))
                 {
-                    activeAccount.Email = quota.AccountEmail;
+                    currentActive.Email = quota.AccountEmail;
                     changed = true;
                 }
                 if (changed)
@@ -689,9 +836,20 @@ public sealed partial class MainWindowViewModel
                 NotifyActiveAccountFooterChanged();
             });
         }
+        catch (OperationCanceledException)
+        {
+            // Abaikan pembatalan normal
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Agy", "Failed to refresh Antigravity live quota", ex);
+        }
         finally
         {
-            IsRefreshingAgyQuota = false;
+            if (Volatile.Read(ref _agyQuotaVersion) == version)
+            {
+                IsRefreshingAgyQuota = false;
+            }
         }
     }
 
@@ -732,10 +890,18 @@ public sealed partial class MainWindowViewModel
         RebuildAccountCollections();
         ShowToast($"Added GitHub Copilot account '{label}' (PAT encrypted with DPAPI).", "success");
 
-        var createdVm = CopilotAccounts.FirstOrDefault(a => a.Id == profile.Id);
-        if (createdVm is not null)
+        try
         {
-            await TestCopilotAccountAsync(createdVm);
+            var createdVm = CopilotAccounts.FirstOrDefault(a => a.Id == profile.Id);
+            if (createdVm is not null)
+            {
+                await TestCopilotAccountAsync(createdVm);
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Copilot", $"Failed to test newly added Copilot account '{label}'", ex);
+            ShowToast($"Failed to test Copilot account: {ex.Message}", "error");
         }
     }
 
@@ -758,7 +924,7 @@ public sealed partial class MainWindowViewModel
 
         if (item.IsActive && item.HasSavedPat)
         {
-            _ = RefreshCopilotQuotaAsync(force: true);
+            FireAndForget(RefreshCopilotQuotaAsync(force: true), nameof(RefreshCopilotQuotaAsync));
         }
     }
 
@@ -776,7 +942,14 @@ public sealed partial class MainWindowViewModel
         RebuildAccountCollections();
         ShowToast($"Active GitHub Copilot account switched to '{item.DisplayTitle}'.", "success");
 
-        await RefreshCopilotQuotaAsync(force: true);
+        try
+        {
+            await RefreshCopilotQuotaAsync(force: true);
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Copilot", $"Failed to refresh quota after switching Copilot account to '{item.DisplayTitle}'", ex);
+        }
     }
 
     [RelayCommand]
@@ -836,6 +1009,16 @@ public sealed partial class MainWindowViewModel
                 ShowToast($"{item.DisplayTitle}: {msg}", ok ? "success" : "error");
             });
         }
+        catch (Exception ex)
+        {
+            _log.Error("Copilot", $"Connection test failed for Copilot account '{item.DisplayTitle}'", ex);
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                item.StatusText = ex.Message;
+                item.StatusColorHex = "#f87171";
+                ShowToast($"{item.DisplayTitle}: {ex.Message}", "error");
+            });
+        }
         finally
         {
             item.IsBusy = false;
@@ -864,6 +1047,7 @@ public sealed partial class MainWindowViewModel
         }
         catch (Exception ex)
         {
+            _log.Error("Copilot", "Copilot model sync failed", ex);
             ShowToast($"Copilot model sync failed: {ex.Message}", "error");
         }
     }
@@ -884,7 +1068,7 @@ public sealed partial class MainWindowViewModel
                 _store.SaveAccounts(_accounts);
                 RebuildAccountCollections();
                 ShowToast($"Removed Copilot account '{item.DisplayTitle}'.", "info");
-                _ = RefreshCopilotQuotaAsync(force: true);
+                FireAndForget(RefreshCopilotQuotaAsync(force: true), nameof(RefreshCopilotQuotaAsync));
             });
     }
 }

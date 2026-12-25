@@ -20,7 +20,7 @@ using KryonDesk.Core.SystemServices;
 
 namespace KryonDesk.App.ViewModels;
 
-public sealed partial class MainWindowViewModel : ObservableObject
+public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 {
     private readonly WorkspaceStore _store;
     private readonly AppLogService _log;
@@ -47,9 +47,27 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private readonly List<string> _navBackStack = [];
     private readonly List<string> _navForwardStack = [];
-    private readonly HashSet<string> _sessionApprovedTools = new(StringComparer.OrdinalIgnoreCase);
+    // Ganti instance saat berpindah/membuat percakapan agar turn background lama tidak mengalami concurrent mutation
+    private HashSet<string> _sessionApprovedTools = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _deletedConversationIds = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SemaphoreSlim _approvalGate = new(1, 1);
+    private readonly Action<AppLogEntry> _onLogAdded;
+    private readonly object _autocompleteCacheLock = new();
+    private bool _disposed;
+    private bool _isLoadingConversation;
+    private CancellationTokenSource? _contextRingDebounceCts;
+    private long _autocompleteVersion;
+    private string? _cachedSkillsWorkspace;
+    private DateTimeOffset _cachedSkillsTime = DateTimeOffset.MinValue;
+    private List<PortableSkillItem> _cachedSkills = [];
+    private string? _cachedFilesWorkspace;
+    private DateTimeOffset _cachedFilesTime = DateTimeOffset.MinValue;
+    private List<(string Full, string Rel)> _cachedWorkspaceFiles = [];
+    private static readonly TimeSpan AutocompleteCacheTtl = TimeSpan.FromSeconds(10);
     private int _loadedMessageStartIndex;
     private int _earlierLoadVersion;
+    private long _gitInfoVersion;
+    private long _copilotQuotaVersion;
 
     public WorkspaceStore Store => _store;
     public WindowStateService WindowStateService => _windowStateService;
@@ -96,6 +114,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     // Settings observable fields
     [ObservableProperty] private string _displayName = "AKZ";
     [ObservableProperty] private AppFontOptionViewModel? _selectedFontOption;
+    [ObservableProperty] private IconColorModeOptionViewModel? _selectedIconColorModeOption;
     [ObservableProperty] private string _preferredIdeCommand = "zed";
     [ObservableProperty] private bool _forceSmoothAnimations = true;
     [ObservableProperty] private bool _reducedMotion;
@@ -104,12 +123,27 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private bool _enableDesktopNotifications = true;
     [ObservableProperty] private bool _enableNotificationSound = true;
     [ObservableProperty] private bool _notifyOnlyWhenUnfocused;
+    [ObservableProperty] private NotificationSoundOptionViewModel? _selectedNotificationSoundOption;
+    [ObservableProperty] private int _notificationVolume = 80;
+    [ObservableProperty] private string _customNotificationSoundFileName = string.Empty;
     [ObservableProperty] private int _maxAgentSteps = 15;
     [ObservableProperty] private string _systemPromptOverride = string.Empty;
     private bool _suppressFontPersist;
+    private bool _suppressIconColorPersist;
+    private bool _suppressNotificationPersist;
 
     public ObservableCollection<AppFontOptionViewModel> AvailableFonts { get; } = [];
     public FontFamily SelectedFontPreviewFamily => SelectedFontOption?.PreviewFontFamily ?? Services.AppFontManager.CurrentFontFamily;
+
+    public ObservableCollection<IconColorModeOptionViewModel> AvailableIconColorModes { get; } = [];
+
+    public ObservableCollection<NotificationSoundOptionViewModel> AvailableNotificationSounds { get; } = [];
+    public Action? PreviewNotificationSoundRequested { get; set; }
+    public bool IsCustomNotificationSoundSelected => SelectedNotificationSoundOption?.Id == NotificationSoundCatalog.CustomSoundId;
+    public string NotificationVolumeText => $"{NotificationVolume}%";
+    public string CustomNotificationSoundDisplay => string.IsNullOrWhiteSpace(CustomNotificationSoundFileName)
+        ? "No custom WAV selected"
+        : CustomNotificationSoundFileName;
 
     // Active conversation / composer state
     [ObservableProperty] private string _promptText = string.Empty;
@@ -401,24 +435,53 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             LiveLogs.Add(entry);
         }
-        _log.LogAdded += entry => Dispatcher.UIThread.Post(() =>
+        _onLogAdded = entry => Dispatcher.UIThread.Post(() =>
         {
+            if (_disposed) return;
             LiveLogs.Add(entry);
             while (LiveLogs.Count > 300)
             {
                 LiveLogs.RemoveAt(0);
             }
         });
+        _log.LogAdded += _onLogAdded;
+
+        Attachments.CollectionChanged += (_, _) =>
+        {
+            if (_disposed) return;
+            OnPropertyChanged(nameof(HasAttachments));
+            ScheduleContextRingUpdate();
+        };
 
         if (_settings.AutoCheckUpdates)
         {
-            _ = CheckForUpdatesAsync(silentIfUpToDate: true);
+            FireAndForget(CheckForUpdatesAsync(silentIfUpToDate: true), nameof(CheckForUpdatesAsync));
         }
 
-        _ = RefreshCopilotStatusAsync();
-        _ = RefreshCopilotQuotaAsync(force: false);
-        _ = RefreshAgyStatusAsync();
-        _ = RefreshAgyQuotaAsync(force: false);
+        FireAndForget(RefreshCopilotStatusAsync(), nameof(RefreshCopilotStatusAsync));
+        FireAndForget(RefreshCopilotQuotaAsync(force: false), nameof(RefreshCopilotQuotaAsync));
+        FireAndForget(RefreshAgyStatusAsync(), nameof(RefreshAgyStatusAsync));
+        FireAndForget(RefreshAgyQuotaAsync(force: false), nameof(RefreshAgyQuotaAsync));
+    }
+
+    private void FireAndForget(Task task, string operationName)
+    {
+        _ = ObserveAsync(task, operationName);
+    }
+
+    private async Task ObserveAsync(Task task, string operationName)
+    {
+        try
+        {
+            await task.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            _log.Error("UI", $"Background operation '{operationName}' failed", ex);
+        }
     }
 
     partial void OnActiveViewChanged(string value)
@@ -434,18 +497,21 @@ public sealed partial class MainWindowViewModel : ObservableObject
         OnPropertyChanged(nameof(IsGitTab));
         OnPropertyChanged(nameof(IsTerminalTab));
         OnPropertyChanged(nameof(IsLogsTab));
+        OnPropertyChanged(nameof(IsFilesTab));
         OnPropertyChanged(nameof(DiffTabForeground));
         OnPropertyChanged(nameof(GitTabForeground));
         OnPropertyChanged(nameof(TerminalTabForeground));
         OnPropertyChanged(nameof(LogsTabForeground));
+        OnPropertyChanged(nameof(FilesTabForeground));
         OnPropertyChanged(nameof(DiffTabBackground));
         OnPropertyChanged(nameof(GitTabBackground));
         OnPropertyChanged(nameof(TerminalTabBackground));
         OnPropertyChanged(nameof(LogsTabBackground));
+        OnPropertyChanged(nameof(FilesTabBackground));
 
         if (value == "Git")
         {
-            _ = RefreshGitWorkbenchAsync();
+            FireAndForget(RefreshGitWorkbenchAsync(), nameof(RefreshGitWorkbenchAsync));
         }
     }
 
@@ -460,13 +526,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (value == "Usage")
         {
             RefreshUsageSummary();
-            _ = RefreshAgyQuotaAsync(force: false);
-            _ = RefreshCopilotQuotaAsync(force: false);
+            FireAndForget(RefreshAgyQuotaAsync(force: false), nameof(RefreshAgyQuotaAsync));
+            FireAndForget(RefreshCopilotQuotaAsync(force: false), nameof(RefreshCopilotQuotaAsync));
         }
         else if (value == "Accounts")
         {
-            _ = RefreshAgyStatusAsync();
-            _ = RefreshCopilotStatusAsync();
+            FireAndForget(RefreshAgyStatusAsync(), nameof(RefreshAgyStatusAsync));
+            FireAndForget(RefreshCopilotStatusAsync(), nameof(RefreshCopilotStatusAsync));
         }
     }
 
@@ -481,16 +547,18 @@ public sealed partial class MainWindowViewModel : ObservableObject
         OnPropertyChanged(nameof(ProjectPillText));
         OnPropertyChanged(nameof(BreadcrumbText));
         OnPropertyChanged(nameof(HasBreadcrumb));
-        if (_activeConversation is not null &&
+        if (!_isLoadingConversation &&
+            _activeConversation is not null &&
             ConversationContextGuard.ShouldSyncConversationProject(_activeConversation.Id, _generatingConversationId))
         {
             _activeConversation.ProjectId = value?.Id;
+            PersistActiveConversationMetadataIfSaved();
         }
         if (value is not null)
         {
             SelectedHostMode = value.HostMode;
             SelectedSshHost = value.SshHostId is null ? null : _sshHosts.FirstOrDefault(h => h.Id == value.SshHostId);
-            _ = RefreshGitInfoAsync(value.LocalPath);
+            FireAndForget(RefreshGitInfoAsync(value.LocalPath), nameof(RefreshGitInfoAsync));
         }
         else
         {
@@ -500,18 +568,51 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    partial void OnSelectedHostModeChanged(HostMode value) => OnPropertyChanged(nameof(HostPillText));
-    partial void OnSelectedSshHostChanged(SshHostConfig? value) => OnPropertyChanged(nameof(HostPillText));
+    partial void OnSelectedHostModeChanged(HostMode value)
+    {
+        if (!_isLoadingConversation &&
+            _activeConversation is not null &&
+            ConversationContextGuard.ShouldSyncConversationProject(_activeConversation.Id, _generatingConversationId))
+        {
+            _activeConversation.HostMode = value;
+            PersistActiveConversationMetadataIfSaved();
+        }
+        OnPropertyChanged(nameof(HostPillText));
+    }
+
+    partial void OnSelectedSshHostChanged(SshHostConfig? value)
+    {
+        if (!_isLoadingConversation &&
+            _activeConversation is not null &&
+            ConversationContextGuard.ShouldSyncConversationProject(_activeConversation.Id, _generatingConversationId))
+        {
+            _activeConversation.SshHostId = value?.Id;
+            PersistActiveConversationMetadataIfSaved();
+        }
+        OnPropertyChanged(nameof(HostPillText));
+    }
+
     partial void OnSelectedProviderChanged(ProviderConfig? value)
     {
+        if (!_isLoadingConversation && _activeConversation is not null)
+        {
+            _activeConversation.ProviderId = value?.Id;
+            PersistActiveConversationMetadataIfSaved();
+        }
         OnPropertyChanged(nameof(ActiveModelLabel));
         NotifyActiveAccountFooterChanged();
     }
+
     partial void OnSelectedModelChanged(ModelDescriptor? value)
     {
-        if (value is not null)
+        if (value is not null && !_isLoadingConversation)
         {
             SelectedThinkingEffort = GetModelEffort(value);
+        }
+        if (!_isLoadingConversation && _activeConversation is not null)
+        {
+            _activeConversation.ModelId = value?.Id;
+            PersistActiveConversationMetadataIfSaved();
         }
         OnPropertyChanged(nameof(ActiveModelLabel));
         NotifyActiveAccountFooterChanged();
@@ -520,14 +621,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     partial void OnSelectedThinkingEffortChanged(ThinkingEffort value)
     {
+        if (!_isLoadingConversation && _activeConversation is not null)
+        {
+            _activeConversation.ThinkingEffort = value;
+            PersistActiveConversationMetadataIfSaved();
+        }
         OnPropertyChanged(nameof(ActiveModelLabel));
     }
 
     partial void OnSelectedWorkspaceModeChanged(WorkspaceMode value)
     {
-        if (_activeConversation is not null)
+        if (!_isLoadingConversation && _activeConversation is not null)
         {
             _activeConversation.WorkspaceMode = value;
+            PersistActiveConversationMetadataIfSaved();
         }
         OnPropertyChanged(nameof(IsAgentMode));
         OnPropertyChanged(nameof(IsChatOnlyMode));
@@ -537,9 +644,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     partial void OnSelectedPermissionModeChanged(PermissionMode value)
     {
-        if (_activeConversation is not null)
+        if (!_isLoadingConversation && _activeConversation is not null)
         {
             _activeConversation.PermissionMode = value;
+            PersistActiveConversationMetadataIfSaved();
         }
         OnPropertyChanged(nameof(PermissionPillText));
         OnPropertyChanged(nameof(IsRequestReviewMode));
@@ -552,7 +660,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     partial void OnSearchQueryChanged(string value) => RebuildSearchResults();
 
-    partial void OnPromptTextChanged(string value) => UpdateAutocomplete(value);
+    partial void OnPromptTextChanged(string value)
+    {
+        UpdateAutocomplete(value);
+        ScheduleContextRingUpdate();
+    }
 
     partial void OnModelSearchQueryChanged(string value)
     {
@@ -597,52 +709,59 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (contextLines.Count == 0) return;
 
         var relativePath = value.RelativePath;
-        _ = Task.Run(() =>
+        FireAndForget(Task.Run(() =>
         {
-            var highlighted = new List<(int Index, List<KryonDesk.App.Controls.HighlightToken> Tokens)>(contextLines.Count);
-            foreach (var (idx, text) in contextLines)
+            try
             {
-                if (Volatile.Read(ref _diffHighlightVersion) != version)
+                var highlighted = new List<(int Index, List<KryonDesk.App.Controls.HighlightToken> Tokens)>(contextLines.Count);
+                foreach (var (idx, text) in contextLines)
                 {
-                    return;
-                }
-
-                var tokens = KryonDesk.App.Controls.CodeSyntaxHighlighter.HighlightSingleLine(text, relativePath);
-                if (tokens is { Count: > 0 })
-                {
-                    highlighted.Add((idx, tokens));
-                }
-            }
-
-            if (highlighted.Count == 0 || Volatile.Read(ref _diffHighlightVersion) != version)
-            {
-                return;
-            }
-
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (_diffHighlightVersion != version || !ReferenceEquals(SelectedDiffFile, value))
-                {
-                    return;
-                }
-
-                foreach (var (idx, tokens) in highlighted)
-                {
-                    if (idx < 0 || idx >= SelectedDiffLines.Count) continue;
-                    var existing = SelectedDiffLines[idx];
-                    SelectedDiffLines[idx] = new DiffLineViewModel
+                    if (Volatile.Read(ref _diffHighlightVersion) != version)
                     {
-                        Prefix = existing.Prefix,
-                        Text = existing.Text,
-                        BackgroundHex = existing.BackgroundHex,
-                        ForegroundHex = existing.ForegroundHex,
-                        EmphasisBackgroundHex = existing.EmphasisBackgroundHex,
-                        Spans = existing.Spans,
-                        SyntaxTokens = tokens
-                    };
+                        return;
+                    }
+
+                    var tokens = KryonDesk.App.Controls.CodeSyntaxHighlighter.HighlightSingleLine(text, relativePath);
+                    if (tokens is { Count: > 0 })
+                    {
+                        highlighted.Add((idx, tokens));
+                    }
                 }
-            }, DispatcherPriority.Background);
-        });
+
+                if (highlighted.Count == 0 || Volatile.Read(ref _diffHighlightVersion) != version)
+                {
+                    return;
+                }
+
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (_diffHighlightVersion != version || !ReferenceEquals(SelectedDiffFile, value))
+                    {
+                        return;
+                    }
+
+                    foreach (var (idx, tokens) in highlighted)
+                    {
+                        if (idx < 0 || idx >= SelectedDiffLines.Count) continue;
+                        var existing = SelectedDiffLines[idx];
+                        SelectedDiffLines[idx] = new DiffLineViewModel
+                        {
+                            Prefix = existing.Prefix,
+                            Text = existing.Text,
+                            BackgroundHex = existing.BackgroundHex,
+                            ForegroundHex = existing.ForegroundHex,
+                            EmphasisBackgroundHex = existing.EmphasisBackgroundHex,
+                            Spans = existing.Spans,
+                            SyntaxTokens = tokens
+                        };
+                    }
+                }, DispatcherPriority.Background);
+            }
+            catch (Exception ex)
+            {
+                _log.Error("Diff", "Syntax highlight failed", ex);
+            }
+        }), "HighlightDiffLines");
     }
 
     partial void OnSelectedFontOptionChanged(AppFontOptionViewModel? value)
@@ -657,9 +776,21 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
+    partial void OnSelectedIconColorModeOptionChanged(IconColorModeOptionViewModel? value)
+    {
+        if (value is null) return;
+        Services.AppIconThemeManager.ApplyMode(value.Mode);
+        if (!_suppressIconColorPersist)
+        {
+            _settings.IconColorMode = IconColorModeCatalog.Normalize(value.Mode);
+            _store.SaveSettings(_settings);
+        }
+    }
+
     partial void OnForceSmoothAnimationsChanged(bool value)
     {
         if (value && ReducedMotion) ReducedMotion = false;
+        Services.AppAnimationPolicy.ForceSmoothAnimations = value;
         _settings.ForceSmoothAnimations = value;
         _settings.ReducedMotion = ReducedMotion;
         _store.SaveSettings(_settings);
@@ -698,6 +829,33 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _store.SaveSettings(_settings);
     }
 
+    partial void OnSelectedNotificationSoundOptionChanged(NotificationSoundOptionViewModel? value)
+    {
+        OnPropertyChanged(nameof(IsCustomNotificationSoundSelected));
+        if (_suppressNotificationPersist || value is null) return;
+        _settings.NotificationSoundId = NotificationSoundCatalog.NormalizeId(value.Id);
+        _store.SaveSettings(_settings);
+    }
+
+    partial void OnNotificationVolumeChanged(int value)
+    {
+        var clamped = Math.Clamp(value, 0, 100);
+        if (clamped != value)
+        {
+            NotificationVolume = clamped;
+            return;
+        }
+        OnPropertyChanged(nameof(NotificationVolumeText));
+        if (_suppressNotificationPersist) return;
+        _settings.NotificationVolume = clamped;
+        _store.SaveSettings(_settings);
+    }
+
+    partial void OnCustomNotificationSoundFileNameChanged(string value)
+    {
+        OnPropertyChanged(nameof(CustomNotificationSoundDisplay));
+    }
+
     private void ApplySettingsToVm()
     {
         if (AvailableFonts.Count == 0)
@@ -705,6 +863,22 @@ public sealed partial class MainWindowViewModel : ObservableObject
             foreach (var font in AppFontCatalog.BuiltInFonts)
             {
                 AvailableFonts.Add(new AppFontOptionViewModel(font, Services.AppFontManager.GetFontFamily(font.FamilyName)));
+            }
+        }
+
+        if (AvailableIconColorModes.Count == 0)
+        {
+            foreach (var mode in IconColorModeCatalog.BuiltInModes)
+            {
+                AvailableIconColorModes.Add(new IconColorModeOptionViewModel(mode));
+            }
+        }
+
+        if (AvailableNotificationSounds.Count == 0)
+        {
+            foreach (var sound in NotificationSoundCatalog.BuiltInSounds)
+            {
+                AvailableNotificationSounds.Add(new NotificationSoundOptionViewModel(sound));
             }
         }
 
@@ -721,21 +895,48 @@ public sealed partial class MainWindowViewModel : ObservableObject
             _suppressFontPersist = false;
         }
 
+        var normalizedIconMode = IconColorModeCatalog.Normalize(_settings.IconColorMode);
+        _suppressIconColorPersist = true;
+        try
+        {
+            SelectedIconColorModeOption = AvailableIconColorModes.FirstOrDefault(m => m.Mode == normalizedIconMode)
+                                          ?? AvailableIconColorModes.FirstOrDefault();
+            Services.AppIconThemeManager.ApplyMode(normalizedIconMode);
+        }
+        finally
+        {
+            _suppressIconColorPersist = false;
+        }
+
         DisplayName = string.IsNullOrWhiteSpace(_settings.DisplayName) ? "AKZ" : _settings.DisplayName;
         PreferredIdeCommand = string.IsNullOrWhiteSpace(_settings.PreferredIdeCommand) ? "zed" : _settings.PreferredIdeCommand;
         ForceSmoothAnimations = _settings.ForceSmoothAnimations;
+        Services.AppAnimationPolicy.ForceSmoothAnimations = ForceSmoothAnimations;
         ReducedMotion = _settings.ReducedMotion;
         AutoCheckUpdates = _settings.AutoCheckUpdates;
         AutoGenerateTitles = _settings.AutoGenerateTitles;
         EnableDesktopNotifications = _settings.EnableDesktopNotifications;
         EnableNotificationSound = _settings.EnableNotificationSound;
         NotifyOnlyWhenUnfocused = _settings.NotifyOnlyWhenUnfocused;
+        _suppressNotificationPersist = true;
+        try
+        {
+            var soundId = NotificationSoundCatalog.NormalizeId(_settings.NotificationSoundId);
+            SelectedNotificationSoundOption = AvailableNotificationSounds.FirstOrDefault(s =>
+                s.Id.Equals(soundId, StringComparison.OrdinalIgnoreCase)) ?? AvailableNotificationSounds.FirstOrDefault();
+            NotificationVolume = Math.Clamp(_settings.NotificationVolume, 0, 100);
+            CustomNotificationSoundFileName = _settings.CustomNotificationSoundFileName ?? string.Empty;
+        }
+        finally
+        {
+            _suppressNotificationPersist = false;
+        }
         MaxAgentSteps = _settings.MaxAgentSteps;
         SystemPromptOverride = _settings.SystemPromptOverride;
         IsSidebarVisible = _settings.SidebarVisible;
         SidebarWidth = _settings.SidebarWidth >= 200 ? Math.Clamp(_settings.SidebarWidth, 200, 480) : 260;
         IsRightPanelVisible = _settings.RightPanelVisible;
-        RightPanelWidth = _settings.RightPanelWidth >= 300 ? Math.Clamp(_settings.RightPanelWidth, 300, 780) : 420;
+        RightPanelWidth = _settings.RightPanelWidth >= 300 ? Math.Clamp(_settings.RightPanelWidth, 300, 1100) : 420;
         SelectedWorkspaceMode = _settings.DefaultWorkspaceMode;
         SelectedPermissionMode = _settings.DefaultPermissionMode;
         AgyExecutablePath = _settings.AgyExecutablePath ?? string.Empty;
@@ -1173,6 +1374,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public void SaveSidebarWidth(double width)
     {
+        // Pertahankan sentinel <= 0 untuk mode auto-fit saat aplikasi dibuka ulang
+        if (width <= 0)
+        {
+            _settings.SidebarWidth = 0;
+            _store.SaveSettings(_settings);
+            return;
+        }
+
         var clamped = Math.Clamp(Math.Round(width), 200, 480);
         SidebarWidth = clamped;
         _settings.SidebarWidth = clamped;
@@ -1181,7 +1390,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public void SaveRightPanelWidth(double width)
     {
-        var clamped = Math.Clamp(Math.Round(width), 300, 780);
+        var clamped = Math.Clamp(Math.Round(width), 300, 1100);
         RightPanelWidth = clamped;
         _settings.RightPanelWidth = clamped;
         _store.SaveSettings(_settings);
@@ -1235,6 +1444,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
         OnPropertyChanged(nameof(HasCustomMcpPlugins));
     }
 
+    private void PersistActiveConversationMetadataIfSaved()
+    {
+        if (_isLoadingConversation || _activeConversation is null) return;
+        if (_deletedConversationIds.Contains(_activeConversation.Id)) return;
+        if (_activeConversation.Messages.Count == 0) return;
+        if (!_conversations.Any(c => c.Id == _activeConversation.Id)) return;
+        _store.SaveConversation(_activeConversation, touchTimestamp: false);
+    }
+
     private ConversationRecord CreateFreshConversation(ProjectItem? project)
     {
         return new ConversationRecord
@@ -1244,29 +1462,45 @@ public sealed partial class MainWindowViewModel : ObservableObject
             SshHostId = project?.SshHostId ?? SelectedSshHost?.Id,
             ProviderId = SelectedProvider?.Id,
             ModelId = SelectedModel?.Id,
+            ThinkingEffort = SelectedThinkingEffort,
+            WorkspaceMode = SelectedWorkspaceMode,
             PermissionMode = SelectedPermissionMode
         };
     }
 
     private async Task RefreshGitInfoAsync(string path)
     {
-        GitBranches.Clear();
-        var isGit = GitService.IsGitRepository(path);
-        IsActiveProjectGitRepo = isGit;
-        if (!isGit)
-        {
-            ActiveBranchDisplay = "Local Checkout";
-            return;
-        }
-
-        var current = await _git.GetCurrentBranchAsync(path);
-        var branches = await _git.GetBranchesAsync(path);
-        await Dispatcher.UIThread.InvokeAsync(() =>
+        var version = Interlocked.Increment(ref _gitInfoVersion);
+        try
         {
             GitBranches.Clear();
-            foreach (var b in branches) GitBranches.Add(b);
-            ActiveBranchDisplay = string.IsNullOrWhiteSpace(current) ? "HEAD" : current;
-        });
+            var isGit = GitService.IsGitRepository(path);
+            IsActiveProjectGitRepo = isGit;
+            if (!isGit)
+            {
+                ActiveBranchDisplay = "Local Checkout";
+                return;
+            }
+
+            var current = await _git.GetCurrentBranchAsync(path);
+            if (Volatile.Read(ref _gitInfoVersion) != version) return;
+            var branches = await _git.GetBranchesAsync(path);
+            if (Volatile.Read(ref _gitInfoVersion) != version) return;
+
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (Volatile.Read(ref _gitInfoVersion) != version) return;
+                if (!string.Equals(SelectedProject?.LocalPath, path, StringComparison.OrdinalIgnoreCase)) return;
+
+                GitBranches.Clear();
+                foreach (var b in branches) GitBranches.Add(b);
+                ActiveBranchDisplay = string.IsNullOrWhiteSpace(current) ? "HEAD" : current;
+            });
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Git", $"Failed to refresh Git info for '{path}'", ex);
+        }
     }
 
     // ==================== Navigation & Shell Commands ====================
@@ -1331,16 +1565,26 @@ public sealed partial class MainWindowViewModel : ObservableObject
         ActiveView = view;
     }
 
+    private void PruneNavigationStacks()
+    {
+        _navBackStack.RemoveAll(id => _deletedConversationIds.Contains(id) || !_conversations.Any(c => c.Id == id));
+        _navForwardStack.RemoveAll(id => _deletedConversationIds.Contains(id) || !_conversations.Any(c => c.Id == id));
+        OnPropertyChanged(nameof(CanGoBack));
+        OnPropertyChanged(nameof(CanGoForward));
+    }
+
     [RelayCommand]
     private void NewConversation(ProjectItem? project = null)
     {
-        if (IsGenerating) StopGeneration();
-        if (_activeConversation.Messages.Count > 0)
+        DetachActiveGenerationForConversationSwitch();
+        if (_activeConversation.Messages.Count > 0 &&
+            !_deletedConversationIds.Contains(_activeConversation.Id) &&
+            _conversations.Any(c => c.Id == _activeConversation.Id))
         {
             _navBackStack.Add(_activeConversation.Id);
             _navForwardStack.Clear();
         }
-        _sessionApprovedTools.Clear();
+        _sessionApprovedTools = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         _activeConversation = CreateFreshConversation(project ?? SelectedProject);
         if (project is not null)
         {
@@ -1363,8 +1607,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         SessionDiffFiles.Clear();
         SelectedDiffFile = null;
         OnPropertyChanged(nameof(HasSessionDiffs));
-        Attachments.Clear();
-        OnPropertyChanged(nameof(HasAttachments));
+        ClearAttachmentsAndDispose();
         OnPropertyChanged(nameof(ShowEmptyState));
         OnPropertyChanged(nameof(GreetingText));
         OnPropertyChanged(nameof(BreadcrumbText));
@@ -1529,6 +1772,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             _navBackStack.Add(_activeConversation.Id);
         }
+        _navForwardStack.Clear();
         LoadConversationIntoView(item.Record);
         IsSearchOpen = false;
         OnPropertyChanged(nameof(CanGoBack));
@@ -1538,13 +1782,22 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private void NavigateBack()
     {
-        if (_navBackStack.Count == 0) return;
-        var prevId = _navBackStack[^1];
-        _navBackStack.RemoveAt(_navBackStack.Count - 1);
-        var prev = _conversations.FirstOrDefault(c => c.Id == prevId);
-        if (prev is null) return;
-        _navForwardStack.Add(_activeConversation.Id);
-        LoadConversationIntoView(prev);
+        ConversationRecord? prev = null;
+        while (_navBackStack.Count > 0)
+        {
+            var prevId = _navBackStack[^1];
+            _navBackStack.RemoveAt(_navBackStack.Count - 1);
+            if (prevId == _activeConversation.Id) continue;
+            prev = _conversations.FirstOrDefault(c => c.Id == prevId);
+            if (prev is not null) break;
+        }
+
+        if (prev is not null)
+        {
+            _navForwardStack.Add(_activeConversation.Id);
+            LoadConversationIntoView(prev);
+        }
+
         OnPropertyChanged(nameof(CanGoBack));
         OnPropertyChanged(nameof(CanGoForward));
     }
@@ -1552,37 +1805,64 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private void NavigateForward()
     {
-        if (_navForwardStack.Count == 0) return;
-        var nextId = _navForwardStack[^1];
-        _navForwardStack.RemoveAt(_navForwardStack.Count - 1);
-        var next = _conversations.FirstOrDefault(c => c.Id == nextId);
-        if (next is null) return;
-        _navBackStack.Add(_activeConversation.Id);
-        LoadConversationIntoView(next);
+        ConversationRecord? next = null;
+        while (_navForwardStack.Count > 0)
+        {
+            var nextId = _navForwardStack[^1];
+            _navForwardStack.RemoveAt(_navForwardStack.Count - 1);
+            if (nextId == _activeConversation.Id) continue;
+            next = _conversations.FirstOrDefault(c => c.Id == nextId);
+            if (next is not null) break;
+        }
+
+        if (next is not null)
+        {
+            _navBackStack.Add(_activeConversation.Id);
+            LoadConversationIntoView(next);
+        }
+
         OnPropertyChanged(nameof(CanGoBack));
         OnPropertyChanged(nameof(CanGoForward));
     }
 
     private void LoadConversationIntoView(ConversationRecord record)
     {
-        if (IsGenerating) StopGeneration();
-        _activeConversation = record;
-        SelectedProject = record.ProjectId is null ? null : _projects.FirstOrDefault(p => p.Id == record.ProjectId);
-        SelectedHostMode = record.HostMode;
-        SelectedSshHost = record.SshHostId is null ? null : _sshHosts.FirstOrDefault(h => h.Id == record.SshHostId);
-        SelectedWorkspaceMode = record.WorkspaceMode;
-        SelectedPermissionMode = record.PermissionMode;
+        DetachActiveGenerationForConversationSwitch();
+        _sessionApprovedTools = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        if (record.ProviderId is not null)
+        _isLoadingConversation = true;
+        try
         {
-            var p = _providers.FirstOrDefault(x => x.Id == record.ProviderId);
-            if (p is not null) SelectedProvider = p;
+            _activeConversation = record;
+            // Jangan hapus record.ProjectId bila proyek asalnya sudah dihapus dari _projects
+            SelectedProject = record.ProjectId is null ? null : _projects.FirstOrDefault(p => p.Id == record.ProjectId);
+            SelectedHostMode = record.HostMode;
+            SelectedSshHost = record.SshHostId is null ? null : _sshHosts.FirstOrDefault(h => h.Id == record.SshHostId);
+            SelectedWorkspaceMode = record.WorkspaceMode;
+            SelectedPermissionMode = record.PermissionMode;
+
+            if (record.ProviderId is not null)
+            {
+                var p = _providers.FirstOrDefault(x => x.Id == record.ProviderId);
+                if (p is not null) SelectedProvider = p;
+            }
+            if (record.ModelId is not null)
+            {
+                var m = AvailableModels.FirstOrDefault(x => x.Id == record.ModelId && x.ProviderId == SelectedProvider?.Id)
+                        ?? AvailableModels.FirstOrDefault(x => x.Id == record.ModelId);
+                if (m is not null) SelectedModel = m;
+            }
+
+            SelectedThinkingEffort = SelectedModel is not null
+                ? ModelEffortDetector.ResolveEffort(SelectedModel, record.ThinkingEffort)
+                : record.ThinkingEffort;
+
+            RefreshModelGroupSelectionState();
+            OnPropertyChanged(nameof(ActiveModelLabel));
         }
-        if (record.ModelId is not null)
+        finally
         {
-            var m = AvailableModels.FirstOrDefault(x => x.Id == record.ModelId && x.ProviderId == SelectedProvider?.Id)
-                    ?? AvailableModels.FirstOrDefault(x => x.Id == record.ModelId);
-            if (m is not null) SelectedModel = m;
+            _isLoadingConversation = false;
         }
 
         PopulateWindowedMessages(record);
@@ -1604,6 +1884,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         AskConfirm("Delete Conversation", $"Delete \"{item.Title}\" permanently from portable storage?", () =>
         {
+            _deletedConversationIds.Add(item.Id);
+            if (string.Equals(_generatingConversationId, item.Id, StringComparison.Ordinal))
+            {
+                DetachActiveGenerationForConversationSwitch();
+            }
             _store.DeleteConversation(item.Id);
             _conversations.RemoveAll(c => c.Id == item.Id);
             if (_activeConversation.Id == item.Id)
@@ -1614,6 +1899,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             {
                 RebuildSidebarCollections();
             }
+            PruneNavigationStacks();
             ShowToast("Conversation deleted.", "info");
         });
     }
@@ -1743,16 +2029,25 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         if (SelectedProject is null || string.IsNullOrWhiteSpace(branch)) return;
-        var (ok, msg) = await _git.CheckoutBranchAsync(SelectedProject.LocalPath, branch);
-        if (ok)
+        try
         {
-            ActiveBranchDisplay = branch;
-            _activeConversation.GitBranch = branch;
-            ShowToast($"Checked out '{branch}'.", "success");
+            var (ok, msg) = await _git.CheckoutBranchAsync(SelectedProject.LocalPath, branch);
+            if (ok)
+            {
+                ActiveBranchDisplay = branch;
+                _activeConversation.GitBranch = branch;
+                PersistActiveConversationMetadataIfSaved();
+                ShowToast($"Checked out '{branch}'.", "success");
+            }
+            else
+            {
+                ShowToast($"Git checkout failed: {msg}", "error");
+            }
         }
-        else
+        catch (Exception ex)
         {
-            ShowToast($"Git checkout failed: {msg}", "error");
+            _log.Error("Git", $"Checkout branch '{branch}' failed", ex);
+            ShowToast($"Git checkout failed: {ex.Message}", "error");
         }
     }
 
@@ -1771,17 +2066,26 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return;
         }
 
-        var (ok, wtPath, branch, msg) = await _git.CreateWorktreeAsync(SelectedProject.LocalPath);
-        if (ok)
+        try
         {
-            _activeConversation.WorktreePath = wtPath;
-            _activeConversation.GitBranch = branch;
-            ActiveBranchDisplay = branch;
-            ShowToast(msg, "success");
+            var (ok, wtPath, branch, msg) = await _git.CreateWorktreeAsync(SelectedProject.LocalPath);
+            if (ok)
+            {
+                _activeConversation.WorktreePath = wtPath;
+                _activeConversation.GitBranch = branch;
+                ActiveBranchDisplay = branch;
+                PersistActiveConversationMetadataIfSaved();
+                ShowToast(msg, "success");
+            }
+            else
+            {
+                ShowToast($"Worktree failed: {msg}", "error");
+            }
         }
-        else
+        catch (Exception ex)
         {
-            ShowToast($"Worktree failed: {msg}", "error");
+            _log.Error("Git", "Create worktree failed", ex);
+            ShowToast($"Worktree failed: {ex.Message}", "error");
         }
     }
 
@@ -1845,6 +2149,263 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             ShowToast($"Failed to open IDE: {ex.Message}", "error");
         }
+    }
+
+    // Ekstensi file teks/kode yang aman dibuka di Notepad bila Preferred IDE tidak ditemukan (tanpa mengeksekusi script)
+    private static readonly HashSet<string> SafeTextFileExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".cs", ".csx", ".fs", ".vb", ".axaml", ".xaml", ".xml", ".csproj", ".fsproj", ".slnx", ".sln",
+        ".props", ".targets", ".manifest", ".config", ".json", ".jsonc", ".yml", ".yaml", ".toml", ".ini",
+        ".env", ".gitignore", ".editorconfig", ".md", ".markdown", ".mdx", ".txt", ".log", ".csv", ".tsv",
+        ".ps1", ".psm1", ".psd1", ".sh", ".bash", ".zsh", ".bat", ".cmd",
+        ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx",
+        ".py", ".go", ".rs", ".java", ".kt", ".kts", ".c", ".h", ".cpp", ".hpp",
+        ".html", ".htm", ".css", ".scss", ".less", ".sql", ".svg", ".dockerfile"
+    };
+
+    public void OpenLocalFileInEditor(string localPath, int? startLine = null, int? endLine = null)
+    {
+        if (string.IsNullOrWhiteSpace(localPath))
+        {
+            return;
+        }
+
+        string fullPath;
+        try
+        {
+            fullPath = Path.GetFullPath(localPath);
+        }
+        catch (Exception ex)
+        {
+            _log.Warn("UI", $"Blocked invalid local file link '{localPath}': {ex.Message}");
+            ShowToast("Invalid file path.", "warn");
+            return;
+        }
+
+        var isFile = File.Exists(fullPath);
+        var isDir = !isFile && Directory.Exists(fullPath);
+        if (!isFile && !isDir)
+        {
+            ShowToast("File not found on disk.", "warn");
+            return;
+        }
+
+        // Batasi pembukaan link file:// hanya pada workspace/proyek terdaftar serta folder aplikasi/data
+        if (!IsPathInsideAnyTrustedRoot(fullPath))
+        {
+            _log.Warn("Security", $"Blocked opening file outside workspace folders: {fullPath}");
+            ShowToast("Blocked opening file outside workspace folders.", "warn");
+            return;
+        }
+
+        var command = string.IsNullOrWhiteSpace(PreferredIdeCommand) ? "zed" : PreferredIdeCommand.Trim();
+        var lineArg = startLine.HasValue && startLine.Value >= 1 ? startLine.Value : (int?)null;
+        if (TryLaunchInPreferredIde(command, fullPath, isFile, lineArg))
+        {
+            return;
+        }
+
+        try
+        {
+            if (isDir)
+            {
+                var expPsi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
+                expPsi.ArgumentList.Add(fullPath);
+                Process.Start(expPsi);
+                return;
+            }
+
+            var fileName = Path.GetFileName(fullPath);
+            var ext = Path.GetExtension(fullPath);
+            var isText = SafeTextFileExtensions.Contains(ext)
+                         || fileName.Equals("Dockerfile", StringComparison.OrdinalIgnoreCase)
+                         || fileName.Equals("Makefile", StringComparison.OrdinalIgnoreCase)
+                         || fileName.Equals(".gitignore", StringComparison.OrdinalIgnoreCase)
+                         || fileName.Equals(".editorconfig", StringComparison.OrdinalIgnoreCase)
+                         || fileName.Equals(".env", StringComparison.OrdinalIgnoreCase);
+
+            if (isText)
+            {
+                // Buka file teks/script di Notepad agar file seperti .ps1/.bat/.js tidak pernah dieksekusi otomatis
+                var notePsi = new ProcessStartInfo("notepad.exe") { UseShellExecute = false };
+                notePsi.ArgumentList.Add(fullPath);
+                Process.Start(notePsi);
+            }
+            else
+            {
+                var expPsi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
+                expPsi.ArgumentList.Add($"/select,{fullPath}");
+                Process.Start(expPsi);
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.Error("UI", $"Failed to open local file '{fullPath}'", ex);
+            ShowToast($"Failed to open file: {ex.Message}", "error");
+        }
+    }
+
+    private bool IsPathInsideAnyTrustedRoot(string fullPath)
+    {
+        var roots = new List<string>();
+        if (!string.IsNullOrWhiteSpace(_activeConversation?.WorktreePath))
+        {
+            roots.Add(_activeConversation.WorktreePath);
+        }
+        if (!string.IsNullOrWhiteSpace(SelectedProject?.LocalPath))
+        {
+            roots.Add(SelectedProject.LocalPath);
+        }
+        foreach (var p in _projects)
+        {
+            if (!string.IsNullOrWhiteSpace(p.LocalPath))
+            {
+                roots.Add(p.LocalPath);
+            }
+        }
+        if (!string.IsNullOrWhiteSpace(AppFolder)) roots.Add(AppFolder);
+        if (!string.IsNullOrWhiteSpace(DataFolder)) roots.Add(DataFolder);
+
+        foreach (var rawRoot in roots)
+        {
+            try
+            {
+                var rootFull = Path.GetFullPath(rawRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                if (fullPath.Equals(rootFull, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                var prefix = rootFull + Path.DirectorySeparatorChar;
+                if (fullPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            catch
+            {
+                // Abaikan root path yang tidak valid
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryLaunchInPreferredIde(string command, string fullPath, bool isFile, int? startLine)
+    {
+        var candidates = new List<string> { command };
+        if (command.Equals("zed", StringComparison.OrdinalIgnoreCase) ||
+            command.Equals("zed.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (!string.IsNullOrWhiteSpace(localAppData))
+            {
+                candidates.Add(Path.Combine(localAppData, "Programs", "Zed", "bin", "zed.exe"));
+                candidates.Add(Path.Combine(localAppData, "Programs", "Zed", "Zed.exe"));
+                candidates.Add(Path.Combine(localAppData, "Programs", "Zed Preview", "bin", "zed.exe"));
+                candidates.Add(Path.Combine(localAppData, "Programs", "Zed Preview", "Zed.exe"));
+            }
+        }
+
+        var pathWithLine = isFile && startLine.HasValue ? $"{fullPath}:{startLine.Value}" : fullPath;
+        var baseName = Path.GetFileNameWithoutExtension(command).ToLowerInvariant();
+        var isZed = baseName is "zed";
+        var isVsCodeFamily = baseName is "code" or "cursor" or "windsurf";
+
+        foreach (var rawCandidate in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var resolved = ResolveExecutableOnPath(rawCandidate);
+            if (resolved is null)
+            {
+                continue;
+            }
+
+            try
+            {
+                var ext = Path.GetExtension(resolved);
+                var isBatch = ext.Equals(".cmd", StringComparison.OrdinalIgnoreCase) ||
+                              ext.Equals(".bat", StringComparison.OrdinalIgnoreCase);
+
+                var ideArgs = new List<string>();
+                if (isVsCodeFamily && isFile)
+                {
+                    ideArgs.Add("-g");
+                    ideArgs.Add(pathWithLine);
+                }
+                else if (isZed && isFile)
+                {
+                    ideArgs.Add(pathWithLine);
+                }
+                else
+                {
+                    ideArgs.Add(fullPath);
+                }
+
+                ProcessStartInfo psi;
+                if (isBatch)
+                {
+                    psi = new ProcessStartInfo("cmd.exe")
+                    {
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    };
+                    psi.ArgumentList.Add("/d");
+                    psi.ArgumentList.Add("/v:off");
+                    psi.ArgumentList.Add("/c");
+                    psi.ArgumentList.Add(resolved);
+                    foreach (var a in ideArgs) psi.ArgumentList.Add(a);
+                }
+                else
+                {
+                    psi = new ProcessStartInfo(resolved)
+                    {
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    };
+                    foreach (var a in ideArgs) psi.ArgumentList.Add(a);
+                }
+
+                Process.Start(psi);
+                return true;
+            }
+            catch
+            {
+                // Coba kandidat executable berikutnya
+            }
+        }
+
+        return false;
+    }
+
+    private static string? ResolveExecutableOnPath(string command)
+    {
+        if (string.IsNullOrWhiteSpace(command)) return null;
+        if (Path.IsPathRooted(command))
+        {
+            return File.Exists(command) ? command : null;
+        }
+
+        var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+        var hasExt = !string.IsNullOrEmpty(Path.GetExtension(command));
+        var probeExts = hasExt ? new[] { string.Empty } : [".exe", ".cmd", ".bat"];
+
+        foreach (var dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            foreach (var ext in probeExts)
+            {
+                try
+                {
+                    var full = Path.Combine(dir, command + ext);
+                    if (File.Exists(full))
+                    {
+                        return full;
+                    }
+                }
+                catch { }
+            }
+        }
+
+        return null;
     }
 
     [RelayCommand]
@@ -2151,36 +2712,59 @@ public sealed partial class MainWindowViewModel : ObservableObject
         OnPropertyChanged(nameof(HasAttachments));
     }
 
+    private void ClearAttachmentsAndDispose()
+    {
+        var items = Attachments.ToList();
+        Attachments.Clear();
+        foreach (var att in items)
+        {
+            att.Dispose();
+        }
+        OnPropertyChanged(nameof(HasAttachments));
+    }
+
     [RelayCommand]
     private async Task AttachGitDiffAsync()
     {
-        if (SelectedProject is null)
+        if (SelectedProject is null && string.IsNullOrWhiteSpace(_activeConversation.WorktreePath))
         {
             ShowToast("Select a project first to attach Git diff.", "warn");
             return;
         }
-        var (ok, diff) = await _git.GetDiffTextAsync(SelectedProject.LocalPath);
-        if (!ok || string.IsNullOrWhiteSpace(diff))
+        var workspaceDir = ResolveActiveWorkspaceDir();
+        try
         {
-            ShowToast("No unstaged Git diff found.", "info");
-            return;
+            var (ok, diff) = await _git.GetDiffTextAsync(workspaceDir);
+            if (!ok || string.IsNullOrWhiteSpace(diff))
+            {
+                ShowToast("No unstaged Git diff found.", "info");
+                return;
+            }
+            var att = new ContextAttachment
+            {
+                Kind = AttachmentKind.Diff,
+                Label = "Working Diff",
+                Path = workspaceDir,
+                ContentPreview = diff.Length > 6000 ? diff[..6000] + "\n...[truncated]" : diff
+            };
+            Attachments.Add(new AttachmentViewModel(att, _store.Paths.DataDirectory));
+            OnPropertyChanged(nameof(HasAttachments));
+            ShowToast("Attached active Git diff.", "success");
         }
-        var att = new ContextAttachment
+        catch (Exception ex)
         {
-            Kind = AttachmentKind.Diff,
-            Label = "Working Diff",
-            Path = SelectedProject.LocalPath,
-            ContentPreview = diff.Length > 6000 ? diff[..6000] + "\n...[truncated]" : diff
-        };
-        Attachments.Add(new AttachmentViewModel(att, _store.Paths.DataDirectory));
-        OnPropertyChanged(nameof(HasAttachments));
-        ShowToast("Attached active Git diff.", "success");
+            _log.Error("Git", "Attach git diff failed", ex);
+            ShowToast($"Failed to read Git diff: {ex.Message}", "error");
+        }
     }
 
     [RelayCommand]
     private void RemoveAttachment(AttachmentViewModel att)
     {
-        Attachments.Remove(att);
+        if (Attachments.Remove(att))
+        {
+            att.Dispose();
+        }
         OnPropertyChanged(nameof(HasAttachments));
     }
 
@@ -2199,8 +2783,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
             var bytes = File.ReadAllBytes(att.FullPath);
             using var ms = new MemoryStream(bytes);
             var fullBitmap = new Bitmap(ms);
-            PreviewImageBitmap?.Dispose();
+            // Tukar referensi sebelum dispose bitmap lama agar <Image> tidak membaca bitmap yang sudah di-dispose
+            var oldBitmap = PreviewImageBitmap;
             PreviewImageBitmap = fullBitmap;
+            oldBitmap?.Dispose();
             PreviewImageTitle = att.Label;
             PreviewImageSubtitle = att.MetadataText;
             IsImagePreviewOpen = true;
@@ -2216,8 +2802,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private void CloseImagePreview()
     {
         IsImagePreviewOpen = false;
-        PreviewImageBitmap?.Dispose();
+        var oldBitmap = PreviewImageBitmap;
         PreviewImageBitmap = null;
+        oldBitmap?.Dispose();
         PreviewImageTitle = string.Empty;
         PreviewImageSubtitle = string.Empty;
     }
@@ -2234,11 +2821,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
         AutocompleteSuggestions.Clear();
         if (string.IsNullOrEmpty(text))
         {
+            Interlocked.Increment(ref _autocompleteVersion);
             IsAutocompleteOpen = false;
             return;
         }
 
-        var lastToken = text.Split([' ', '\n', '\r'], StringSplitOptions.None).LastOrDefault() ?? string.Empty;
+        var lastToken = text.Split([' ', '\n', '\r', '\t'], StringSplitOptions.None).LastOrDefault() ?? string.Empty;
+        var hasWorkspace = SelectedProject is not null || !string.IsNullOrWhiteSpace(_activeConversation.WorktreePath);
+        var workspaceDir = hasWorkspace ? ResolveActiveWorkspaceDir() : null;
+
         if (lastToken.StartsWith('/'))
         {
             AutocompleteMode = "/";
@@ -2271,26 +2862,40 @@ public sealed partial class MainWindowViewModel : ObservableObject
                     IconName = c.Icon
                 });
             }
+            IsAutocompleteOpen = AutocompleteSuggestions.Count > 0;
 
-            // Tambahkan Portable Skills (data/skills/*.md & .kryondesk/skills/*.md) ke autocomplete slash command
-            var skills = ProjectContextService.LoadSkills(_store.Paths.SkillsDirectory, SelectedProject?.LocalPath);
-            foreach (var skill in skills)
+            // Muat Portable Skills di background dengan cache singkat agar pengetikan tetap mulus
+            var version = Interlocked.Increment(ref _autocompleteVersion);
+            var skillsDir = _store.Paths.SkillsDirectory;
+            var filter = lastToken;
+            FireAndForget(Task.Run(() =>
             {
-                var slashCmd = "/" + skill.Name;
-                if (slashCmd.StartsWith(lastToken, StringComparison.OrdinalIgnoreCase))
-                {
-                    var scopeTag = skill.IsProjectLocal ? "Project skill" : "Portable skill";
-                    AutocompleteSuggestions.Add(new AutocompleteSuggestion
+                var skills = GetCachedSkills(skillsDir, workspaceDir);
+                if (Volatile.Read(ref _autocompleteVersion) != version || _disposed) return;
+
+                var matched = skills
+                    .Where(s => ("/" + s.Name).StartsWith(filter, StringComparison.OrdinalIgnoreCase))
+                    .Select(s => new AutocompleteSuggestion
                     {
                         Kind = "/",
-                        Title = slashCmd,
-                        Subtitle = $"[{scopeTag}] {skill.Description}",
-                        InsertValue = slashCmd,
+                        Title = "/" + s.Name,
+                        Subtitle = $"[{(s.IsProjectLocal ? "Project skill" : "Portable skill")}] {s.Description}",
+                        InsertValue = "/" + s.Name,
                         IconName = "sparkles"
-                    });
-                }
-            }
-            IsAutocompleteOpen = AutocompleteSuggestions.Count > 0;
+                    })
+                    .ToList();
+
+                if (matched.Count == 0) return;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (Volatile.Read(ref _autocompleteVersion) != version || _disposed) return;
+                    foreach (var item in matched)
+                    {
+                        AutocompleteSuggestions.Add(item);
+                    }
+                    IsAutocompleteOpen = AutocompleteSuggestions.Count > 0;
+                });
+            }), "AutocompleteSkills");
         }
         else if (lastToken.StartsWith('@'))
         {
@@ -2315,34 +2920,102 @@ public sealed partial class MainWindowViewModel : ObservableObject
                     });
                 }
             }
-
-            // 2. Workspace files
-            if (SelectedProject is not null && Directory.Exists(SelectedProject.LocalPath))
-            {
-                var files = WorkspaceTools.EnumerateWorkspaceFiles(SelectedProject.LocalPath)
-                    .Select(f => (Full: f, Rel: Path.GetRelativePath(SelectedProject.LocalPath, f).Replace('\\', '/')))
-                    .Where(x => string.IsNullOrEmpty(filter) || x.Rel.Contains(filter, StringComparison.OrdinalIgnoreCase))
-                    .Take(10);
-
-                foreach (var f in files)
-                {
-                    AutocompleteSuggestions.Add(new AutocompleteSuggestion
-                    {
-                        Kind = "@",
-                        Title = Path.GetFileName(f.Full),
-                        Subtitle = f.Rel,
-                        InsertValue = $"@{f.Rel}",
-                        FullPath = f.Full,
-                        IconName = "file"
-                    });
-                }
-            }
             IsAutocompleteOpen = AutocompleteSuggestions.Count > 0;
+
+            // 2. Workspace files di background dengan cache singkat + version guard
+            if (!string.IsNullOrWhiteSpace(workspaceDir) && Directory.Exists(workspaceDir))
+            {
+                var version = Interlocked.Increment(ref _autocompleteVersion);
+                var targetDir = workspaceDir;
+                FireAndForget(Task.Run(() =>
+                {
+                    var cachedFiles = GetCachedWorkspaceFiles(targetDir);
+                    if (Volatile.Read(ref _autocompleteVersion) != version || _disposed) return;
+
+                    var matched = cachedFiles
+                        .Where(x => string.IsNullOrEmpty(filter) || x.Rel.Contains(filter, StringComparison.OrdinalIgnoreCase))
+                        .Take(10)
+                        .Select(f => new AutocompleteSuggestion
+                        {
+                            Kind = "@",
+                            Title = Path.GetFileName(f.Full),
+                            Subtitle = f.Rel,
+                            InsertValue = $"@{f.Rel}",
+                            FullPath = f.Full,
+                            IconName = "file"
+                        })
+                        .ToList();
+
+                    if (matched.Count == 0) return;
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (Volatile.Read(ref _autocompleteVersion) != version || _disposed) return;
+                        foreach (var item in matched)
+                        {
+                            AutocompleteSuggestions.Add(item);
+                        }
+                        IsAutocompleteOpen = AutocompleteSuggestions.Count > 0;
+                    });
+                }), "AutocompleteWorkspaceFiles");
+            }
+            else
+            {
+                Interlocked.Increment(ref _autocompleteVersion);
+            }
         }
         else
         {
+            Interlocked.Increment(ref _autocompleteVersion);
             IsAutocompleteOpen = false;
         }
+    }
+
+    private List<PortableSkillItem> GetCachedSkills(string skillsDir, string? workspaceDir)
+    {
+        var now = DateTimeOffset.UtcNow;
+        lock (_autocompleteCacheLock)
+        {
+            if (string.Equals(_cachedSkillsWorkspace, workspaceDir, StringComparison.OrdinalIgnoreCase) &&
+                (now - _cachedSkillsTime) < AutocompleteCacheTtl)
+            {
+                return _cachedSkills;
+            }
+        }
+
+        var loaded = ProjectContextService.LoadSkills(skillsDir, workspaceDir);
+        lock (_autocompleteCacheLock)
+        {
+            _cachedSkillsWorkspace = workspaceDir;
+            _cachedSkillsTime = now;
+            _cachedSkills = loaded;
+        }
+        return loaded;
+    }
+
+    private List<(string Full, string Rel)> GetCachedWorkspaceFiles(string workspaceDir)
+    {
+        var now = DateTimeOffset.UtcNow;
+        lock (_autocompleteCacheLock)
+        {
+            if (string.Equals(_cachedFilesWorkspace, workspaceDir, StringComparison.OrdinalIgnoreCase) &&
+                (now - _cachedFilesTime) < AutocompleteCacheTtl)
+            {
+                return _cachedWorkspaceFiles;
+            }
+        }
+
+        var files = WorkspaceTools.EnumerateWorkspaceFiles(workspaceDir)
+            .Take(2000)
+            .Select(f => (Full: f, Rel: Path.GetRelativePath(workspaceDir, f).Replace('\\', '/')))
+            .ToList();
+
+        lock (_autocompleteCacheLock)
+        {
+            _cachedFilesWorkspace = workspaceDir;
+            _cachedFilesTime = now;
+            _cachedWorkspaceFiles = files;
+        }
+        return files;
     }
 
     [RelayCommand]
@@ -2371,7 +3044,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return;
         }
         PromptText = prompt;
-        _ = SendMessageAsync();
+        FireAndForget(SendMessageAsync(), nameof(SendMessageAsync));
     }
 
     [RelayCommand]
@@ -2442,13 +3115,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
             Attachments = [.. Attachments.Select(a => a.Model)],
             Timestamp = DateTimeOffset.UtcNow
         };
-        Attachments.Clear();
-        OnPropertyChanged(nameof(HasAttachments));
+        ClearAttachmentsAndDispose();
 
         PromptText = string.Empty;
         IsAutocompleteOpen = false;
 
         var targetConversation = _activeConversation;
+        _deletedConversationIds.Remove(targetConversation.Id);
+        var targetApprovedTools = _sessionApprovedTools;
         var targetProvider = SelectedProvider;
         var targetModel = SelectedModel;
         var isFirstTurn = targetConversation.Messages.Count == 0;
@@ -2508,16 +3182,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         using var turnCts = new CancellationTokenSource();
         _generationCts = turnCts;
 
-        var liveSw = Stopwatch.StartNew();
-        var liveTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        liveTimer.Tick += (_, _) =>
-        {
-            if (assistantVm.IsStreaming)
-            {
-                assistantVm.TickStreamingDuration(liveSw.Elapsed.TotalSeconds);
-            }
-        };
-        liveTimer.Start();
+        Stopwatch? liveSw = null;
+        DispatcherTimer? liveTimer = null;
+        DispatcherTimer? streamPacerTimer = null;
 
         var workspaceRoot = targetConversation.WorktreePath ?? SelectedProject?.LocalPath ?? string.Empty;
         var deltaBuffer = new StreamingDeltaBuffer();
@@ -2555,15 +3222,26 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         void FlushBufferedDeltasOnUi() => ApplyChunksOnUi(deltaBuffer.Drain());
 
-        // Pacer adaptif 60 FPS agar token streaming yang tiba terputus-putus tetap mengalir halus
-        var streamPacerTimer = new DispatcherTimer(
-            TimeSpan.FromMilliseconds(16),
-            DispatcherPriority.Render,
-            (_, _) => DrainSmoothFrameOnUi());
-        streamPacerTimer.Start();
-
         try
         {
+            // Mulai stopwatch dan timer di dalam try agar pasti dihentikan bersih di finally meski inisialisasi gagal
+            liveSw = Stopwatch.StartNew();
+            liveTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            liveTimer.Tick += (_, _) =>
+            {
+                if (assistantVm.IsStreaming && liveSw is not null)
+                {
+                    assistantVm.TickStreamingDuration(liveSw.Elapsed.TotalSeconds);
+                }
+            };
+            liveTimer.Start();
+
+            // Pacer adaptif 60 FPS agar token streaming yang tiba terputus-putus tetap mengalir halus
+            streamPacerTimer = new DispatcherTimer(
+                TimeSpan.FromMilliseconds(16),
+                DispatcherPriority.Render,
+                (_, _) => DrainSmoothFrameOnUi());
+            streamPacerTimer.Start();
             var runCtx = new AgentRunContext
             {
                 Provider = targetProvider,
@@ -2587,7 +3265,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                     SelectedProject?.Name),
                 MaxSteps = MaxAgentSteps,
                 RequestInlineSessionTitle = useInlineCliTitle,
-                SessionApprovedTools = _sessionApprovedTools,
+                SessionApprovedTools = targetApprovedTools,
                 OnTextDelta = delta => deltaBuffer.AppendText(delta),
                 OnReasoningDelta = delta => deltaBuffer.AppendReasoning(delta),
                 OnSessionTitleDetected = detectedTitle =>
@@ -2599,6 +3277,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 {
                     FlushBufferedDeltasOnUi();
                     assistantVm.UpsertStreamingStep(step);
+                    if (ReferenceEquals(_activeConversation, targetConversation)) ScrollToBottomRequested?.Invoke(false);
+                }),
+                OnPlanUpdated = steps => Dispatcher.UIThread.Post(() =>
+                {
+                    assistantVm.UpdatePlanSteps(steps);
                     if (ReferenceEquals(_activeConversation, targetConversation)) ScrollToBottomRequested?.Invoke(false);
                 }),
                 OnDiffRecorded = diff => Dispatcher.UIThread.Post(() =>
@@ -2613,13 +3296,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
                     }
                     assistantVm.RefreshComputed();
                 }),
-                OnApprovalRequested = (req, _) => RequestUserApprovalAsync(req)
+                OnApprovalRequested = (req, ct) => RequestUserApprovalAsync(req, ct, turnCts.Token)
             };
 
             var completed = await _orchestrator.RunTurnAsync(runCtx, turnCts.Token);
             assistantPlaceholder.Content = completed.Content;
             assistantPlaceholder.ReasoningContent = completed.ReasoningContent;
             assistantPlaceholder.Steps = completed.Steps;
+            if (completed.PlanSteps.Count > 0)
+            {
+                assistantPlaceholder.PlanSteps = completed.PlanSteps;
+            }
             assistantPlaceholder.FileDiffs = completed.FileDiffs;
             assistantPlaceholder.DurationSeconds = completed.DurationSeconds;
             assistantPlaceholder.Usage = completed.Usage;
@@ -2628,13 +3315,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
             {
                 if (!targetProvider.IsAccountBased)
                 {
-                    _ = GenerateByokTitleInBackgroundAsync(
+                    FireAndForget(GenerateByokTitleInBackgroundAsync(
                         targetConversation,
                         targetProvider,
                         targetModel.Id,
                         input,
                         completed.Content,
-                        firstAttachmentLabel);
+                        firstAttachmentLabel), nameof(GenerateByokTitleInBackgroundAsync));
                 }
                 else if (string.IsNullOrWhiteSpace(input))
                 {
@@ -2649,7 +3336,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
-                streamPacerTimer.Stop();
+                streamPacerTimer?.Stop();
                 FlushBufferedDeltasOnUi();
                 assistantVm.DurationSeconds = completed.DurationSeconds;
                 assistantVm.FinishStreaming(assistantPlaceholder);
@@ -2675,13 +3362,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
-                streamPacerTimer.Stop();
+                streamPacerTimer?.Stop();
                 FlushBufferedDeltasOnUi();
+                assistantVm.DurationSeconds = Math.Round(Math.Max(0.1, liveSw?.Elapsed.TotalSeconds ?? 0), 1);
                 if (string.IsNullOrWhiteSpace(assistantVm.Content))
                 {
                     assistantVm.AppendStreamingText("_Generation cancelled._");
                 }
-                assistantVm.FinishStreaming(assistantPlaceholder);
+                assistantVm.FinishStreaming(assistantPlaceholder, AgentStepStatus.Denied);
                 if (ReferenceEquals(_activeConversation, targetConversation)) ScrollToBottomRequested?.Invoke(false);
             });
         }
@@ -2690,19 +3378,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
             _log.Error("Chat", "Turn execution failed", ex);
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
-                streamPacerTimer.Stop();
+                streamPacerTimer?.Stop();
                 FlushBufferedDeltasOnUi();
+                assistantVm.DurationSeconds = Math.Round(Math.Max(0.1, liveSw?.Elapsed.TotalSeconds ?? 0), 1);
                 assistantVm.AppendStreamingText($"\n\n> **Error:** {ex.Message}");
-                assistantVm.FinishStreaming(assistantPlaceholder);
+                assistantVm.FinishStreaming(assistantPlaceholder, AgentStepStatus.Failed);
                 if (ReferenceEquals(_activeConversation, targetConversation)) ScrollToBottomRequested?.Invoke(false);
                 ShowToast($"Error: {ex.Message}", "error");
             });
         }
         finally
         {
-            streamPacerTimer.Stop();
-            liveTimer.Stop();
-            liveSw.Stop();
+            streamPacerTimer?.Stop();
+            liveTimer?.Stop();
+            liveSw?.Stop();
             if (ReferenceEquals(_generationCts, turnCts))
             {
                 _generationCts = null;
@@ -2710,9 +3399,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 IsGenerating = false;
                 PendingApproval = null;
             }
-            // Simpan selalu ke percakapan asal turn ini agar respons lama tidak bocor ke percakapan baru
-            targetConversation.Messages.Add(assistantPlaceholder);
-            _store.SaveConversation(targetConversation);
+            // Jangan menghidupkan kembali percakapan yang sudah dihapus user saat turn masih berjalan
+            var conversationStillExists = !_deletedConversationIds.Contains(targetConversation.Id)
+                                          && _conversations.Any(c => c.Id == targetConversation.Id);
+            if (conversationStillExists)
+            {
+                // Simpan selalu ke percakapan asal turn ini agar respons lama tidak bocor ke percakapan baru
+                targetConversation.Messages.Add(assistantPlaceholder);
+                _store.SaveConversation(targetConversation);
+            }
             RebuildSidebarCollections();
             if (ReferenceEquals(_activeConversation, targetConversation))
             {
@@ -2722,11 +3417,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
             RefreshUsageSummary();
             if (targetProvider.Kind == ProviderKind.GitHubModels)
             {
-                _ = RefreshCopilotQuotaAsync(force: true);
+                FireAndForget(RefreshCopilotQuotaAsync(force: true), nameof(RefreshCopilotQuotaAsync));
             }
             else if (targetProvider.Kind == ProviderKind.AntigravityCli)
             {
-                _ = RefreshAgyQuotaAsync(force: true);
+                FireAndForget(RefreshAgyQuotaAsync(force: true), nameof(RefreshAgyQuotaAsync));
             }
         }
     }
@@ -2734,6 +3429,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private void ApplyAutoGeneratedTitle(ConversationRecord conversation, string? candidateTitle, bool saveConversation)
     {
         if (conversation.HasCustomTitle) return;
+        if (_deletedConversationIds.Contains(conversation.Id) ||
+            !_conversations.Any(c => c.Id == conversation.Id))
+        {
+            return;
+        }
         var clean = ConversationTitleService.SanitizeTitle(candidateTitle);
         if (string.IsNullOrWhiteSpace(clean) ||
             string.Equals(conversation.Title, clean, StringComparison.Ordinal))
@@ -2821,6 +3521,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
+    private void DetachActiveGenerationForConversationSwitch()
+    {
+        if (!IsGenerating && _generationCts is null) return;
+        StopGeneration();
+        _generationCts = null;
+        _generatingConversationId = null;
+        IsGenerating = false;
+        PendingApproval = null;
+    }
+
     [RelayCommand]
     private void StopGeneration()
     {
@@ -2828,34 +3538,75 @@ public sealed partial class MainWindowViewModel : ObservableObject
         try { cts?.Cancel(); }
         catch (ObjectDisposedException) { }
 
-        if (PendingApproval is not null)
+        var pending = PendingApproval;
+        if (pending is not null)
         {
-            PendingApproval.Tcs.TrySetResult(ToolApprovalDecision.Deny);
-            PendingApproval = null;
+            pending.Tcs.TrySetResult(ToolApprovalDecision.Deny);
+            if (ReferenceEquals(PendingApproval, pending))
+            {
+                PendingApproval = null;
+            }
         }
     }
 
-    private async Task<ToolApprovalDecision> RequestUserApprovalAsync(ToolApprovalRequest req)
+    private async Task<ToolApprovalDecision> RequestUserApprovalAsync(
+        ToolApprovalRequest req,
+        CancellationToken callerCt,
+        CancellationToken turnCt)
     {
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(callerCt, turnCt);
+        var token = linkedCts.Token;
+
+        // Serialisasi permintaan approval agar concurrent tool calls tidak saling menimpa slot UI
+        await _approvalGate.WaitAsync(token).ConfigureAwait(false);
         var vm = new PendingApprovalViewModel
         {
             ToolName = req.ToolName,
             ArgumentsPreview = req.ArgumentsPreview,
             RiskLabel = req.RiskLevel.ToString()
         };
-        await Dispatcher.UIThread.InvokeAsync(() =>
+
+        try
         {
-            PendingApproval = vm;
-            ScrollToBottomRequested?.Invoke(false);
-        });
-        DesktopNotificationRequested?.Invoke(
-            "Approval Required",
-            $"{req.ToolName} requires your review.",
-            DesktopNotificationKind.ApprovalRequired,
-            false);
-        var decision = await vm.Tcs.Task;
-        await Dispatcher.UIThread.InvokeAsync(() => PendingApproval = null);
-        return decision;
+            token.ThrowIfCancellationRequested();
+
+            // Daftarkan pembatalan sebelum dispatch ke UI agar race StopGeneration() tidak pernah membuat Tcs menggantung
+            using var cancelReg = token.Register(() => vm.Tcs.TrySetCanceled(token));
+
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (!token.IsCancellationRequested)
+                {
+                    PendingApproval = vm;
+                    ScrollToBottomRequested?.Invoke(false);
+                }
+            });
+
+            if (token.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(token);
+            }
+
+            DesktopNotificationRequested?.Invoke(
+                "Approval Required",
+                $"{req.ToolName} requires your review.",
+                DesktopNotificationKind.ApprovalRequired,
+                false);
+
+            return await vm.Tcs.Task.ConfigureAwait(false);
+        }
+        finally
+        {
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (ReferenceEquals(PendingApproval, vm))
+                {
+                    PendingApproval = null;
+                }
+            });
+            try { _approvalGate.Release(); }
+            catch (ObjectDisposedException) { }
+        }
     }
 
     [RelayCommand]
@@ -2869,8 +3620,19 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private async Task<bool> HandleSlashCommandAsync(string cmd)
     {
-        var parts = cmd.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var lower = parts[0].ToLowerInvariant();
+        var trimmed = cmd.TrimStart();
+        if (!trimmed.StartsWith('/')) return false;
+
+        // Pisahkan token command berdasarkan whitespace apa pun (termasuk \r, \n, \t)
+        var cmdEnd = 0;
+        while (cmdEnd < trimmed.Length && !char.IsWhiteSpace(trimmed[cmdEnd]))
+        {
+            cmdEnd++;
+        }
+        var firstToken = trimmed[..cmdEnd];
+        var remainder = cmdEnd < trimmed.Length ? trimmed[cmdEnd..].Trim() : string.Empty;
+        var parts = trimmed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var lower = firstToken.ToLowerInvariant();
         switch (lower)
         {
             case "/compact":
@@ -2884,6 +3646,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 }
                 _store.SaveConversation(_activeConversation);
                 PopulateWindowedMessages(_activeConversation);
+                SelectedDiffFile = SessionDiffFiles.LastOrDefault();
+                OnPropertyChanged(nameof(HasSessionDiffs));
                 UpdateContextRing();
                 ScrollToBottomRequested?.Invoke(true);
                 var saved = Math.Max(0, outcome.EstimatedTokensBefore - outcome.EstimatedTokensAfter);
@@ -2892,7 +3656,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             }
             case "/remember":
             {
-                var note = cmd.Length > "/remember".Length ? cmd["/remember".Length..].Trim() : string.Empty;
+                var note = remainder;
                 if (string.IsNullOrWhiteSpace(note))
                 {
                     ShowToast("Usage: /remember <fact or project decision to save>", "warn");
@@ -2979,8 +3743,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 var skill = skills.FirstOrDefault(s => s.Name.Equals(slug, StringComparison.OrdinalIgnoreCase));
                 if (skill is not null)
                 {
-                    var extraArgs = cmd.Length > parts[0].Length ? cmd[parts[0].Length..].Trim() : string.Empty;
-                    PromptText = ProjectContextService.ExpandSkillPrompt(skill, extraArgs);
+                    PromptText = ProjectContextService.ExpandSkillPrompt(skill, remainder);
                     return false;
                 }
                 return false;
@@ -3022,9 +3785,19 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private async Task RevertSelectedDiffAsync()
     {
-        if (SelectedDiffFile is null || SelectedProject is null) return;
-        var (ok, msg) = await _git.RevertFileAsync(SelectedProject.LocalPath, SelectedDiffFile.RelativePath);
-        ShowToast(msg, ok ? "success" : "error");
+        if (SelectedDiffFile is null) return;
+        if (SelectedProject is null && string.IsNullOrWhiteSpace(_activeConversation.WorktreePath)) return;
+        var workspaceDir = ResolveActiveWorkspaceDir();
+        try
+        {
+            var (ok, msg) = await _git.RevertFileAsync(workspaceDir, SelectedDiffFile.RelativePath);
+            ShowToast(msg, ok ? "success" : "error");
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Git", "Revert file failed", ex);
+            ShowToast($"Revert failed: {ex.Message}", "error");
+        }
     }
 
     [RelayCommand]
@@ -3058,6 +3831,23 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
+    private static ChatMessage CloneMessage(ChatMessage source)
+    {
+        var json = System.Text.Json.JsonSerializer.Serialize(source);
+        return System.Text.Json.JsonSerializer.Deserialize<ChatMessage>(json) ?? new ChatMessage
+        {
+            Role = source.Role,
+            Content = source.Content,
+            ReasoningContent = source.ReasoningContent,
+            ModelDisplay = source.ModelDisplay,
+            ProviderName = source.ProviderName,
+            DurationSeconds = source.DurationSeconds,
+            Timestamp = source.Timestamp,
+            Feedback = source.Feedback,
+            IsError = source.IsError
+        };
+    }
+
     [RelayCommand]
     private void ForkConversation(ChatMessageViewModel msg)
     {
@@ -3072,8 +3862,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
             GitBranch = _activeConversation.GitBranch,
             ProviderId = _activeConversation.ProviderId,
             ModelId = _activeConversation.ModelId,
+            ThinkingEffort = _activeConversation.ThinkingEffort,
+            WorkspaceMode = _activeConversation.WorkspaceMode,
             PermissionMode = _activeConversation.PermissionMode,
-            Messages = [.. _activeConversation.Messages.Take(idx + 1)]
+            // Deep-clone pesan agar percakapan asli dan fork tidak saling berbagi referensi mutable
+            Messages = _activeConversation.Messages.Take(idx + 1).Select(CloneMessage).ToList()
         };
         _conversations.Insert(0, forked);
         _store.SaveConversation(forked);
@@ -3096,19 +3889,94 @@ public sealed partial class MainWindowViewModel : ObservableObject
         return sb.ToString();
     }
 
+    private static int EstimateAttachmentModelsTokens(IEnumerable<ContextAttachment> attachments)
+    {
+        var total = 0;
+        foreach (var att in attachments)
+        {
+            if (att.Kind == AttachmentKind.Image)
+            {
+                total += TokenCounterService.TokensPerImageEstimate;
+            }
+            else if (!string.IsNullOrEmpty(att.ContentPreview))
+            {
+                total += TokenCounterService.CountTokens(att.ContentPreview);
+            }
+        }
+        return total;
+    }
+
     private void UpdateContextRing()
     {
-        var estTokens = TokenCounterService.CountConversationTokens(_activeConversation, PromptText);
+        var prev = Interlocked.Exchange(ref _contextRingDebounceCts, null);
+        try
+        {
+            prev?.Cancel();
+            prev?.Dispose();
+        }
+        catch (ObjectDisposedException) { }
+
+        var estTokens = TokenCounterService.CountConversationTokens(_activeConversation, PromptText)
+                        + EstimateAttachmentModelsTokens(Attachments.Select(a => a.Model));
         var window = SelectedModel?.ContextWindow > 0 ? SelectedModel.ContextWindow : 128_000;
         ContextUsageRatio = Math.Clamp((double)estTokens / window, 0, 1);
         var prefix = TokenCounterService.IsUsingAccurateTokenizer ? "" : "~";
         ContextUsageTooltip = $"Context: {prefix}{estTokens:N0} / {window:N0} tokens";
     }
 
+    private void ScheduleContextRingUpdate()
+    {
+        if (_disposed) return;
+        var prev = Interlocked.Exchange(ref _contextRingDebounceCts, null);
+        try
+        {
+            prev?.Cancel();
+            prev?.Dispose();
+        }
+        catch (ObjectDisposedException) { }
+
+        var cts = new CancellationTokenSource();
+        _contextRingDebounceCts = cts;
+        var token = cts.Token;
+
+        // Ambil snapshot aman di UI thread agar perhitungan background bebas race condition
+        var messagesSnapshot = _activeConversation?.Messages.ToList() ?? [];
+        var pendingPrompt = PromptText;
+        var pendingAttachments = Attachments.Select(a => a.Model).ToList();
+        var window = SelectedModel?.ContextWindow > 0 ? SelectedModel.ContextWindow : 128_000;
+
+        FireAndForget(Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(120, token).ConfigureAwait(false);
+                var snapshotRecord = new ConversationRecord { Messages = messagesSnapshot };
+                var estTokens = TokenCounterService.CountConversationTokens(snapshotRecord, pendingPrompt)
+                                + EstimateAttachmentModelsTokens(pendingAttachments);
+                var ratio = Math.Clamp((double)estTokens / window, 0, 1);
+                var prefix = TokenCounterService.IsUsingAccurateTokenizer ? "" : "~";
+                var tooltip = $"Context: {prefix}{estTokens:N0} / {window:N0} tokens";
+
+                if (token.IsCancellationRequested || _disposed) return;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (token.IsCancellationRequested || _disposed) return;
+                    ContextUsageRatio = ratio;
+                    ContextUsageTooltip = tooltip;
+                });
+            }
+            catch (OperationCanceledException) { }
+            finally
+            {
+                Interlocked.CompareExchange(ref _contextRingDebounceCts, null, cts);
+                cts.Dispose();
+            }
+        }, token), "UpdateContextRingDebounced");
+    }
+
     // ==================== Providers Settings Commands ====================
 
-    [RelayCommand]
-    private void SaveProvider(ProviderEditorViewModel editor)
+    private void PersistProviderEditor(ProviderEditorViewModel editor, bool showToast)
     {
         var p = editor.Config;
         p.Name = string.IsNullOrWhiteSpace(editor.Name) ? p.Kind.ToString() : editor.Name.Trim();
@@ -3128,13 +3996,22 @@ public sealed partial class MainWindowViewModel : ObservableObject
         editor.NotifyKeyUpdated();
         editor.StatusText = p.HasApiKey ? "Saved (DPAPI encrypted)" : "Saved";
         editor.StatusColorHex = "#34d399";
-        RebuildProviderCollections();
+        // Jangan rebuild ProviderEditors agar instance yang terikat di UI tidak di-detach
+        SyncAccountProviderToggleStates();
+        RefreshAvailableModels();
         if (p.Kind == ProviderKind.GitHubModels && p.HasApiKey)
         {
-            _ = RefreshCopilotQuotaAsync(force: true);
+            FireAndForget(RefreshCopilotQuotaAsync(force: true), nameof(RefreshCopilotQuotaAsync));
         }
-        ShowToast($"Saved provider '{p.Name}'.", "success");
+        if (showToast)
+        {
+            ShowToast($"Saved provider '{p.Name}'.", "success");
+        }
     }
+
+    [RelayCommand]
+    private void SaveProvider(ProviderEditorViewModel editor)
+        => PersistProviderEditor(editor, showToast: true);
 
     [RelayCommand]
     private void ClearProviderKey(ProviderEditorViewModel editor)
@@ -3151,21 +4028,34 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private async Task TestProviderAsync(ProviderEditorViewModel editor)
     {
-        SaveProvider(editor);
+        PersistProviderEditor(editor, showToast: false);
         editor.IsBusy = true;
         editor.StatusText = "Testing...";
         editor.StatusColorHex = "#60a5fa";
-        var (ok, msg) = await _router.TestConnectionAsync(editor.Config);
-        editor.IsBusy = false;
-        editor.StatusText = msg;
-        editor.StatusColorHex = ok ? "#34d399" : "#f87171";
-        ShowToast($"{editor.Name}: {msg}", ok ? "success" : "error");
+        try
+        {
+            var (ok, msg) = await _router.TestConnectionAsync(editor.Config);
+            editor.StatusText = msg;
+            editor.StatusColorHex = ok ? "#34d399" : "#f87171";
+            ShowToast($"{editor.Name}: {msg}", ok ? "success" : "error");
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Providers", $"Connection test failed for '{editor.Name}'", ex);
+            editor.StatusText = ex.Message;
+            editor.StatusColorHex = "#f87171";
+            ShowToast($"{editor.Name}: {ex.Message}", "error");
+        }
+        finally
+        {
+            editor.IsBusy = false;
+        }
     }
 
     [RelayCommand]
     private async Task RefreshProviderModelsAsync(ProviderEditorViewModel editor)
     {
-        SaveProvider(editor);
+        PersistProviderEditor(editor, showToast: false);
         editor.IsBusy = true;
         editor.StatusText = "Fetching models...";
         try
@@ -3175,7 +4065,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             editor.NotifyKeyUpdated();
             editor.StatusText = $"Synced {models.Count} models";
             editor.StatusColorHex = "#34d399";
-            RebuildProviderCollections();
+            RefreshAvailableModels();
             ShowToast($"Synced {models.Count} models from {editor.Name}.", "success");
         }
         catch (Exception ex)
@@ -3239,14 +4129,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _settings.DisplayName = string.IsNullOrWhiteSpace(DisplayName) ? "AKZ" : DisplayName.Trim();
         _settings.FontFamily = AppFontCatalog.NormalizeFamilyName(SelectedFontOption?.FamilyName);
         Services.AppFontManager.ApplyFont(_settings.FontFamily);
+        _settings.IconColorMode = IconColorModeCatalog.Normalize(SelectedIconColorModeOption?.Mode ?? IconColorMode.Default);
+        Services.AppIconThemeManager.ApplyMode(_settings.IconColorMode);
         _settings.PreferredIdeCommand = string.IsNullOrWhiteSpace(PreferredIdeCommand) ? "zed" : PreferredIdeCommand.Trim();
         _settings.ForceSmoothAnimations = ForceSmoothAnimations;
+        Services.AppAnimationPolicy.ForceSmoothAnimations = ForceSmoothAnimations;
         _settings.ReducedMotion = ReducedMotion;
         _settings.AutoCheckUpdates = AutoCheckUpdates;
         _settings.AutoGenerateTitles = AutoGenerateTitles;
         _settings.EnableDesktopNotifications = EnableDesktopNotifications;
         _settings.EnableNotificationSound = EnableNotificationSound;
         _settings.NotifyOnlyWhenUnfocused = NotifyOnlyWhenUnfocused;
+        _settings.NotificationSoundId = NotificationSoundCatalog.NormalizeId(SelectedNotificationSoundOption?.Id);
+        _settings.NotificationVolume = Math.Clamp(NotificationVolume, 0, 100);
+        _settings.CustomNotificationSoundFileName = CustomNotificationSoundFileName ?? string.Empty;
         _settings.MaxAgentSteps = Math.Clamp(MaxAgentSteps, 1, 30);
         _settings.SystemPromptOverride = SystemPromptOverride;
         _store.SaveSettings(_settings);
@@ -3263,6 +4159,68 @@ public sealed partial class MainWindowViewModel : ObservableObject
             DesktopNotificationKind.Test,
             true);
         ShowToast("Sent test Windows notification.", "info");
+    }
+
+    [RelayCommand]
+    private void PreviewNotificationSound()
+    {
+        _settings.NotificationSoundId = NotificationSoundCatalog.NormalizeId(SelectedNotificationSoundOption?.Id);
+        _settings.NotificationVolume = Math.Clamp(NotificationVolume, 0, 100);
+        PreviewNotificationSoundRequested?.Invoke();
+    }
+
+    public void ImportCustomNotificationSound(string sourceFilePath)
+    {
+        if (string.IsNullOrWhiteSpace(sourceFilePath) || !File.Exists(sourceFilePath))
+        {
+            ShowToast("Selected WAV file does not exist.", "warn");
+            return;
+        }
+
+        try
+        {
+            var info = new FileInfo(sourceFilePath);
+            if (info.Length is < 44 or > WavAudioProcessor.MaxCustomWavBytes)
+            {
+                ShowToast("Custom WAV must be between 44 bytes and 5 MB.", "warn");
+                return;
+            }
+
+            var bytes = File.ReadAllBytes(sourceFilePath);
+            if (!WavAudioProcessor.IsValidWavHeader(bytes))
+            {
+                ShowToast("Selected file is not a valid RIFF WAV audio file.", "error");
+                return;
+            }
+
+            Directory.CreateDirectory(_store.Paths.SoundsDirectory);
+            const string destFileName = "custom-notification.wav";
+            var destPath = Path.Combine(_store.Paths.SoundsDirectory, destFileName);
+            File.WriteAllBytes(destPath, bytes);
+
+            CustomNotificationSoundFileName = destFileName;
+            _settings.CustomNotificationSoundFileName = destFileName;
+            _settings.NotificationSoundId = NotificationSoundCatalog.CustomSoundId;
+            _suppressNotificationPersist = true;
+            try
+            {
+                SelectedNotificationSoundOption = AvailableNotificationSounds.FirstOrDefault(s =>
+                    s.Id == NotificationSoundCatalog.CustomSoundId);
+            }
+            finally
+            {
+                _suppressNotificationPersist = false;
+            }
+
+            _store.SaveSettings(_settings);
+            ShowToast($"Imported custom sound '{Path.GetFileName(sourceFilePath)}'.", "success");
+            PreviewNotificationSoundRequested?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Notifications", "Failed to import custom WAV sound", ex);
+            ShowToast($"Failed to import WAV: {ex.Message}", "error");
+        }
     }
 
     private void RefreshUsageSummary()
@@ -3399,7 +4357,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     // ==================== Automations Commands ====================
 
-    public IReadOnlyList<AutomationTask> GetAutomationsSnapshot() => [.. _automations];
+    public IReadOnlyList<AutomationTask> GetAutomationsSnapshot()
+    {
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            return [.. _automations];
+        }
+
+        return Dispatcher.UIThread.InvokeAsync(() => (IReadOnlyList<AutomationTask>)[.. _automations])
+            .GetAwaiter()
+            .GetResult();
+    }
 
     [RelayCommand]
     private void AddAutomation()
@@ -3463,55 +4431,74 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public async Task RunAutomationBackgroundAsync(AutomationTask task, CancellationToken ct)
     {
-        var provider = _providers.FirstOrDefault(p => p.Id == task.ProviderId) ?? SelectedProvider;
-        var modelId = task.ModelId ?? provider?.DefaultModel;
-        if (provider is null || string.IsNullOrWhiteSpace(modelId))
+        // Ambil snapshot seluruh koleksi UI di UI thread agar tidak memicu InvalidOperationException lintas thread
+        var snapshot = await Dispatcher.UIThread.InvokeAsync(() =>
         {
-            task.LastStatus = "Skipped (no provider/model)";
-            _store.SaveAutomations(_automations);
+            var provider = _providers.FirstOrDefault(p => p.Id == task.ProviderId) ?? SelectedProvider;
+            var modelId = task.ModelId ?? provider?.DefaultModel;
+            var proj = task.ProjectId is null ? null : _projects.FirstOrDefault(p => p.Id == task.ProjectId);
+            return (
+                Provider: provider,
+                ModelId: modelId,
+                WorkspaceRoot: proj?.LocalPath ?? string.Empty,
+                EnabledPlugins: (List<McpPluginConfig>)[.. _plugins.Where(p => p.Enabled)],
+                EnabledConnectors: GetActiveConnectorsSnapshot()
+            );
+        });
+
+        if (snapshot.Provider is null || string.IsNullOrWhiteSpace(snapshot.ModelId))
+        {
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                task.LastStatus = "Skipped (no provider/model)";
+                task.LastRunAt = DateTimeOffset.UtcNow;
+                _store.SaveAutomations(_automations);
+                ReloadAuxCollections();
+            });
             return;
         }
 
         var logEntry = new AutomationRunLog { StartedAt = DateTimeOffset.UtcNow };
+        var status = string.Empty;
         try
         {
-            var proj = task.ProjectId is null ? null : _projects.FirstOrDefault(p => p.Id == task.ProjectId);
             var msg = await _orchestrator.RunTurnAsync(new AgentRunContext
             {
-                Provider = provider,
-                ModelId = modelId,
+                Provider = snapshot.Provider,
+                ModelId = snapshot.ModelId,
                 History = [new ChatMessage { Role = "user", Content = task.Prompt }],
-                WorkspaceRoot = proj?.LocalPath ?? string.Empty,
+                WorkspaceRoot = snapshot.WorkspaceRoot,
                 PermissionMode = task.PermissionMode,
-                EnabledPlugins = [.. _plugins.Where(p => p.Enabled)],
-                EnabledConnectors = GetActiveConnectorsSnapshot(),
+                EnabledPlugins = snapshot.EnabledPlugins,
+                EnabledConnectors = snapshot.EnabledConnectors,
                 MaxSteps = 8
             }, ct);
             logEntry.Succeeded = true;
             logEntry.Summary = msg.Content.Length > 240 ? msg.Content[..240] + "..." : msg.Content;
-            task.LastStatus = "Succeeded";
+            status = "Succeeded";
         }
         catch (Exception ex)
         {
             logEntry.Succeeded = false;
             logEntry.Summary = ex.Message;
-            task.LastStatus = $"Failed: {ex.Message}";
+            status = $"Failed: {ex.Message}";
         }
         finally
         {
             logEntry.FinishedAt = DateTimeOffset.UtcNow;
-            task.LastRunAt = logEntry.FinishedAt;
-            task.RunLogs.Insert(0, logEntry);
-            if (task.RunLogs.Count > 20) task.RunLogs.RemoveAt(task.RunLogs.Count - 1);
-            _store.SaveAutomations(_automations);
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
+                task.LastStatus = status;
+                task.LastRunAt = logEntry.FinishedAt;
+                task.RunLogs.Insert(0, logEntry);
+                if (task.RunLogs.Count > 20) task.RunLogs.RemoveAt(task.RunLogs.Count - 1);
+                _store.SaveAutomations(_automations);
                 ReloadAuxCollections();
                 ShowToast($"Automation '{task.Name}': {task.LastStatus}", logEntry.Succeeded ? "success" : "error");
             });
             DesktopNotificationRequested?.Invoke(
                 $"Automation: {task.Name}",
-                task.LastStatus,
+                status,
                 DesktopNotificationKind.AutomationCompleted,
                 false);
         }
@@ -3552,12 +4539,23 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private async Task TestPluginAsync(McpPluginConfig plugin)
     {
         plugin.LastStatus = "Testing...";
-        var (ok, tools, status) = await _mcp.DiscoverToolsAsync(plugin);
-        plugin.DiscoveredTools = tools;
-        plugin.LastStatus = status;
-        _store.SavePlugins(_plugins);
-        ReloadAuxCollections();
-        ShowToast($"{plugin.Name}: {status}", ok ? "success" : "error");
+        try
+        {
+            var (ok, tools, status) = await _mcp.DiscoverToolsAsync(plugin);
+            plugin.DiscoveredTools = tools;
+            plugin.LastStatus = status;
+            _store.SavePlugins(_plugins);
+            ReloadAuxCollections();
+            ShowToast($"{plugin.Name}: {status}", ok ? "success" : "error");
+        }
+        catch (Exception ex)
+        {
+            _log.Error("MCP", $"Plugin discovery failed for '{plugin.Name}'", ex);
+            plugin.LastStatus = $"Error: {ex.Message}";
+            _store.SavePlugins(_plugins);
+            ReloadAuxCollections();
+            ShowToast($"{plugin.Name}: {ex.Message}", "error");
+        }
     }
 
     [RelayCommand]
@@ -3672,11 +4670,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         var toast = new ToastItem { Message = message, Kind = kind };
         Toasts.Add(toast);
-        _ = Task.Run(async () =>
-        {
-            await Task.Delay(3800);
-            await Dispatcher.UIThread.InvokeAsync(() => Toasts.Remove(toast));
-        });
+        FireAndForget(AutoDismissToastAsync(toast), nameof(ShowToast));
+    }
+
+    private async Task AutoDismissToastAsync(ToastItem toast)
+    {
+        await Task.Delay(3800);
+        await Dispatcher.UIThread.InvokeAsync(() => Toasts.Remove(toast));
     }
 
     [RelayCommand]
@@ -3695,37 +4695,44 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private async Task RefreshCopilotStatusAsync()
     {
         if (_copilotBinary is null) return;
-        var status = await _copilotBinary.DetectAsync();
-        var inPath = status.IsInstalled && _copilotBinary.IsDirectoryInWindowsPath(status.ExecutablePath);
-        var latestVersion = string.Empty;
-        var updateAvailable = false;
-
-        if (status.IsInstalled && status.IsPortable)
+        try
         {
-            var (okRelease, releaseVer, _) = await _copilotBinary.CheckLatestReleaseVersionAsync();
-            if (okRelease && !string.IsNullOrWhiteSpace(releaseVer))
+            var status = await _copilotBinary.DetectAsync();
+            var inPath = status.IsInstalled && _copilotBinary.IsDirectoryInWindowsPath(status.ExecutablePath);
+            var latestVersion = string.Empty;
+            var updateAvailable = false;
+
+            if (status.IsInstalled && status.IsPortable)
             {
-                latestVersion = releaseVer;
-                updateAvailable = CopilotCliBinaryService.IsNewerVersion(releaseVer, status.Version);
+                var (okRelease, releaseVer, _) = await _copilotBinary.CheckLatestReleaseVersionAsync();
+                if (okRelease && !string.IsNullOrWhiteSpace(releaseVer))
+                {
+                    latestVersion = releaseVer;
+                    updateAvailable = CopilotCliBinaryService.IsNewerVersion(releaseVer, status.Version);
+                }
             }
-        }
 
-        await Dispatcher.UIThread.InvokeAsync(() =>
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                IsCopilotCliInstalled = status.IsInstalled;
+                IsCopilotPortableInstalled = status.IsInstalled && status.IsPortable;
+                IsCopilotInPath = inPath;
+                CopilotLatestVersionText = latestVersion;
+                IsCopilotUpdateAvailable = updateAvailable;
+                var sourceLabel = string.IsNullOrWhiteSpace(status.SourceLabel)
+                    ? (status.IsPortable ? "Portable (data/bin/copilot.exe)" : "System PATH")
+                    : status.SourceLabel;
+                CopilotCliStatusText = status.IsInstalled
+                    ? (updateAvailable
+                        ? $"copilot {status.Version} ({sourceLabel}) · v{latestVersion} available"
+                        : $"copilot {status.Version} ({sourceLabel})")
+                    : "GitHub Copilot CLI (copilot) not installed";
+            });
+        }
+        catch (Exception ex)
         {
-            IsCopilotCliInstalled = status.IsInstalled;
-            IsCopilotPortableInstalled = status.IsInstalled && status.IsPortable;
-            IsCopilotInPath = inPath;
-            CopilotLatestVersionText = latestVersion;
-            IsCopilotUpdateAvailable = updateAvailable;
-            var sourceLabel = string.IsNullOrWhiteSpace(status.SourceLabel)
-                ? (status.IsPortable ? "Portable (data/bin/copilot.exe)" : "System PATH")
-                : status.SourceLabel;
-            CopilotCliStatusText = status.IsInstalled
-                ? (updateAvailable
-                    ? $"copilot {status.Version} ({sourceLabel}) · v{latestVersion} available"
-                    : $"copilot {status.Version} ({sourceLabel})")
-                : "GitHub Copilot CLI (copilot) not installed";
-        });
+            _log.Error("Copilot", "Failed to refresh Copilot CLI status", ex);
+        }
     }
 
     [RelayCommand]
@@ -3797,6 +4804,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
             }
             ShowToast(msg, ok ? "success" : "error");
         }
+        catch (Exception ex)
+        {
+            _log.Error("Copilot", "Failed to add Copilot CLI to PATH", ex);
+            ShowToast($"Failed to add Copilot CLI to PATH: {ex.Message}", "error");
+        }
         finally
         {
             IsAddingCopilotToPath = false;
@@ -3805,8 +4817,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public void OnHoverUsageTriggered()
     {
-        _ = RefreshAgyQuotaAsync(force: false);
-        _ = RefreshCopilotQuotaAsync(force: false);
+        FireAndForget(RefreshAgyQuotaAsync(force: false), nameof(RefreshAgyQuotaAsync));
+        FireAndForget(RefreshCopilotQuotaAsync(force: false), nameof(RefreshCopilotQuotaAsync));
     }
 
     [RelayCommand]
@@ -3814,15 +4826,18 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private async Task RefreshCopilotQuotaAsync(bool force)
     {
-        if (_copilotQuota is null || IsRefreshingCopilotQuota) return;
-        if (!force && (DateTimeOffset.UtcNow - _lastQuotaRefresh).TotalSeconds < 20) return;
+        if (_copilotQuota is null) return;
+        if (!force && (IsRefreshingCopilotQuota || (DateTimeOffset.UtcNow - _lastQuotaRefresh).TotalSeconds < 20)) return;
 
+        var version = Interlocked.Increment(ref _copilotQuotaVersion);
         var ghProvider = _providers.FirstOrDefault(p => p.Kind == ProviderKind.GitHubModels);
         var activeCopilot = _accounts.GetActiveCopilotAccount();
         if (ghProvider is null || activeCopilot is null || !activeCopilot.HasPat)
         {
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
+                if (Volatile.Read(ref _copilotQuotaVersion) != version) return;
+                IsRefreshingCopilotQuota = false;
                 HasCopilotQuota = false;
                 CopilotPlanLabel = "GitHub Copilot";
                 CopilotCreditsSummary = activeCopilot is null
@@ -3836,16 +4851,25 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return;
         }
 
+        var targetAccountId = activeCopilot.Id;
         IsRefreshingCopilotQuota = true;
         _lastQuotaRefresh = DateTimeOffset.UtcNow;
         try
         {
-            var pat = _router.ResolveApiKey(ghProvider, activeCopilot.Id);
+            var pat = _router.ResolveApiKey(ghProvider, targetAccountId);
             var quota = await _copilotQuota.TryFetchRealtimeQuotaAsync(pat);
             if (quota is null) return;
 
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
+                // Abaikan respons terlambat jika permintaan lebih baru sudah jalan atau akun aktif berganti
+                if (Volatile.Read(ref _copilotQuotaVersion) != version) return;
+                var currentActive = _accounts.GetActiveCopilotAccount();
+                if (currentActive is null || !currentActive.Id.Equals(targetAccountId, StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+
                 HasCopilotQuota = quota.HasQuota;
                 CopilotPlanLabel = quota.PlanLabel;
                 CopilotCreditsSummary = quota.CreditsSummary;
@@ -3858,15 +4882,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
                 var changed = false;
                 if (!string.IsNullOrWhiteSpace(quota.AccountLogin) &&
-                    !string.Equals(activeCopilot.AccountLogin, quota.AccountLogin, StringComparison.Ordinal))
+                    !string.Equals(currentActive.AccountLogin, quota.AccountLogin, StringComparison.Ordinal))
                 {
-                    activeCopilot.AccountLogin = quota.AccountLogin;
+                    currentActive.AccountLogin = quota.AccountLogin;
                     changed = true;
                 }
                 if (!string.IsNullOrWhiteSpace(quota.PlanLabel) &&
-                    !string.Equals(activeCopilot.PlanLabel, quota.PlanLabel, StringComparison.Ordinal))
+                    !string.Equals(currentActive.PlanLabel, quota.PlanLabel, StringComparison.Ordinal))
                 {
-                    activeCopilot.PlanLabel = quota.PlanLabel;
+                    currentActive.PlanLabel = quota.PlanLabel;
                     changed = true;
                 }
                 if (changed)
@@ -3880,9 +4904,72 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 }
             });
         }
+        catch (Exception ex)
+        {
+            _log.Error("Copilot", "Failed to refresh Copilot quota", ex);
+        }
         finally
         {
-            IsRefreshingCopilotQuota = false;
+            if (Volatile.Read(ref _copilotQuotaVersion) == version)
+            {
+                IsRefreshingCopilotQuota = false;
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+
+        _log.LogAdded -= _onLogAdded;
+
+        StopGeneration();
+        var cts = Interlocked.Exchange(ref _generationCts, null);
+        try
+        {
+            cts?.Cancel();
+            cts?.Dispose();
+        }
+        catch (ObjectDisposedException) { }
+
+        var pending = PendingApproval;
+        if (pending is not null)
+        {
+            pending.Tcs.TrySetCanceled();
+            PendingApproval = null;
+        }
+
+        var debounceCts = Interlocked.Exchange(ref _contextRingDebounceCts, null);
+        try
+        {
+            debounceCts?.Cancel();
+            debounceCts?.Dispose();
+        }
+        catch (ObjectDisposedException) { }
+
+        foreach (var msg in Messages)
+        {
+            msg.Dispose();
+        }
+        Messages.Clear();
+
+        var atts = Attachments.ToList();
+        Attachments.Clear();
+        foreach (var att in atts)
+        {
+            att.Dispose();
+        }
+
+        var oldPreview = PreviewImageBitmap;
+        PreviewImageBitmap = null;
+        oldPreview?.Dispose();
+
+        // Hanya dispose _approvalGate bila tidak ada turn yang sedang memegangnya
+        if (_approvalGate.Wait(0))
+        {
+            try { _approvalGate.Dispose(); }
+            catch (ObjectDisposedException) { }
         }
     }
 }

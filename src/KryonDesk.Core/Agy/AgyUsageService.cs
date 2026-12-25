@@ -456,14 +456,22 @@ public sealed partial class AgyUsageService
         info.ResetLabel = mostConstrained.ResetLabel;
     }
 
-    private static JsonDocument? TryExtractJsonDocument(string raw)
+    internal static JsonDocument? TryExtractJsonDocument(string raw)
     {
         var trimmed = raw.Trim();
         if (trimmed.Length == 0) return null;
 
         if (trimmed[0] is '{' or '[')
         {
-            try { return JsonDocument.Parse(trimmed); }
+            try
+            {
+                var direct = JsonDocument.Parse(trimmed);
+                if (IsValidUsageJsonRoot(direct.RootElement))
+                {
+                    return direct;
+                }
+                direct.Dispose();
+            }
             catch (JsonException) { }
         }
 
@@ -481,13 +489,43 @@ public sealed partial class AgyUsageService
                     reader.TrySkip())
                 {
                     var consumed = (int)reader.BytesConsumed;
-                    return JsonDocument.Parse(utf8.AsMemory(i, consumed));
+                    var candidate = JsonDocument.Parse(utf8.AsMemory(i, consumed));
+                    // Tolak array primitif seperti "[2026]" agar prefix log tidak menelan objek/array kuota sebenarnya
+                    if (IsValidUsageJsonRoot(candidate.RootElement))
+                    {
+                        return candidate;
+                    }
+                    candidate.Dispose();
                 }
             }
             catch (JsonException) { }
         }
 
         return null;
+    }
+
+    private static bool IsValidUsageJsonRoot(JsonElement root)
+    {
+        if (root.ValueKind == JsonValueKind.Object)
+        {
+            return true;
+        }
+
+        if (root.ValueKind == JsonValueKind.Array)
+        {
+            var hasObject = false;
+            foreach (var item in root.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object)
+                {
+                    return false;
+                }
+                hasObject = true;
+            }
+            return hasObject;
+        }
+
+        return false;
     }
 
     internal static string FormatResetTime(string raw, DateTimeOffset? nowOverride = null)

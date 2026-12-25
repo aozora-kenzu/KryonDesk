@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using KryonDesk.Core.Models;
 
@@ -18,9 +19,11 @@ public static partial class PermissionPolicy
     {
         return toolName.ToLowerInvariant() switch
         {
-            "read_file" or "list_directory" or "search_files" or "git_status" or "git_diff" => ToolRiskLevel.ReadOnly,
+            "read_file" or "list_directory" or "search_files" or "git_status" or "git_diff" or "update_plan" => ToolRiskLevel.ReadOnly,
             "write_file" or "edit_file" => ToolRiskLevel.FileWrite,
-            "run_command" => IsSensitiveCommand(commandText) ? ToolRiskLevel.ShellSensitive : ToolRiskLevel.ShellSafe,
+            "run_command" => IsSensitiveCommand(ExtractCommandText(commandText))
+                ? ToolRiskLevel.ShellSensitive
+                : ToolRiskLevel.ShellSafe,
             _ => ToolRiskLevel.ShellSensitive
         };
     }
@@ -32,6 +35,38 @@ public static partial class PermissionPolicy
         _ => risk != ToolRiskLevel.ReadOnly
     };
 
+    // Perintah berisiko tinggi (ShellSensitive) tidak boleh dilewati oleh persetujuan tingkat sesi
+    public static bool CanUseSessionApproval(ToolRiskLevel risk) => risk != ToolRiskLevel.ShellSensitive;
+
+    // Ekstrak nilai field "command" dari JSON argumen agar Unicode escape (mis. \u0072m) terdekode sebelum evaluasi
+    private static string? ExtractCommandText(string? rawInput)
+    {
+        if (string.IsNullOrWhiteSpace(rawInput))
+        {
+            return rawInput;
+        }
+
+        var trimmed = rawInput.Trim();
+        if (trimmed.StartsWith('{'))
+        {
+            try
+            {
+                if (JsonNode.Parse(trimmed) is JsonObject obj &&
+                    obj["command"] is JsonValue val &&
+                    val.TryGetValue<string>(out var parsedCmd))
+                {
+                    return parsedCmd;
+                }
+            }
+            catch
+            {
+                // Bukan JSON valid — gunakan string mentah
+            }
+        }
+
+        return rawInput;
+    }
+
     private static bool IsSensitiveCommand(string? command)
     {
         if (string.IsNullOrWhiteSpace(command))
@@ -39,9 +74,37 @@ public static partial class PermissionPolicy
             return false;
         }
 
-        return DestructiveCommandRegex().IsMatch(command);
+        // Hapus backtick escape PowerShell dan rapikan whitespace agar bypass sederhana tidak lolos
+        var normalized = command.Replace("`", string.Empty);
+        normalized = MultiWhitespaceRegex().Replace(normalized, " ");
+
+        return DestructiveCommandRegex().IsMatch(normalized);
     }
 
-    [GeneratedRegex(@"(?i)\b(rm\s+-rf|rmdir\s+/s|del\s+/[sqf]|remove-item\s+.*-recurse|format\s+[a-z]:|diskpart|reg\s+(delete|add)|git\s+push\s+.*--force|git\s+reset\s+--hard|shutdown|restart-computer|netsh|sc\s+(delete|stop)|chmod\s+777|curl\s+.*\|\s*(sh|bash|iex))\b")]
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex MultiWhitespaceRegex();
+
+    [GeneratedRegex(
+        @"(?i)(?:" +
+        @"\brm\s+(?:-(?:[a-z]*r[a-z]*f[a-z]*|[a-z]*f[a-z]*r[a-z]*)|(?:-[rf]\s+-[rf])|(?:--recursive|--force)\b.*(?:--force|--recursive|-r|-f)\b)|" +
+        @"\b(?:rmdir|rd)\s+(?:/[sq]\b|-[a-z]*r)|" +
+        @"\b(?:del|erase)\s+/[sqf]\b|" +
+        @"\b(?:remove-item|ri|rd|rm|del|erase)\b[^\r\n;|&]*-(?:r|rec|recurse|fo|force)\b|" +
+        @"\bformat\s+[a-z]:|" +
+        @"\bdiskpart\b|" +
+        @"\breg(?:\.exe)?\s+(?:delete|add)\b|" +
+        @"\bgit\s+push\b[^\r\n;|&]*(?:--force(?:-with-lease)?|\s-f(?:\s|$))|" +
+        @"\bgit\s+reset\s+--hard\b|" +
+        @"\bgit\s+clean\b[^\r\n;|&]*-[a-z]*f|" +
+        @"\b(?:shutdown|restart-computer|stop-computer)\b|" +
+        @"\bnetsh\b|" +
+        @"\bsc(?:\.exe)?\s+(?:delete|stop)\b|" +
+        @"\bchmod\b[^\r\n;|&]*\b777\b|" +
+        @"\b(?:curl|wget|irm|invoke-restmethod|iwr|invoke-webrequest)\b[^\r\n]*\|\s*(?:sh|bash|zsh|iex|invoke-expression|powershell|pwsh)\b|" +
+        @"\b(?:iex|invoke-expression)\b|" +
+        @"\b(?:powershell|pwsh)(?:\.exe)?\b[^\r\n;|&]*-(?:enc|encodedcommand|ec|e)\s+[A-Za-z0-9+/=]{8,}" +
+        @")",
+        RegexOptions.None,
+        matchTimeoutMilliseconds: 500)]
     private static partial Regex DestructiveCommandRegex();
 }

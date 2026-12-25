@@ -13,6 +13,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using KryonDesk.App.Services;
+using KryonDesk.App.ViewModels;
 using KryonDesk.Core.Markdown;
 
 namespace KryonDesk.App.Controls;
@@ -87,15 +88,118 @@ public sealed class MarkdownView : UserControl
         public RenderedTableState? TableState { get; set; }
     }
 
-    private readonly record struct InlineLinkRange(int Start, int End, string Url);
+    private readonly record struct InlineLinkRange(int Start, int End, string Tooltip, string? ExternalUrl, ParsedFileLink? LocalFile);
 
     private sealed class InlineLinkState
     {
         public List<InlineLinkRange> Links { get; } = [];
-        public string? PressedUrl { get; set; }
+        public InlineLinkRange? PressedLink { get; set; }
         public Point PressedPoint { get; set; }
-        public string? HoverUrl { get; set; }
+        public InlineLinkRange? HoverLink { get; set; }
         public bool HandlersAttached { get; set; }
+    }
+
+    // Subclass SelectableTextBlock yang menyimpan range pill inline code & hover file link.
+    // Karena TextBlock.Render bersifat sealed di Avalonia 12, gambar pill dilukis pada layer
+    // InlinePillBackdrop (IsHitTestVisible = false) tepat di belakang teks murni Run.
+    private sealed class MarkdownTextBlock : SelectableTextBlock
+    {
+        protected override Type StyleKeyOverride => typeof(SelectableTextBlock);
+
+        public List<(int Start, int Length)> CodePillRanges { get; } = [];
+        public (int Start, int Length)? HoveredLinkRange { get; set; }
+        public Control? Backdrop { get; set; }
+
+        public void InvalidateBackdrop() => Backdrop?.InvalidateVisual();
+
+        protected override Size ArrangeOverride(Size finalSize)
+        {
+            var arranged = base.ArrangeOverride(finalSize);
+            Backdrop?.InvalidateVisual();
+            return arranged;
+        }
+    }
+
+    private sealed class InlinePillBackdrop(MarkdownTextBlock target) : Control
+    {
+        private static readonly IBrush CodePillBgBrush = new SolidColorBrush(Color.Parse("#181820"));
+        private static readonly IPen CodePillBorderPen = new Pen(new SolidColorBrush(Color.Parse("#2a2a36")), 1);
+        private static readonly IBrush HoverLinkBgBrush = new SolidColorBrush(Color.Parse("#182032"));
+
+        public override void Render(DrawingContext context)
+        {
+            base.Render(context);
+            var layout = target.TextLayout;
+            if (layout is null || (target.CodePillRanges.Count == 0 && !target.HoveredLinkRange.HasValue))
+            {
+                return;
+            }
+
+            var padX = target.Padding.Left;
+            var padY = target.Padding.Top;
+
+            for (var i = 0; i < target.CodePillRanges.Count; i++)
+            {
+                var (start, length) = target.CodePillRanges[i];
+                if (length <= 0) continue;
+                try
+                {
+                    foreach (var r in layout.HitTestTextRange(start, length))
+                    {
+                        if (r.Width <= 0 || r.Height <= 0) continue;
+                        var pillRect = new Rect(
+                            r.X + padX - 1.5,
+                            r.Y + padY + 1.0,
+                            r.Width + 3.0,
+                            Math.Max(4.0, r.Height - 2.0));
+                        context.DrawRectangle(CodePillBgBrush, CodePillBorderPen, pillRect, 4.5, 4.5);
+                    }
+                }
+                catch
+                {
+                    // Abaikan range sementara yang belum sinkron saat streaming
+                }
+            }
+
+            if (target.HoveredLinkRange is var (hStart, hLen) && hLen > 0)
+            {
+                try
+                {
+                    foreach (var r in layout.HitTestTextRange(hStart, hLen))
+                    {
+                        if (r.Width <= 0 || r.Height <= 0) continue;
+                        var hoverRect = new Rect(
+                            r.X + padX - 2.0,
+                            r.Y + padY + 1.0,
+                            r.Width + 4.0,
+                            Math.Max(4.0, r.Height - 2.0));
+                        context.DrawRectangle(HoverLinkBgBrush, null, hoverRect, 4.0, 4.0);
+                    }
+                }
+                catch
+                {
+                    // Abaikan range sementara yang belum sinkron saat streaming
+                }
+            }
+        }
+    }
+
+    private static Control WrapWithPillBackdrop(SelectableTextBlock tb)
+    {
+        if (tb is not MarkdownTextBlock mdTb)
+        {
+            return tb;
+        }
+
+        var backdrop = new InlinePillBackdrop(mdTb)
+        {
+            IsHitTestVisible = false
+        };
+        mdTb.Backdrop = backdrop;
+        return new Grid
+        {
+            Children = { backdrop, mdTb }
+        };
     }
 
     private static readonly ConditionalWeakTable<SelectableTextBlock, InlineLinkState> InlineLinkStates = new();
@@ -162,7 +266,7 @@ public sealed class MarkdownView : UserControl
             _fontSubscribed = false;
         }
         _throttleTimer?.Stop();
-        _rebuildPending = false;
+        // Pertahankan _rebuildPending bila ada pembaruan tertunda saat kontrol di-detach
         CancelDetachCts();
         ResetHighlightInFlight(_renderedBlocks);
         base.OnDetachedFromVisualTree(e);
@@ -232,6 +336,10 @@ public sealed class MarkdownView : UserControl
             if (inline is Run run)
             {
                 run.FontFamily = mono;
+            }
+            else if (inline is InlineUIContainer container && container.Child is Control child)
+            {
+                ApplyFontToVisualDescendants(child, mono);
             }
         }
     }
@@ -378,6 +486,14 @@ public sealed class MarkdownView : UserControl
 
     private void ScheduleRebuild()
     {
+        // Tunda rebuild & jangan nyalakan timer saat kontrol belum terpasang di visual tree
+        if (VisualRoot is null)
+        {
+            _throttleTimer?.Stop();
+            _rebuildPending = true;
+            return;
+        }
+
         if (!IsStreaming)
         {
             FlushImmediateRebuild();
@@ -399,6 +515,10 @@ public sealed class MarkdownView : UserControl
                 (_, _) =>
                 {
                     _throttleTimer?.Stop();
+                    if (VisualRoot is null)
+                    {
+                        return;
+                    }
                     if (_rebuildPending)
                     {
                         Rebuild();
@@ -443,7 +563,8 @@ public sealed class MarkdownView : UserControl
         var mono = AppFontManager.CurrentFontFamily;
         _appliedFontFamily = mono;
         var detachCt = GetDetachToken();
-        var allowFade = IsStreaming && VisualRoot is not null;
+        var reducedMotion = TopLevel.GetTopLevel(this)?.DataContext is MainWindowViewModel vm && vm.ReducedMotion;
+        var allowFade = IsStreaming && VisualRoot is not null && AppAnimationPolicy.ShouldAnimate(reducedMotion);
 
         ReconcileBlockList(blocks, _root, _renderedBlocks, mono, baseSize: 13.0, detachCt, isRoot: true, allowFade: allowFade);
     }
@@ -544,10 +665,10 @@ public sealed class MarkdownView : UserControl
                     var resolvedSize = ResolveBlockFontSize(block, baseSize);
                     var baseWeight = block.Kind == MdBlockKind.Heading ? FontWeight.SemiBold : FontWeight.Normal;
                     var baseColorHex = block.Kind == MdBlockKind.Heading ? "#f3f4f6" : "#e5e7eb";
-                    UpdateInlinesInPlace(existing.InlineTextBlock, existing.LastInlines, inlines, mono, baseWeight, baseColorHex);
+                    UpdateInlinesInPlace(existing.InlineTextBlock, existing.LastInlines, inlines, mono, resolvedSize, baseWeight, baseColorHex);
                     existing.LastInlines = [.. inlines];
                     existing.InlineTextBlock.FontSize = resolvedSize;
-                    existing.InlineTextBlock.LineHeight = resolvedSize * 1.55;
+                    existing.InlineTextBlock.LineHeight = resolvedSize * 1.65;
                     continue;
                 }
 
@@ -734,11 +855,12 @@ public sealed class MarkdownView : UserControl
                 var headingSize = ResolveBlockFontSize(block, baseSize);
                 var inlines = block.Inlines.Count > 0 ? block.Inlines : MarkdownParser.ParseInlines(block.Text);
                 var headingControl = CreateInlineText(inlines, mono, headingSize, FontWeight.SemiBold, "#f3f4f6");
-                headingControl.Margin = new Thickness(0, block.Level <= 2 ? 4 : 2, 0, 0);
+                var headingVisual = WrapWithPillBackdrop(headingControl);
+                headingVisual.Margin = new Thickness(0, block.Level <= 2 ? 4 : 2, 0, 0);
                 return new RenderedBlockNode
                 {
                     Block = block,
-                    Visual = headingControl,
+                    Visual = headingVisual,
                     InlineTextBlock = headingControl,
                     LastInlines = [.. inlines]
                 };
@@ -751,7 +873,7 @@ public sealed class MarkdownView : UserControl
                 return new RenderedBlockNode
                 {
                     Block = block,
-                    Visual = paraControl,
+                    Visual = WrapWithPillBackdrop(paraControl),
                     InlineTextBlock = paraControl,
                     LastInlines = [.. inlines]
                 };
@@ -929,18 +1051,31 @@ public sealed class MarkdownView : UserControl
         FontWeight baseWeight,
         string baseColorHex)
     {
-        var tb = new SelectableTextBlock
+        var tb = new MarkdownTextBlock
         {
             TextWrapping = TextWrapping.Wrap,
             FontFamily = mono,
             FontSize = size,
             FontWeight = baseWeight,
             Foreground = BrushHex(baseColorHex),
-            LineHeight = size * 1.55
+            LineHeight = size * 1.65
         };
 
-        UpdateInlinesInPlace(tb, previousParts: null, parts, mono, baseWeight, baseColorHex);
+        UpdateInlinesInPlace(tb, previousParts: null, parts, mono, size, baseWeight, baseColorHex);
         return tb;
+    }
+
+    private static int InlineRunCount(MdInline part)
+        => part.IsFileRef ? 2 : 1;
+
+    private static int CountRenderedInlines(IReadOnlyList<MdInline> parts)
+    {
+        var count = 0;
+        for (var i = 0; i < parts.Count; i++)
+        {
+            count += InlineRunCount(parts[i]);
+        }
+        return count;
     }
 
     private static void UpdateInlinesInPlace(
@@ -948,6 +1083,7 @@ public sealed class MarkdownView : UserControl
         IReadOnlyList<MdInline>? previousParts,
         IReadOnlyList<MdInline> nextParts,
         FontFamily mono,
+        double fontSize,
         FontWeight baseWeight,
         string baseColorHex)
     {
@@ -956,10 +1092,12 @@ public sealed class MarkdownView : UserControl
         tb.FontWeight = baseWeight;
         var inlines = tb.Inlines ??= [];
 
+        var previousInlineCount = previousParts is not null ? CountRenderedInlines(previousParts) : -1;
+
         // Jalur cepat saat streaming: bila seluruh inline sebelumnya identik dan hanya teks Run terakhir yang bertambah, ubah properti Text in-place
         if (previousParts is not null &&
             previousParts.Count == nextParts.Count &&
-            inlines.Count == nextParts.Count &&
+            inlines.Count == previousInlineCount &&
             nextParts.Count > 0)
         {
             var lastIdx = nextParts.Count - 1;
@@ -976,44 +1114,48 @@ public sealed class MarkdownView : UserControl
             if (prefixMatches &&
                 InlineStyleEqual(previousParts[lastIdx], nextParts[lastIdx]) &&
                 nextParts[lastIdx].Kind == MdInlineKind.Text &&
-                inlines[lastIdx] is Run lastRun)
+                !nextParts[lastIdx].IsFileRef &&
+                !nextParts[lastIdx].IsCode &&
+                inlines[^1] is Run lastRun)
             {
                 var formatted = FormatInlineText(nextParts[lastIdx]);
                 if (!string.Equals(lastRun.Text, formatted, StringComparison.Ordinal))
                 {
                     lastRun.Text = formatted;
                 }
+                SyncInlineLinkTargets(tb, nextParts);
                 return;
             }
         }
 
         // Jalur inkremental umum: pertahankan prefiks inline yang tidak berubah, hanya perbarui bagian ekornya
         var commonPrefix = 0;
-        if (previousParts is not null && inlines.Count == previousParts.Count)
+        var commonRunCount = 0;
+        if (previousParts is not null && inlines.Count == previousInlineCount)
         {
             var limit = Math.Min(previousParts.Count, nextParts.Count);
             while (commonPrefix < limit && InlineEqual(previousParts[commonPrefix], nextParts[commonPrefix]))
             {
+                commonRunCount += InlineRunCount(previousParts[commonPrefix]);
                 commonPrefix++;
             }
         }
 
-        if (commonPrefix == 0)
+        if (commonRunCount == 0)
         {
             inlines.Clear();
         }
         else
         {
-            while (inlines.Count > commonPrefix)
+            while (inlines.Count > commonRunCount)
             {
                 inlines.RemoveAt(inlines.Count - 1);
             }
         }
 
         var boldColor = BrushHex("#f3f4f6");
-        var codeBg = BrushHex("#16161e");
         var codeFg = BrushHex("#93c5fd");
-        var fileBg = BrushHex("#15151e");
+        var fileLocalFg = BrushHex("#60a5fa");
         var fileFg = BrushHex("#7dd3fc");
         var linkFg = BrushHex("#60a5fa");
 
@@ -1026,26 +1168,74 @@ public sealed class MarkdownView : UserControl
                 continue;
             }
 
+            if (part.IsFileRef)
+            {
+                var hasLocalTarget = MarkdownParser.TryParseLocalFileLink(part.Target, out var localFile);
+                var badge = FileTypeBadgeHelper.Resolve(hasLocalTarget ? localFile.LocalPath : part.Text);
+
+                var glyphRun = new Run($"{badge.Glyph} ")
+                {
+                    FontFamily = mono,
+                    FontSize = Math.Max(10.5, fontSize - 1.0),
+                    FontWeight = FontWeight.Bold,
+                    Foreground = BrushHex(badge.ColorHex)
+                };
+
+                var nameRun = new Run(part.Text)
+                {
+                    FontFamily = mono,
+                    FontWeight = part.IsBold ? FontWeight.Bold : FontWeight.Medium,
+                    FontStyle = part.IsItalic ? FontStyle.Italic : FontStyle.Normal,
+                    Foreground = hasLocalTarget ? fileLocalFg : fileFg
+                };
+
+                if (part.IsStrikethrough)
+                {
+                    nameRun.TextDecorations = TextDecorations.Strikethrough;
+                }
+
+                inlines.Add(glyphRun);
+                inlines.Add(nameRun);
+                continue;
+            }
+
+            if (part.IsCode)
+            {
+                var codeRun = new Run(FormatInlineText(part))
+                {
+                    FontFamily = mono,
+                    FontSize = Math.Max(11.0, fontSize - 0.5),
+                    FontWeight = part.IsBold ? FontWeight.Bold : baseWeight,
+                    FontStyle = part.IsItalic ? FontStyle.Italic : FontStyle.Normal,
+                    Foreground = codeFg
+                };
+
+                if (part.IsStrikethrough && part.IsLink)
+                {
+                    codeRun.TextDecorations = [.. TextDecorations.Strikethrough, .. TextDecorations.Underline];
+                }
+                else if (part.IsStrikethrough)
+                {
+                    codeRun.TextDecorations = TextDecorations.Strikethrough;
+                }
+                else if (part.IsLink)
+                {
+                    codeRun.TextDecorations = TextDecorations.Underline;
+                }
+
+                inlines.Add(codeRun);
+                continue;
+            }
+
             var run = new Run(FormatInlineText(part))
             {
                 FontFamily = mono,
-                FontWeight = part.IsBold ? FontWeight.Bold : (part.IsFileRef ? FontWeight.Medium : baseWeight),
+                FontWeight = part.IsBold ? FontWeight.Bold : baseWeight,
                 FontStyle = part.IsItalic ? FontStyle.Italic : FontStyle.Normal,
-                Foreground = part.IsFileRef ? fileFg
-                    : part.IsCode ? codeFg
-                    : part.IsLink ? linkFg
+                Foreground = part.IsLink ? linkFg
                     : part.IsBold ? boldColor
                     : baseColor
             };
-
-            if (part.IsFileRef)
-            {
-                run.Background = fileBg;
-            }
-            else if (part.IsCode)
-            {
-                run.Background = codeBg;
-            }
 
             if (part.IsStrikethrough && part.IsLink)
             {
@@ -1066,38 +1256,26 @@ public sealed class MarkdownView : UserControl
         SyncInlineLinkTargets(tb, nextParts);
     }
 
+    private static string FormatLocalFileTooltip(ParsedFileLink fileLink)
+    {
+        if (fileLink.StartLine is { } start)
+        {
+            return fileLink.EndLine is { } end && end > start
+                ? $"{fileLink.LocalPath} (lines {start}-{end})"
+                : $"{fileLink.LocalPath} (line {start})";
+        }
+        return fileLink.LocalPath;
+    }
+
     private static void SyncInlineLinkTargets(SelectableTextBlock tb, IReadOnlyList<MdInline> parts)
     {
-        var hasAnyLink = false;
-        for (var i = 0; i < parts.Count; i++)
-        {
-            if (parts[i].IsLink && !string.IsNullOrWhiteSpace(parts[i].Target))
-            {
-                hasAnyLink = true;
-                break;
-            }
-        }
+        var mdTb = tb as MarkdownTextBlock;
+        var prevPillCount = mdTb?.CodePillRanges.Count ?? 0;
+        mdTb?.CodePillRanges.Clear();
 
-        if (!hasAnyLink)
-        {
-            if (InlineLinkStates.TryGetValue(tb, out var existing))
-            {
-                existing.Links.Clear();
-                existing.PressedUrl = null;
-                if (existing.HoverUrl is not null)
-                {
-                    existing.HoverUrl = null;
-                    tb.ClearValue(CursorProperty);
-                    ToolTip.SetTip(tb, null);
-                }
-            }
-            return;
-        }
-
-        var state = InlineLinkStates.GetOrCreateValue(tb);
-        state.Links.Clear();
-
+        var newLinks = new List<InlineLinkRange>();
         var offset = 0;
+
         for (var i = 0; i < parts.Count; i++)
         {
             var part = parts[i];
@@ -1107,15 +1285,73 @@ public sealed class MarkdownView : UserControl
                 continue;
             }
 
-            var len = FormatInlineText(part).Length;
-            if (part.IsLink && len > 0 && MarkdownParser.TryNormalizeExternalUrl(part.Target, out var safeUri) && safeUri is not null)
+            if (part.IsFileRef)
             {
-                state.Links.Add(new InlineLinkRange(offset, offset + len, safeUri.AbsoluteUri));
+                var hasLocalTarget = MarkdownParser.TryParseLocalFileLink(part.Target, out var localFile);
+                var badge = FileTypeBadgeHelper.Resolve(hasLocalTarget ? localFile.LocalPath : part.Text);
+                var len = badge.Glyph.Length + 1 + part.Text.Length;
+                if (hasLocalTarget && len > 0)
+                {
+                    newLinks.Add(new InlineLinkRange(offset, offset + len, FormatLocalFileTooltip(localFile), null, localFile));
+                }
+                offset += len;
+                continue;
             }
-            offset += len;
+
+            if (part.IsCode)
+            {
+                var len = FormatInlineText(part).Length;
+                if (mdTb is not null && len > 0)
+                {
+                    mdTb.CodePillRanges.Add((offset, len));
+                }
+                if (part.IsLink && len > 0 && MarkdownParser.TryNormalizeExternalUrl(part.Target, out var safeCodeUri) && safeCodeUri is not null)
+                {
+                    newLinks.Add(new InlineLinkRange(offset, offset + len, safeCodeUri.AbsoluteUri, safeCodeUri.AbsoluteUri, null));
+                }
+                offset += len;
+                continue;
+            }
+
+            var textLen = FormatInlineText(part).Length;
+            if (part.IsLink && textLen > 0 && MarkdownParser.TryNormalizeExternalUrl(part.Target, out var safeUri) && safeUri is not null)
+            {
+                newLinks.Add(new InlineLinkRange(offset, offset + textLen, safeUri.AbsoluteUri, safeUri.AbsoluteUri, null));
+            }
+            offset += textLen;
         }
 
-        if (state.Links.Count > 0 && !state.HandlersAttached)
+        if (mdTb is not null && (mdTb.CodePillRanges.Count > 0 || prevPillCount > 0))
+        {
+            mdTb.InvalidateBackdrop();
+        }
+
+        if (newLinks.Count == 0)
+        {
+            if (InlineLinkStates.TryGetValue(tb, out var existing))
+            {
+                existing.Links.Clear();
+                existing.PressedLink = null;
+                if (existing.HoverLink.HasValue)
+                {
+                    existing.HoverLink = null;
+                    tb.ClearValue(CursorProperty);
+                    ToolTip.SetTip(tb, null);
+                    if (mdTb is not null && mdTb.HoveredLinkRange.HasValue)
+                    {
+                        mdTb.HoveredLinkRange = null;
+                        mdTb.InvalidateBackdrop();
+                    }
+                }
+            }
+            return;
+        }
+
+        var state = InlineLinkStates.GetOrCreateValue(tb);
+        state.Links.Clear();
+        state.Links.AddRange(newLinks);
+
+        if (!state.HandlersAttached)
         {
             state.HandlersAttached = true;
             tb.AddHandler(InputElement.PointerMovedEvent, (_, e) => OnInlinePointerMoved(tb, state, e), RoutingStrategies.Tunnel | RoutingStrategies.Bubble, handledEventsToo: true);
@@ -1125,9 +1361,9 @@ public sealed class MarkdownView : UserControl
         }
     }
 
-    private static bool TryGetLinkAtPoint(SelectableTextBlock tb, InlineLinkState state, Point point, out string url)
+    private static bool TryGetLinkAtPoint(SelectableTextBlock tb, InlineLinkState state, Point point, out InlineLinkRange found)
     {
-        url = string.Empty;
+        found = default;
         if (state.Links.Count == 0)
         {
             return false;
@@ -1157,7 +1393,7 @@ public sealed class MarkdownView : UserControl
         {
             if (charIndex >= link.Start && charIndex < link.End)
             {
-                url = link.Url;
+                found = link;
                 return true;
             }
         }
@@ -1167,36 +1403,52 @@ public sealed class MarkdownView : UserControl
 
     private static void OnInlinePointerMoved(SelectableTextBlock tb, InlineLinkState state, PointerEventArgs e)
     {
-        if (TryGetLinkAtPoint(tb, state, e.GetPosition(tb), out var url))
+        var mdTb = tb as MarkdownTextBlock;
+        if (TryGetLinkAtPoint(tb, state, e.GetPosition(tb), out var link))
         {
-            if (!string.Equals(state.HoverUrl, url, StringComparison.Ordinal))
+            if (!state.HoverLink.HasValue || state.HoverLink.Value != link)
             {
-                state.HoverUrl = url;
+                state.HoverLink = link;
                 tb.Cursor = LinkHandCursor;
-                ToolTip.SetTip(tb, url);
+                ToolTip.SetTip(tb, link.Tooltip);
+                if (mdTb is not null)
+                {
+                    mdTb.HoveredLinkRange = link.LocalFile.HasValue ? (link.Start, link.End - link.Start) : null;
+                    mdTb.InvalidateBackdrop();
+                }
             }
         }
-        else if (state.HoverUrl is not null)
+        else if (state.HoverLink.HasValue)
         {
-            state.HoverUrl = null;
+            state.HoverLink = null;
             tb.ClearValue(CursorProperty);
             ToolTip.SetTip(tb, null);
+            if (mdTb is not null && mdTb.HoveredLinkRange.HasValue)
+            {
+                mdTb.HoveredLinkRange = null;
+                mdTb.InvalidateBackdrop();
+            }
         }
     }
 
     private static void OnInlinePointerExited(SelectableTextBlock tb, InlineLinkState state)
     {
-        if (state.HoverUrl is not null)
+        if (state.HoverLink.HasValue)
         {
-            state.HoverUrl = null;
+            state.HoverLink = null;
             tb.ClearValue(CursorProperty);
             ToolTip.SetTip(tb, null);
+            if (tb is MarkdownTextBlock mdTb && mdTb.HoveredLinkRange.HasValue)
+            {
+                mdTb.HoveredLinkRange = null;
+                mdTb.InvalidateBackdrop();
+            }
         }
     }
 
     private static void OnInlinePointerPressed(SelectableTextBlock tb, InlineLinkState state, PointerPressedEventArgs e)
     {
-        state.PressedUrl = null;
+        state.PressedLink = null;
         if (e.ClickCount != 1)
         {
             return;
@@ -1208,20 +1460,20 @@ public sealed class MarkdownView : UserControl
             return;
         }
 
-        if (TryGetLinkAtPoint(tb, state, pt.Position, out var url))
+        if (TryGetLinkAtPoint(tb, state, pt.Position, out var link))
         {
-            state.PressedUrl = url;
+            state.PressedLink = link;
             state.PressedPoint = pt.Position;
         }
     }
 
     private static void OnInlinePointerReleased(SelectableTextBlock tb, InlineLinkState state, PointerReleasedEventArgs e)
     {
-        var pressedUrl = state.PressedUrl;
+        var pressedLink = state.PressedLink;
         var pressedPoint = state.PressedPoint;
-        state.PressedUrl = null;
+        state.PressedLink = null;
 
-        if (string.IsNullOrWhiteSpace(pressedUrl) || e.InitialPressMouseButton != MouseButton.Left)
+        if (!pressedLink.HasValue || e.InitialPressMouseButton != MouseButton.Left)
         {
             return;
         }
@@ -1237,9 +1489,19 @@ public sealed class MarkdownView : UserControl
             return;
         }
 
-        if (TryGetLinkAtPoint(tb, state, releasePoint, out var releasedUrl))
+        if (TryGetLinkAtPoint(tb, state, releasePoint, out var releasedLink))
         {
-            OpenExternalUrl(releasedUrl);
+            if (releasedLink.LocalFile is { } lf)
+            {
+                if (TopLevel.GetTopLevel(tb)?.DataContext is MainWindowViewModel vm)
+                {
+                    vm.OpenLocalFileInSidePanel(lf.LocalPath, lf.StartLine, lf.EndLine);
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(releasedLink.ExternalUrl))
+            {
+                OpenExternalUrl(releasedLink.ExternalUrl);
+            }
         }
     }
 
@@ -1525,19 +1787,27 @@ public sealed class MarkdownView : UserControl
         int expectedHighlightVersion,
         CancellationToken ct)
     {
+        List<List<HighlightToken>>? highlighted = null;
         try
         {
-            var highlighted = await Task.Run(() => CodeSyntaxHighlighter.HighlightCode(codeText, language), ct).ConfigureAwait(false);
-            if (ct.IsCancellationRequested || highlighted is null || highlighted.Count == 0)
-            {
-                if (entry.CodeState is { } st && st.HighlightVersion == expectedHighlightVersion)
-                {
-                    st.HighlightInFlight = false;
-                }
-                return;
-            }
-
-            Dispatcher.UIThread.Post(() =>
+            highlighted = await Task.Run(
+                () => CodeSyntaxHighlighter.HighlightCode(codeText, language),
+                ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Dibatalkan saat blok dilepas atau versi kode berubah; state direset di blok finally pada UI thread
+        }
+        catch
+        {
+            // Abaikan error syntax highlighter; state tetap direset dengan aman di blok finally pada UI thread
+        }
+        finally
+        {
+            // Seluruh akses pembacaan/penulisan state UI (HighlightVersion, HighlightInFlight, SetHighlightedLines)
+            // wajib dijalankan di UI thread agar bebas cross-thread race condition
+            var result = highlighted;
+            void ApplyOrResetOnUiThread()
             {
                 if (entry.CodeState is not { } st || st.HighlightVersion != expectedHighlightVersion)
                 {
@@ -1545,27 +1815,27 @@ public sealed class MarkdownView : UserControl
                 }
 
                 st.HighlightInFlight = false;
-                if (ct.IsCancellationRequested || entry.CodeEditor is null || VisualRoot is null)
+
+                if (ct.IsCancellationRequested ||
+                    result is null ||
+                    result.Count == 0 ||
+                    entry.CodeEditor is null ||
+                    VisualRoot is null)
                 {
                     return;
                 }
 
-                entry.CodeEditor.SetHighlightedLines(highlighted);
+                entry.CodeEditor.SetHighlightedLines(result);
                 st.HighlightCompleted = true;
-            }, DispatcherPriority.Background);
-        }
-        catch (OperationCanceledException)
-        {
-            if (entry.CodeState is { } st && st.HighlightVersion == expectedHighlightVersion)
-            {
-                st.HighlightInFlight = false;
             }
-        }
-        catch
-        {
-            if (entry.CodeState is { } st && st.HighlightVersion == expectedHighlightVersion)
+
+            if (Dispatcher.UIThread.CheckAccess())
             {
-                st.HighlightInFlight = false;
+                ApplyOrResetOnUiThread();
+            }
+            else
+            {
+                Dispatcher.UIThread.Post(ApplyOrResetOnUiThread, DispatcherPriority.Background);
             }
         }
     }
@@ -1626,7 +1896,7 @@ public sealed class MarkdownView : UserControl
                     BorderBrush = borderBrush,
                     BorderThickness = new Thickness(0, 0, c < cols - 1 ? 1 : 0, r < block.TableRows.Count - 1 ? 1 : 0),
                     Padding = new Thickness(10, 6),
-                    Child = tb
+                    Child = WrapWithPillBackdrop(tb)
                 };
                 Grid.SetRow(cell, r);
                 Grid.SetColumn(cell, c);
@@ -1677,6 +1947,7 @@ public sealed class MarkdownView : UserControl
                     prevInlines,
                     nextInlines,
                     mono,
+                    12,
                     isHeader ? FontWeight.SemiBold : FontWeight.Normal,
                     isHeader ? "#f3f4f6" : "#d4d4d8");
                 state.CellInlines[r][c] = [.. nextInlines];

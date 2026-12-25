@@ -133,8 +133,12 @@ public sealed class SecurityAndStorageTests
     [Fact]
     public void GitHubUpdateService_ParseSha256_ExtractsHashToken()
     {
-        var hash = GitHubUpdateService.ParseSha256("ABCDEF0123456789  KryonDesk.exe\r\n");
-        Assert.Equal("abcdef0123456789", hash);
+        const string validHash = "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789";
+        var hash = GitHubUpdateService.ParseSha256($"{validHash}  KryonDesk.exe\r\n");
+        Assert.Equal(validHash.ToLowerInvariant(), hash);
+
+        // Hash yang tidak tepat 64 karakter hex harus ditolak (BUG-T42)
+        Assert.Equal(string.Empty, GitHubUpdateService.ParseSha256("ABCDEF0123456789  KryonDesk.exe\r\n"));
     }
 
     [Fact]
@@ -149,7 +153,7 @@ public sealed class SecurityAndStorageTests
     [Fact]
     public void GitHubUpdateService_CurrentVersion_MatchesAssemblyVersionAndStripsMetadata()
     {
-        Assert.Equal("2.1.0", GitHubUpdateService.CurrentVersion);
+        Assert.Equal("2.1.1", GitHubUpdateService.CurrentVersion);
         Assert.Equal("1.0.5", GitHubUpdateService.ExtractCleanVersion("v1.0.5+abc1234"));
     }
 

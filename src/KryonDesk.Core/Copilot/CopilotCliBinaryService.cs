@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using KryonDesk.Core.Agy;
@@ -318,10 +319,15 @@ public sealed partial class CopilotCliBinaryService
             _log.Info("Copilot", $"Installed portable Copilot CLI {status.Version} (SHA-256 verified).");
             return (true, $"Installed Copilot CLI {status.Version} (SHA-256 verified).", status);
         }
+        catch (OperationCanceledException)
+        {
+            // Gunakan CancellationToken.None agar status biner yang sudah terpasang tidak keliru dilaporkan hilang saat dibatalkan
+            return (false, "Copilot CLI installation cancelled.", await DetectAsync(CancellationToken.None));
+        }
         catch (Exception ex)
         {
             _log.Error("Copilot", "Failed to install portable Copilot CLI", ex);
-            return (false, ex.Message, await DetectAsync(ct));
+            return (false, ex.Message, await DetectAsync(ct.IsCancellationRequested ? CancellationToken.None : ct));
         }
         finally
         {
@@ -374,31 +380,70 @@ public sealed partial class CopilotCliBinaryService
             var isBatch = exe.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || exe.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
             var psi = new ProcessStartInfo(isBatch ? "cmd.exe" : exe)
             {
+                RedirectStandardInput = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
                 UseShellExecute = false,
-                CreateNoWindow = true
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden
             };
             if (isBatch)
             {
-                psi.ArgumentList.Add("/d");
-                psi.ArgumentList.Add("/c");
-                psi.ArgumentList.Add(exe);
+                psi.Arguments = AgyAcpClient.BuildCmdBatchArguments(exe, [args]);
             }
-            psi.ArgumentList.Add(args);
+            else
+            {
+                psi.ArgumentList.Add(args);
+            }
 
             using var proc = Process.Start(psi);
             if (proc is null) return (-1, string.Empty, string.Empty);
+            try { proc.StandardInput.Close(); } catch { }
+
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeoutCts.CancelAfter(TimeSpan.FromSeconds(6));
-            var stdout = await proc.StandardOutput.ReadToEndAsync(timeoutCts.Token);
-            var stderr = await proc.StandardError.ReadToEndAsync(timeoutCts.Token);
-            await proc.WaitForExitAsync(timeoutCts.Token);
-            return (proc.ExitCode, stdout, stderr);
+            using var killReg = timeoutCts.Token.Register(() =>
+            {
+                try
+                {
+                    if (!proc.HasExited)
+                    {
+                        proc.Kill(entireProcessTree: true);
+                    }
+                }
+                catch { }
+            });
+
+            try
+            {
+                // Baca stdout dan stderr secara paralel sebelum WaitForExitAsync agar buffer pipe tidak deadlock
+                var stdoutTask = proc.StandardOutput.ReadToEndAsync(timeoutCts.Token);
+                var stderrTask = proc.StandardError.ReadToEndAsync(timeoutCts.Token);
+                await proc.WaitForExitAsync(timeoutCts.Token);
+                return (proc.ExitCode, await stdoutTask, await stderrTask);
+            }
+            catch (OperationCanceledException)
+            {
+                try
+                {
+                    if (!proc.HasExited)
+                    {
+                        proc.Kill(entireProcessTree: true);
+                    }
+                }
+                catch { }
+                return (-1, string.Empty, "Command timed out or was cancelled.");
+            }
         }
-        catch
+        catch (OperationCanceledException)
         {
-            return (-1, string.Empty, string.Empty);
+            return (-1, string.Empty, "Command timed out or was cancelled.");
+        }
+        catch (Exception ex)
+        {
+            return (-1, string.Empty, ex.Message);
         }
     }
 

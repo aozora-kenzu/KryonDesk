@@ -7,11 +7,16 @@ namespace KryonDesk.Core.SystemServices;
 // Menjaga agar hanya satu instance portable berjalan per lokasi folder executable
 public sealed class SingleInstanceGuard : IDisposable
 {
+    private const int MaxMessageLineBytes = 1024;
+    private static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(3);
+
     private readonly string _pipeName;
     private readonly Mutex _mutex;
     private readonly bool _isPrimary;
     private CancellationTokenSource? _pipeCts;
-    private bool _released;
+    private Task? _listenerTask;
+    private int _released;
+    private int _disposed;
 
     public bool IsPrimaryInstance => _isPrimary;
     public event Action? ActivateRequested;
@@ -29,47 +34,61 @@ public sealed class SingleInstanceGuard : IDisposable
 
     public void StartListening()
     {
-        if (!_isPrimary || _pipeCts is not null)
+        if (!_isPrimary || _pipeCts is not null || Volatile.Read(ref _released) != 0)
         {
             return;
         }
 
         _pipeCts = new CancellationTokenSource();
         var token = _pipeCts.Token;
-        _ = Task.Run(async () =>
+        _listenerTask = Task.Run(async () =>
         {
             while (!token.IsCancellationRequested)
             {
                 try
                 {
-                    await using var server = new NamedPipeServerStream(_pipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
-                    await server.WaitForConnectionAsync(token);
-                    using var reader = new StreamReader(server, Encoding.UTF8);
-                    var msg = await reader.ReadLineAsync(token);
+                    await using var server = new NamedPipeServerStream(
+                        _pipeName,
+                        PipeDirection.In,
+                        1,
+                        PipeTransmissionMode.Byte,
+                        PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                    await server.WaitForConnectionAsync(token).ConfigureAwait(false);
+
+                    // Batasi ukuran baris (1 KB) dan waktu baca (3 detik) agar koneksi nakal tidak memicu DoS
+                    using var readCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    readCts.CancelAfter(ReadTimeout);
+                    var msg = await ReadBoundedLineAsync(server, MaxMessageLineBytes, readCts.Token).ConfigureAwait(false);
                     if (msg == "ACTIVATE")
                     {
                         ActivateRequested?.Invoke();
                     }
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
                     break;
                 }
                 catch
                 {
-                    await Task.Delay(150, token).ConfigureAwait(false);
+                    if (token.IsCancellationRequested)
+                    {
+                        break;
+                    }
+
+                    try { await Task.Delay(150, token).ConfigureAwait(false); }
+                    catch (OperationCanceledException) { break; }
                 }
             }
-        }, token);
+        });
     }
 
     public bool NotifyExistingInstance()
     {
         try
         {
-            using var client = new NamedPipeClientStream(".", _pipeName, PipeDirection.Out);
+            using var client = new NamedPipeClientStream(".", _pipeName, PipeDirection.Out, PipeOptions.CurrentUserOnly);
             client.Connect(timeout: 1200);
-            using var writer = new StreamWriter(client, Encoding.UTF8) { AutoFlush = true };
+            using var writer = new StreamWriter(client, new UTF8Encoding(false)) { AutoFlush = true };
             writer.WriteLine("ACTIVATE");
             return true;
         }
@@ -81,19 +100,91 @@ public sealed class SingleInstanceGuard : IDisposable
 
     public void ReleaseForRestart()
     {
-        if (_released) return;
-        _released = true;
-        _pipeCts?.Cancel();
+        if (Interlocked.Exchange(ref _released, 1) != 0)
+        {
+            return;
+        }
+
+        try { _pipeCts?.Cancel(); } catch { }
+        WaitForListenerExit();
+
         if (_isPrimary)
         {
-            try { _mutex.ReleaseMutex(); } catch { }
+            try { _mutex.ReleaseMutex(); }
+            catch (ApplicationException) { }
+            catch (ObjectDisposedException) { }
         }
+
+        try { _mutex.Dispose(); } catch { }
     }
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
         ReleaseForRestart();
-        _pipeCts?.Dispose();
-        _mutex.Dispose();
+        WaitForListenerExit();
+        try { _pipeCts?.Dispose(); } catch { }
+    }
+
+    private void WaitForListenerExit()
+    {
+        var task = _listenerTask;
+        if (task is null)
+        {
+            return;
+        }
+
+        try { task.Wait(TimeSpan.FromMilliseconds(500)); }
+        catch { }
+    }
+
+    private static async Task<string?> ReadBoundedLineAsync(Stream stream, int maxBytes, CancellationToken ct)
+    {
+        var buffer = new byte[Math.Min(256, maxBytes)];
+        using var ms = new MemoryStream();
+
+        while (true)
+        {
+            var read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false);
+            if (read == 0)
+            {
+                break;
+            }
+
+            var newlineIdx = Array.IndexOf(buffer, (byte)'\n', 0, read);
+            var copyCount = newlineIdx >= 0 ? newlineIdx : read;
+            if (ms.Length + copyCount > maxBytes)
+            {
+                return null;
+            }
+
+            if (copyCount > 0)
+            {
+                ms.Write(buffer, 0, copyCount);
+            }
+
+            if (newlineIdx >= 0)
+            {
+                break;
+            }
+        }
+
+        if (ms.Length == 0)
+        {
+            return null;
+        }
+
+        var raw = ms.ToArray();
+        var len = raw.Length;
+        if (len > 0 && raw[len - 1] == (byte)'\r')
+        {
+            len--;
+        }
+
+        return Encoding.UTF8.GetString(raw, 0, len);
     }
 }

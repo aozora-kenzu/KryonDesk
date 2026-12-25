@@ -62,7 +62,8 @@ public sealed class AgyAcpClient
     private readonly SecretRedactor _redactor;
     private readonly AppLogService _log;
 
-    public string LastDetectedTierName { get; private set; } = string.Empty;
+    [Obsolete("Use DiscoverModelsWithTierAsync to avoid concurrent mutable state races on singleton AgyAcpClient.")]
+    public string LastDetectedTierName => string.Empty;
 
     public AgyAcpClient(
         PortablePaths paths,
@@ -84,7 +85,19 @@ public sealed class AgyAcpClient
         CancellationToken ct = default,
         bool allowCliFallback = true)
     {
-        LastDetectedTierName = string.Empty;
+        var (models, _) = await DiscoverModelsWithTierAsync(provider, accountId, settings, workspaceDir, ct, allowCliFallback);
+        return models;
+    }
+
+    public async Task<(List<ModelDescriptor> Models, string TierName)> DiscoverModelsWithTierAsync(
+        ProviderConfig provider,
+        string? accountId = null,
+        AppSettings? settings = null,
+        string? workspaceDir = null,
+        CancellationToken ct = default,
+        bool allowCliFallback = true)
+    {
+        var detectedTierName = string.Empty;
         var binary = await _binaryService.DetectAsync(settings?.AgyExecutablePath, ct);
         if (!binary.IsInstalled)
         {
@@ -111,7 +124,7 @@ public sealed class AgyAcpClient
 
             if (!string.IsNullOrWhiteSpace(session.TierName))
             {
-                LastDetectedTierName = session.TierName;
+                detectedTierName = session.TierName;
             }
 
             foreach (var entry in session.AvailableModels)
@@ -217,7 +230,7 @@ public sealed class AgyAcpClient
             _log.Warn("AgyACP", "No explicit models returned by agy acp; keeping Auto (Antigravity CLI) model.");
         }
 
-        return models;
+        return (models, detectedTierName);
     }
 
     public async Task<ChatMessage> RunTurnAsync(
@@ -263,16 +276,15 @@ public sealed class AgyAcpClient
             : ctx.ThinkingEffort;
 
         var isChatOnly = ctx.WorkspaceMode == WorkspaceMode.ChatOnly;
-        var mcpPayload = isChatOnly ? new JsonArray() : BuildMcpServersPayload(ctx.EnabledPlugins);
         await using var connectorApprovalPipe = AcpConnectorBridgeHelper.CreateTurnApprovalPipe(ctx);
-        if (connectorApprovalPipe is not null)
+        JsonObject? bridgeEntry = null;
+        if (!isChatOnly && connectorApprovalPipe is not null)
         {
-            var bridgeEntry = AcpConnectorBridgeHelper.BuildBridgeMcpServerEntry(connectorApprovalPipe.PipeName);
-            if (bridgeEntry is not null)
-            {
-                mcpPayload.Add(bridgeEntry);
-            }
+            bridgeEntry = AcpConnectorBridgeHelper.BuildBridgeMcpServerEntry(
+                connectorApprovalPipe.PipeName,
+                approvalAuthToken: connectorApprovalPipe.AuthToken);
         }
+        var mcpPayload = isChatOnly ? new JsonArray() : BuildMcpServersPayload(ctx.EnabledPlugins, bridgeEntry, _log);
         var contentBuilder = new StringBuilder();
         var reasoningBuilder = new StringBuilder();
         var stepMap = new Dictionary<string, AgentStepItem>(StringComparer.OrdinalIgnoreCase);
@@ -305,9 +317,9 @@ public sealed class AgyAcpClient
 
             var hadToolSinceLastText = false;
             var subagentFilter = new AcpSubagentOutputFilter();
-            var titleFilter = ctx.RequestInlineSessionTitle
-                ? new SessionTitleTagFilter(title => ctx.OnSessionTitleDetected?.Invoke(title))
-                : null;
+            // Selalu aktifkan filter <session_title> di semua turn ACP agar tag tidak pernah bocor meski muncul ulang di turn lanjutan
+            var titleFilter = new SessionTitleTagFilter(
+                ctx.RequestInlineSessionTitle ? (title => ctx.OnSessionTitleDetected?.Invoke(title)) : null);
 
             void EmitCleanDelta(string cleanText)
             {
@@ -324,10 +336,7 @@ public sealed class AgyAcpClient
             session.OnTextDelta = delta =>
             {
                 var clean = subagentFilter.ProcessDelta(delta);
-                if (titleFilter is not null)
-                {
-                    clean = titleFilter.ProcessDelta(clean);
-                }
+                clean = titleFilter.ProcessDelta(clean);
                 EmitCleanDelta(clean);
             };
             session.OnReasoningDelta = delta =>
@@ -335,8 +344,24 @@ public sealed class AgyAcpClient
                 reasoningBuilder.Append(delta);
                 ctx.OnReasoningDelta?.Invoke(delta);
             };
+            session.OnPlanUpdated = planSteps =>
+            {
+                var redactedSteps = planSteps
+                    .Select(p => new PlanStepItem
+                    {
+                        Title = _redactor.Redact(p.Title),
+                        Status = p.Status
+                    })
+                    .ToList();
+                assistantMsg.PlanSteps = redactedSteps;
+                ctx.OnPlanUpdated?.Invoke([.. redactedSteps]);
+            };
             session.OnToolCallUpdate = (id, title, kind, status, rawInput, rawOutput, locationPath, locationLine) =>
             {
+                if (!hadToolSinceLastText)
+                {
+                    EmitCleanDelta(titleFilter.FlushSegment());
+                }
                 hadToolSinceLastText = true;
                 stepRawMap.TryGetValue(id, out var prevRaw);
                 var mergedInput = !string.IsNullOrWhiteSpace(rawInput) ? rawInput : prevRaw.RawInput;
@@ -471,15 +496,8 @@ public sealed class AgyAcpClient
             {
                 await session.SendRequestAsync("session/prompt", promptParams, TimeSpan.FromMinutes(15), ct);
                 var flushed = subagentFilter.Flush();
-                if (titleFilter is not null)
-                {
-                    EmitCleanDelta(titleFilter.ProcessDelta(flushed));
-                    EmitCleanDelta(titleFilter.Flush());
-                }
-                else
-                {
-                    EmitCleanDelta(flushed);
-                }
+                EmitCleanDelta(titleFilter.ProcessDelta(flushed));
+                EmitCleanDelta(titleFilter.Flush());
             }
             catch (AgyAuthenticationRequiredException authEx)
             {
@@ -1326,11 +1344,45 @@ public sealed class AgyAcpClient
         return sb.ToString();
     }
 
-    internal static JsonArray BuildMcpServersPayload(List<McpPluginConfig> plugins)
+    internal static JsonArray BuildMcpServersPayload(
+        List<McpPluginConfig> plugins,
+        JsonObject? bridgeEntry = null,
+        AppLogService? log = null)
     {
         var arr = new JsonArray();
-        foreach (var p in plugins.Where(x => x.Enabled && x.Transport == McpTransport.Stdio && !string.IsNullOrWhiteSpace(x.Command)))
+
+        // Saat bridge aktif, seluruh custom MCP plugins (Stdio & HTTP) diarahkan melalui bridge dengan penegakan policy Off/Ask
+        if (bridgeEntry is not null)
         {
+            arr.Add(bridgeEntry);
+            var enabledCount = plugins.Count(x => x.Enabled);
+            if (enabledCount > 0)
+            {
+                log?.Info("AgyACP", $"Routing {enabledCount} active custom MCP plugin(s) (Stdio & HTTP) through bridge '{AcpConnectorBridgeHelper.BridgeServerName}' with policy enforcement.");
+            }
+            return arr;
+        }
+
+        // Mode fallback tanpa bridge: hanya kirim Stdio yang tidak memiliki policy Off/Ask dan catat warning untuk plugin yang dilewati
+        foreach (var p in plugins.Where(x => x.Enabled))
+        {
+            if (p.Transport == McpTransport.Http)
+            {
+                log?.Warn("AgyACP", $"Skipping HTTP MCP plugin '{p.Name}' because ACP connector bridge is unavailable.");
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(p.Command))
+            {
+                continue;
+            }
+
+            if (HasRestrictedToolPolicies(p))
+            {
+                log?.Warn("AgyACP", $"Skipping direct Stdio MCP plugin '{p.Name}' because ACP bridge is unavailable and the plugin has Off/Ask tool policies.");
+                continue;
+            }
+
             var argsArr = new JsonArray();
             foreach (var a in SplitCommandLineArguments(p.Arguments))
             {
@@ -1359,6 +1411,28 @@ public sealed class AgyAcpClient
             });
         }
         return arr;
+    }
+
+    internal static bool HasRestrictedToolPolicies(McpPluginConfig plugin)
+    {
+        if (plugin.ReadGroupDefault is ConnectorActionPermission.Off or ConnectorActionPermission.Ask)
+        {
+            return true;
+        }
+        if (plugin.WriteDeleteGroupDefault is ConnectorActionPermission.Off or ConnectorActionPermission.Ask)
+        {
+            return true;
+        }
+        if (plugin.ActionOverrides.Values.Any(v => v is ConnectorActionPermission.Off or ConnectorActionPermission.Ask))
+        {
+            return true;
+        }
+        if (plugin.DiscoveredTools.Any(t =>
+            ConnectorPolicyEvaluator.GetEffectivePermission(plugin, t) is ConnectorActionPermission.Off or ConnectorActionPermission.Ask))
+        {
+            return true;
+        }
+        return false;
     }
 
     internal static List<string> SplitCommandLineArguments(string? rawArgs)
@@ -1669,6 +1743,8 @@ public sealed class AgyAcpClient
         private Task? _stderrTask;
         private int _nextHandlerId;
         private long _nextId;
+        private int _disposed;
+        private volatile string? _readerExitError;
 
         public string SessionId { get; set; } = string.Empty;
         public List<(string Id, string DisplayName)> AvailableModels { get; set; } = [];
@@ -1680,6 +1756,7 @@ public sealed class AgyAcpClient
         public Action<string>? OnTextDelta { get; set; }
         public Action<string>? OnReasoningDelta { get; set; }
         public Action<string, string, string, string, string, string, string, int?>? OnToolCallUpdate { get; set; }
+        public Action<List<PlanStepItem>>? OnPlanUpdated { get; set; }
         public Func<string, string, string, JsonElement, CancellationToken, Task<string?>>? PermissionHandler { get; set; }
 
         public AcpProcessSession(Process process, SecretRedactor redactor, AppLogService log)
@@ -1725,9 +1802,21 @@ public sealed class AgyAcpClient
 
         public async Task<JsonElement?> SendRequestAsync(string method, JsonObject paramsObj, TimeSpan timeout, CancellationToken ct)
         {
+            if (_readerExitError is { } earlyExit)
+            {
+                throw new InvalidOperationException(earlyExit);
+            }
+
             var id = Interlocked.Increment(ref _nextId);
             var tcs = new TaskCompletionSource<JsonElement?>(TaskCreationOptions.RunContinuationsAsynchronously);
             _pending[id] = tcs;
+
+            // Cek ulang _readerExitError sesudah registrasi _pending untuk mencegah missed-wakeup race
+            if (_readerExitError is { } postRegExit)
+            {
+                _pending.TryRemove(id, out _);
+                throw new InvalidOperationException(postRegExit);
+            }
 
             var payload = new JsonObject
             {
@@ -1754,20 +1843,45 @@ public sealed class AgyAcpClient
             }
         }
 
-        public async Task CancelAsync()
+        public Task CancelAsync()
         {
-            if (string.IsNullOrWhiteSpace(SessionId)) return;
-            try
+            if (string.IsNullOrWhiteSpace(SessionId) || Volatile.Read(ref _disposed) != 0)
             {
-                var payload = new JsonObject
-                {
-                    ["jsonrpc"] = "2.0",
-                    ["method"] = "session/cancel",
-                    ["params"] = new JsonObject { ["sessionId"] = SessionId }
-                };
-                await WriteLineAsync(payload.ToJsonString(), CancellationToken.None);
+                return Task.CompletedTask;
             }
-            catch { }
+
+            // Lacak CancelAsync di _inFlightHandlers agar DisposeAsync menunggu selesai sebelum men-dispose _writeLock
+            var hid = Interlocked.Increment(ref _nextHandlerId);
+            var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _inFlightHandlers[hid] = tcs.Task;
+
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                _inFlightHandlers.TryRemove(hid, out _);
+                return Task.CompletedTask;
+            }
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var payload = new JsonObject
+                    {
+                        ["jsonrpc"] = "2.0",
+                        ["method"] = "session/cancel",
+                        ["params"] = new JsonObject { ["sessionId"] = SessionId }
+                    };
+                    await WriteLineAsync(payload.ToJsonString(), _cts.Token).ConfigureAwait(false);
+                }
+                catch { }
+                finally
+                {
+                    _inFlightHandlers.TryRemove(hid, out _);
+                    tcs.TrySetResult();
+                }
+            });
+
+            return tcs.Task;
         }
 
         private async Task WriteLineAsync(string line, CancellationToken ct)
@@ -1827,6 +1941,15 @@ public sealed class AgyAcpClient
                             var method = mEl.GetString() ?? string.Empty;
                             if (method == "session/update" && root.TryGetProperty("params", out var updParams))
                             {
+                                if (PlanChecklistHelper.TryParseAcpPlanUpdate(updParams, out var planSteps))
+                                {
+                                    if (!AcpUpdateGuard.ShouldIgnoreSessionUpdate(updParams, SessionId, "plan"))
+                                    {
+                                        OnPlanUpdated?.Invoke(planSteps);
+                                    }
+                                    continue;
+                                }
+
                                 var parsed = ParseSessionUpdate(updParams);
                                 if (AcpUpdateGuard.ShouldIgnoreSessionUpdate(updParams, SessionId, parsed.Kind))
                                 {
@@ -1879,6 +2002,10 @@ public sealed class AgyAcpClient
                 var exitMessage = stderrLines.Length > 0
                     ? $"Antigravity CLI ACP process exited: {string.Join(" | ", stderrLines)}"
                     : "Antigravity CLI ACP process exited.";
+
+                // Set _readerExitError sebelum drain _pending agar tidak terjadi missed-wakeup race
+                _readerExitError = exitMessage;
+                Thread.MemoryBarrier();
 
                 foreach (var kv in _pending)
                 {
@@ -1974,6 +2101,7 @@ public sealed class AgyAcpClient
 
         public async ValueTask DisposeAsync()
         {
+            Interlocked.Exchange(ref _disposed, 1);
             _cts.Cancel();
             try { _process.StandardInput.Close(); } catch { }
             try

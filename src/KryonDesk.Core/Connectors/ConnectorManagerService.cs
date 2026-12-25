@@ -28,6 +28,10 @@ public sealed class ConnectorManagerService
     private readonly WorkspaceStore _store;
     private readonly Dictionary<ConnectorKind, IConnectorProvider> _providers;
     private readonly List<IConnectorProvider> _orderedProviders;
+    private readonly Lock _tokenPersistLock = new();
+
+    internal WorkspaceStore Store => _store;
+    internal HttpClient HttpClient => _http;
 
     public ConnectorManagerService(
         HttpClient http,
@@ -168,7 +172,9 @@ public sealed class ConnectorManagerService
         config.Settings["client_id"] = clientId.Trim();
         if (!string.IsNullOrWhiteSpace(clientSecret))
         {
-            config.EncryptedSecrets["client_secret"] = Security.DpapiSecretStore.Encrypt(clientSecret.Trim());
+            var trimmedSecret = clientSecret.Trim();
+            config.EncryptedSecrets["client_secret"] = Security.DpapiSecretStore.Encrypt(trimmedSecret);
+            _store.Redactor.RegisterSecret(trimmedSecret);
         }
 
         var tokenRes = await OAuthPkceHelper.AuthorizeInteractiveAsync(_http, endpoints, clientId, clientSecret, cancellationToken);
@@ -179,6 +185,9 @@ public sealed class ConnectorManagerService
         }
 
         OAuthPkceHelper.SaveTokensToConfig(config, tokenRes);
+        // Segera daftarkan token OAuth baru ke SecretRedactor sebelum TestConnectionAsync mencatat log
+        _store.Redactor.RegisterSecret(tokenRes.AccessToken);
+        _store.Redactor.RegisterSecret(tokenRes.RefreshToken);
         var test = await TestConnectionAsync(config, cancellationToken);
         config.IsInstalled = true;
         config.IsConnected = test.Success;
@@ -253,17 +262,35 @@ public sealed class ConnectorManagerService
         var res = await tool.Provider.ExecuteActionAsync(tool.Config, tool.Action.Name, argsObj, cancellationToken);
         var afterExpiry = tool.Config.Settings.TryGetValue("token_expires_utc", out var exp2) ? exp2 : string.Empty;
 
-        // Simpan ulang connectors.json bila OAuth access token baru saja di-refresh
+        // Simpan ulang connectors.json bila OAuth access token baru saja di-refresh secara aman terhadap akses paralel
         if (!string.Equals(beforeExpiry, afterExpiry, StringComparison.Ordinal))
         {
+            _store.Redactor.RegisterSecret(OAuthPkceHelper.GetDecryptedSecret(tool.Config, "access_token"));
+            _store.Redactor.RegisterSecret(OAuthPkceHelper.GetDecryptedSecret(tool.Config, "refresh_token"));
+
             try
             {
-                var all = LoadCatalogWithState();
-                var idx = all.FindIndex(c => c.Kind == tool.Config.Kind);
-                if (idx >= 0)
+                lock (_tokenPersistLock)
                 {
-                    all[idx] = tool.Config;
-                    SaveAll(all);
+                    var all = LoadCatalogWithState();
+                    var idx = all.FindIndex(c => c.Kind == tool.Config.Kind);
+                    if (idx >= 0)
+                    {
+                        var target = all[idx];
+                        if (tool.Config.EncryptedSecrets.TryGetValue("access_token", out var encAccess) && !string.IsNullOrWhiteSpace(encAccess))
+                        {
+                            target.EncryptedSecrets["access_token"] = encAccess;
+                        }
+                        if (tool.Config.EncryptedSecrets.TryGetValue("refresh_token", out var encRefresh) && !string.IsNullOrWhiteSpace(encRefresh))
+                        {
+                            target.EncryptedSecrets["refresh_token"] = encRefresh;
+                        }
+                        if (!string.IsNullOrWhiteSpace(afterExpiry))
+                        {
+                            target.Settings["token_expires_utc"] = afterExpiry;
+                        }
+                        SaveAll(all);
+                    }
                 }
             }
             catch { }

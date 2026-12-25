@@ -22,6 +22,7 @@
                   VerticalAlignment="Center">
             <StackPanel Orientation="Horizontal" Spacing="2">
               <Button Padding="14,5" CornerRadius="999" BorderThickness="0"
+                      Classes.ActiveTabBtn="{Binding IsPluginsMarketplaceTab}"
                       Background="{Binding MarketplaceTabBg}"
                       Foreground="{Binding MarketplaceTabFg}"
                       Command="{Binding SetPluginsTabCommand}"
@@ -29,6 +30,7 @@
                 <TextBlock Text="Marketplace" FontSize="12" FontWeight="Medium" />
               </Button>
               <Button Padding="14,5" CornerRadius="999" BorderThickness="0"
+                      Classes.ActiveTabBtn="{Binding IsPluginsInstalledTab}"
                       Background="{Binding InstalledTabBg}"
                       Foreground="{Binding InstalledTabFg}"
                       Command="{Binding SetPluginsTabCommand}"
@@ -116,6 +118,7 @@
                         <StackPanel Orientation="Horizontal" Spacing="11" VerticalAlignment="Center">
                           <Border Width="38" Height="38" CornerRadius="9" Background="#191922" BorderBrush="#272733" BorderThickness="1">
                             <controls:SvgIcon IconName="{Binding IconName}" Width="22" Height="22" Foreground="{Binding IconAccentBrush}"
+                                              PreserveExplicitColor="True"
                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
                           </Border>
                           <StackPanel Spacing="2" VerticalAlignment="Center">
@@ -195,6 +198,7 @@
                         <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
                           <Border Width="36" Height="36" CornerRadius="8" Background="#191922" BorderBrush="#272733" BorderThickness="1">
                             <controls:SvgIcon IconName="{Binding IconName}" Width="20" Height="20" Foreground="{Binding IconAccentBrush}"
+                                              PreserveExplicitColor="True"
                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
                           </Border>
                           <StackPanel Spacing="2">
@@ -338,12 +342,13 @@
         </Button>
 
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-          <StackPanel MaxWidth="760" HorizontalAlignment="Center" Width="760" Spacing="18" Margin="0,0,0,28">
+          <StackPanel MaxWidth="760" HorizontalAlignment="Stretch" Spacing="18" Margin="0,0,0,28">
 
             <!-- Connector Identity Header -->
             <StackPanel Spacing="12">
               <Border Width="48" Height="48" CornerRadius="12" Background="#16161e" BorderBrush="#2a2a36" BorderThickness="1" HorizontalAlignment="Left">
                 <controls:SvgIcon IconName="{Binding IconName}" Width="28" Height="28" Foreground="{Binding IconAccentBrush}"
+                                  PreserveExplicitColor="True"
                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
               </Border>
 
@@ -516,19 +521,19 @@
                         <StackPanel Spacing="2">
                           <Button Classes="ListRow" Command="{Binding SetWriteDeleteAllowCommand}">
                             <DockPanel>
-                              <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="13" Height="13" Foreground="#34d399" IsVisible="{Binding IsWriteDeleteAllow}" />
+                              <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="13" Height="13" Foreground="#34d399" PreserveExplicitColor="True" IsVisible="{Binding IsWriteDeleteAllow}" />
                               <TextBlock Text="Allow all" FontSize="12" Foreground="#34d399" />
                             </DockPanel>
                           </Button>
                           <Button Classes="ListRow" Command="{Binding SetWriteDeleteAskCommand}">
                             <DockPanel>
-                              <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="13" Height="13" Foreground="#fbbf24" IsVisible="{Binding IsWriteDeleteAsk}" />
+                              <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="13" Height="13" Foreground="#fbbf24" PreserveExplicitColor="True" IsVisible="{Binding IsWriteDeleteAsk}" />
                               <TextBlock Text="Ask every time" FontSize="12" Foreground="#fbbf24" />
                             </DockPanel>
                           </Button>
                           <Button Classes="ListRow" Command="{Binding SetWriteDeleteOffCommand}">
                             <DockPanel>
-                              <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="13" Height="13" Foreground="#9a9aa6" IsVisible="{Binding IsWriteDeleteOff}" />
+                              <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="13" Height="13" Foreground="#9a9aa6" PreserveExplicitColor="True" IsVisible="{Binding IsWriteDeleteOff}" />
                               <TextBlock Text="Off (disable all)" FontSize="12" Foreground="#9a9aa6" />
                             </DockPanel>
                           </Button>
@@ -568,19 +573,19 @@
                                 <StackPanel Spacing="2">
                                   <Button Classes="ListRow" Command="{Binding SetAllowCommand}">
                                     <DockPanel>
-                                      <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="12" Height="12" Foreground="#34d399" IsVisible="{Binding IsAllow}" />
+                                      <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="12" Height="12" Foreground="#34d399" PreserveExplicitColor="True" IsVisible="{Binding IsAllow}" />
                                       <TextBlock Text="Allow" FontSize="12" Foreground="#34d399" />
                                     </DockPanel>
                                   </Button>
                                   <Button Classes="ListRow" Command="{Binding SetAskCommand}">
                                     <DockPanel>
-                                      <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="12" Height="12" Foreground="#fbbf24" IsVisible="{Binding IsAsk}" />
+                                      <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="12" Height="12" Foreground="#fbbf24" PreserveExplicitColor="True" IsVisible="{Binding IsAsk}" />
                                       <TextBlock Text="Ask" FontSize="12" Foreground="#fbbf24" />
                                     </DockPanel>
                                   </Button>
                                   <Button Classes="ListRow" Command="{Binding SetOffCommand}">
                                     <DockPanel>
-                                      <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="12" Height="12" Foreground="#9a9aa6" IsVisible="{Binding IsOff}" />
+                                      <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="12" Height="12" Foreground="#9a9aa6" PreserveExplicitColor="True" IsVisible="{Binding IsOff}" />
                                       <TextBlock Text="Off" FontSize="12" Foreground="#9a9aa6" />
                                     </DockPanel>
                                   </Button>
@@ -617,19 +622,19 @@
                         <StackPanel Spacing="2">
                           <Button Classes="ListRow" Command="{Binding SetReadAllowCommand}">
                             <DockPanel>
-                              <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="13" Height="13" Foreground="#34d399" IsVisible="{Binding IsReadAllow}" />
+                              <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="13" Height="13" Foreground="#34d399" PreserveExplicitColor="True" IsVisible="{Binding IsReadAllow}" />
                               <TextBlock Text="Allow all" FontSize="12" Foreground="#34d399" />
                             </DockPanel>
                           </Button>
                           <Button Classes="ListRow" Command="{Binding SetReadAskCommand}">
                             <DockPanel>
-                              <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="13" Height="13" Foreground="#fbbf24" IsVisible="{Binding IsReadAsk}" />
+                              <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="13" Height="13" Foreground="#fbbf24" PreserveExplicitColor="True" IsVisible="{Binding IsReadAsk}" />
                               <TextBlock Text="Ask every time" FontSize="12" Foreground="#fbbf24" />
                             </DockPanel>
                           </Button>
                           <Button Classes="ListRow" Command="{Binding SetReadOffCommand}">
                             <DockPanel>
-                              <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="13" Height="13" Foreground="#9a9aa6" IsVisible="{Binding IsReadOff}" />
+                              <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="13" Height="13" Foreground="#9a9aa6" PreserveExplicitColor="True" IsVisible="{Binding IsReadOff}" />
                               <TextBlock Text="Off (disable all)" FontSize="12" Foreground="#9a9aa6" />
                             </DockPanel>
                           </Button>
@@ -669,19 +674,19 @@
                                 <StackPanel Spacing="2">
                                   <Button Classes="ListRow" Command="{Binding SetAllowCommand}">
                                     <DockPanel>
-                                      <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="12" Height="12" Foreground="#34d399" IsVisible="{Binding IsAllow}" />
+                                      <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="12" Height="12" Foreground="#34d399" PreserveExplicitColor="True" IsVisible="{Binding IsAllow}" />
                                       <TextBlock Text="Allow" FontSize="12" Foreground="#34d399" />
                                     </DockPanel>
                                   </Button>
                                   <Button Classes="ListRow" Command="{Binding SetAskCommand}">
                                     <DockPanel>
-                                      <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="12" Height="12" Foreground="#fbbf24" IsVisible="{Binding IsAsk}" />
+                                      <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="12" Height="12" Foreground="#fbbf24" PreserveExplicitColor="True" IsVisible="{Binding IsAsk}" />
                                       <TextBlock Text="Ask" FontSize="12" Foreground="#fbbf24" />
                                     </DockPanel>
                                   </Button>
                                   <Button Classes="ListRow" Command="{Binding SetOffCommand}">
                                     <DockPanel>
-                                      <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="12" Height="12" Foreground="#9a9aa6" IsVisible="{Binding IsOff}" />
+                                      <controls:SvgIcon DockPanel.Dock="Right" IconName="check" Width="12" Height="12" Foreground="#9a9aa6" PreserveExplicitColor="True" IsVisible="{Binding IsOff}" />
                                       <TextBlock Text="Off" FontSize="12" Foreground="#9a9aa6" />
                                     </DockPanel>
                                   </Button>

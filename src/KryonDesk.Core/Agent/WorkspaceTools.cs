@@ -78,8 +78,8 @@ public sealed class WorkspaceTools : IDisposable
         new()
         {
             Name = "edit_file",
-            Description = "Replace exact target text in an existing file with replacement text.",
-            InputSchemaJson = """{"type":"object","properties":{"path":{"type":"string","description":"Relative or absolute file path"},"target":{"type":"string","description":"Exact text to find"},"replacement":{"type":"string","description":"Replacement text"}},"required":["path","target","replacement"]}"""
+            Description = "Replace exact target text in an existing file with replacement text. Fails if target matches multiple occurrences unless replace_all is true.",
+            InputSchemaJson = """{"type":"object","properties":{"path":{"type":"string","description":"Relative or absolute file path"},"target":{"type":"string","description":"Exact text to find"},"replacement":{"type":"string","description":"Replacement text"},"replace_all":{"type":"boolean","description":"Replace all occurrences when target appears more than once (default false)"}},"required":["path","target","replacement"]}"""
         },
         new()
         {
@@ -110,6 +110,12 @@ public sealed class WorkspaceTools : IDisposable
             Name = "git_diff",
             Description = "Show unstaged git diff for the workspace or a specific path.",
             InputSchemaJson = """{"type":"object","properties":{"path":{"type":"string","description":"Optional relative path"}}}"""
+        },
+        new()
+        {
+            Name = "update_plan",
+            Description = "Update the live task checklist displayed to the user for multi-step work.",
+            InputSchemaJson = """{"type":"object","properties":{"steps":{"type":"array","description":"Ordered list of checklist items (max 20)","items":{"type":"object","properties":{"title":{"type":"string","description":"Short imperative step title"},"status":{"type":"string","enum":["pending","in_progress","done","skipped","failed"],"description":"Current step status"}},"required":["title","status"]}}},"required":["steps"]}"""
         }
     ];
 
@@ -122,8 +128,38 @@ public sealed class WorkspaceTools : IDisposable
         CancellationToken cancellationToken)
     {
         JsonObject args;
-        try { args = JsonNode.Parse(string.IsNullOrWhiteSpace(argumentsJson) ? "{}" : argumentsJson)?.AsObject() ?? new JsonObject(); }
-        catch { args = new JsonObject(); }
+        if (string.IsNullOrWhiteSpace(argumentsJson))
+        {
+            args = new JsonObject();
+        }
+        else
+        {
+            try
+            {
+                var parsed = JsonNode.Parse(argumentsJson);
+                if (parsed is not JsonObject obj)
+                {
+                    return new ToolExecutionOutcome
+                    {
+                        IsError = true,
+                        StepKind = InferStepKind(toolName),
+                        Summary = $"Invalid arguments for {toolName}",
+                        Output = $"Error: Invalid JSON arguments for '{toolName}': expected a JSON object."
+                    };
+                }
+                args = obj;
+            }
+            catch (Exception ex)
+            {
+                return new ToolExecutionOutcome
+                {
+                    IsError = true,
+                    StepKind = InferStepKind(toolName),
+                    Summary = $"Invalid arguments for {toolName}",
+                    Output = $"Error: Invalid JSON arguments for '{toolName}': {ex.Message}"
+                };
+            }
+        }
 
         if (hostMode == HostMode.Ssh)
         {
@@ -188,7 +224,7 @@ public sealed class WorkspaceTools : IDisposable
             "list_directory" => ExecuteListDirectory(args, workspaceRoot),
             "search_files" => ExecuteSearchFiles(args, workspaceRoot),
             "run_command" => await ExecuteCommandAsync(args, workspaceRoot, hostMode, sshHost, cancellationToken),
-            "git_status" => await ExecuteGitAsync("status --short --branch", workspaceRoot, AgentStepKind.Git, "Checked git status", cancellationToken),
+            "git_status" => await ExecuteGitAsync(["status", "--short", "--branch"], workspaceRoot, AgentStepKind.Git, "Checked git status", cancellationToken),
             "git_diff" => await ExecuteGitDiffAsync(args, workspaceRoot, cancellationToken),
             _ => new ToolExecutionOutcome
             {
@@ -199,13 +235,27 @@ public sealed class WorkspaceTools : IDisposable
         };
     }
 
+    private static AgentStepKind InferStepKind(string toolName) => toolName.ToLowerInvariant() switch
+    {
+        "read_file" => AgentStepKind.Read,
+        "write_file" or "edit_file" => AgentStepKind.Edit,
+        "list_directory" or "search_files" => AgentStepKind.Search,
+        "run_command" => AgentStepKind.Command,
+        "git_status" or "git_diff" => AgentStepKind.Git,
+        _ => AgentStepKind.Read
+    };
+
     private const int MaxReadFileOutputChars = 32_000;
     private const long MaxReadFileScanBytes = 8L * 1024 * 1024;
     private const long MaxEditableFileBytes = 10L * 1024 * 1024;
 
-    private static ToolExecutionOutcome ExecuteReadFile(JsonObject args, string root)
+    private ToolExecutionOutcome ExecuteReadFile(JsonObject args, string root)
     {
         var rawPath = GetString(args, "path");
+        if (string.IsNullOrWhiteSpace(rawPath))
+        {
+            return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Read, Summary = "Missing file path", Output = "Error: 'path' argument is required for read_file." };
+        }
         if (!TryResolveWithinWorkspace(root, rawPath, out var full, out var err))
         {
             return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Read, Summary = "Access denied", Output = err };
@@ -216,189 +266,230 @@ public sealed class WorkspaceTools : IDisposable
             return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Read, TargetPath = rel, Summary = $"Missing {rel}", Output = $"File not found: {full}" };
         }
 
-        var start = Math.Max(1, GetInt(args, "start_line", 1));
-        var requestedEnd = GetInt(args, "end_line", 0);
-        if (requestedEnd > 0 && requestedEnd < start)
+        try
         {
-            requestedEnd = start;
-        }
-
-        var sb = new StringBuilder();
-        var currentLine = 1;
-        var lastIncludedLine = 0;
-        var hasContentInCurrentLine = false;
-        var linePrefixWritten = false;
-        var truncated = false;
-        var scanLimitHit = false;
-        var sawAnyChar = false;
-        var pendingCr = false;
-
-        using (var fs = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, bufferSize: 8192))
-        using (var reader = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 8192))
-        {
-            var buffer = new char[4096];
-            int readCount;
-            while ((readCount = reader.Read(buffer, 0, buffer.Length)) > 0)
+            var start = Math.Max(1, GetInt(args, "start_line", 1));
+            var requestedEnd = GetInt(args, "end_line", 0);
+            if (requestedEnd > 0 && requestedEnd < start)
             {
-                sawAnyChar = true;
-                for (var i = 0; i < readCount; i++)
+                requestedEnd = start;
+            }
+
+            var sb = new StringBuilder();
+            var currentLine = 1;
+            var lastIncludedLine = 0;
+            var hasContentInCurrentLine = false;
+            var linePrefixWritten = false;
+            var truncated = false;
+            var scanLimitHit = false;
+            var sawAnyChar = false;
+            var pendingCr = false;
+
+            using (var fs = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, bufferSize: 8192))
+            using (var reader = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 8192))
+            {
+                var buffer = new char[4096];
+                int readCount;
+                while ((readCount = reader.Read(buffer, 0, buffer.Length)) > 0)
                 {
-                    var ch = buffer[i];
-
-                    if (pendingCr)
+                    sawAnyChar = true;
+                    for (var i = 0; i < readCount; i++)
                     {
-                        pendingCr = false;
-                        if (ch == '\n')
+                        var ch = buffer[i];
+
+                        if (pendingCr)
                         {
-                            continue;
+                            pendingCr = false;
+                            if (ch == '\n')
+                            {
+                                continue;
+                            }
                         }
-                    }
 
-                    var isLineBreak = ch == '\n' || ch == '\r';
-                    if (ch == '\r')
-                    {
-                        pendingCr = true;
-                    }
-
-                    var inRange = currentLine >= start && (requestedEnd <= 0 || currentLine <= requestedEnd);
-                    if (inRange && !linePrefixWritten)
-                    {
-                        var prefix = $"{currentLine}: ";
-                        if (sb.Length + prefix.Length > MaxReadFileOutputChars)
+                        var isLineBreak = ch == '\n' || ch == '\r';
+                        if (ch == '\r')
                         {
-                            truncated = true;
-                            break;
+                            pendingCr = true;
                         }
-                        sb.Append(prefix);
-                        linePrefixWritten = true;
-                        lastIncludedLine = currentLine;
-                    }
 
-                    if (isLineBreak)
-                    {
-                        if (inRange)
+                        var inRange = currentLine >= start && (requestedEnd <= 0 || currentLine <= requestedEnd);
+                        if (inRange && !linePrefixWritten)
                         {
-                            if (sb.Length + Environment.NewLine.Length > MaxReadFileOutputChars)
+                            var prefix = $"{currentLine}: ";
+                            if (sb.Length + prefix.Length > MaxReadFileOutputChars)
                             {
                                 truncated = true;
                                 break;
                             }
-                            sb.AppendLine();
+                            sb.Append(prefix);
+                            linePrefixWritten = true;
+                            lastIncludedLine = currentLine;
                         }
 
-                        currentLine++;
-                        hasContentInCurrentLine = false;
-                        linePrefixWritten = false;
-
-                        if (requestedEnd > 0 && currentLine > requestedEnd)
+                        if (isLineBreak)
                         {
-                            break;
-                        }
-                    }
-                    else
-                    {
-                        hasContentInCurrentLine = true;
-                        if (inRange)
-                        {
-                            if (sb.Length >= MaxReadFileOutputChars)
+                            if (inRange)
                             {
-                                truncated = true;
+                                if (sb.Length + Environment.NewLine.Length > MaxReadFileOutputChars)
+                                {
+                                    truncated = true;
+                                    break;
+                                }
+                                sb.AppendLine();
+                            }
+
+                            currentLine++;
+                            hasContentInCurrentLine = false;
+                            linePrefixWritten = false;
+
+                            if (requestedEnd > 0 && currentLine > requestedEnd)
+                            {
                                 break;
                             }
-                            sb.Append(ch);
+                        }
+                        else
+                        {
+                            hasContentInCurrentLine = true;
+                            if (inRange)
+                            {
+                                if (sb.Length >= MaxReadFileOutputChars)
+                                {
+                                    truncated = true;
+                                    break;
+                                }
+                                sb.Append(ch);
+                            }
                         }
                     }
-                }
 
-                if (truncated || (requestedEnd > 0 && currentLine > requestedEnd))
-                {
-                    break;
-                }
+                    if (truncated || (requestedEnd > 0 && currentLine > requestedEnd))
+                    {
+                        break;
+                    }
 
-                if (fs.Position > MaxReadFileScanBytes && currentLine < start)
-                {
-                    scanLimitHit = true;
-                    break;
+                    if (fs.Position > MaxReadFileScanBytes && currentLine < start)
+                    {
+                        scanLimitHit = true;
+                        break;
+                    }
                 }
             }
-        }
 
-        if (scanLimitHit)
+            if (scanLimitHit)
+            {
+                return new ToolExecutionOutcome
+                {
+                    IsError = true,
+                    StepKind = AgentStepKind.Read,
+                    TargetPath = rel,
+                    Summary = $"Skipped large scan {Path.GetFileName(full)}",
+                    Output = $"Stopped scanning '{rel}' after {MaxReadFileScanBytes / (1024 * 1024)} MB before reaching line {start}."
+                };
+            }
+
+            // Pastikan baris terakhir tanpa trailing newline tetap dihitung/ditutup rapi
+            if (!truncated && sawAnyChar && hasContentInCurrentLine && linePrefixWritten)
+            {
+                sb.AppendLine();
+            }
+
+            var output = truncated
+                ? (sb.Length > MaxReadFileOutputChars ? sb.ToString(0, MaxReadFileOutputChars) : sb.ToString()) + "\n...[truncated]"
+                : sb.ToString();
+
+            var effectiveEnd = lastIncludedLine > 0 ? lastIncludedLine : Math.Max(0, currentLine - 1);
+            var effectiveStart = lastIncludedLine > 0 ? start : (effectiveEnd > 0 ? Math.Min(start, effectiveEnd) : 1);
+
+            return new ToolExecutionOutcome
+            {
+                StepKind = AgentStepKind.Read,
+                TargetPath = rel,
+                LineRange = $"#L{effectiveStart}-{effectiveEnd}",
+                Summary = $"Analyzed {Path.GetFileName(full)}",
+                Output = output
+            };
+        }
+        catch (Exception ex)
         {
             return new ToolExecutionOutcome
             {
                 IsError = true,
                 StepKind = AgentStepKind.Read,
                 TargetPath = rel,
-                Summary = $"Skipped large scan {Path.GetFileName(full)}",
-                Output = $"Stopped scanning '{rel}' after {MaxReadFileScanBytes / (1024 * 1024)} MB before reaching line {start}."
+                Summary = $"Failed to read {Path.GetFileName(full)}",
+                Output = $"Error reading '{rel}': {_redactor.Redact(ex.Message)}"
             };
         }
-
-        // Pastikan baris terakhir tanpa trailing newline tetap dihitung/ditutup rapi
-        if (!truncated && sawAnyChar && hasContentInCurrentLine && linePrefixWritten)
-        {
-            sb.AppendLine();
-        }
-
-        var output = truncated
-            ? (sb.Length > MaxReadFileOutputChars ? sb.ToString(0, MaxReadFileOutputChars) : sb.ToString()) + "\n...[truncated]"
-            : sb.ToString();
-
-        var effectiveEnd = lastIncludedLine > 0 ? lastIncludedLine : Math.Max(0, currentLine - 1);
-        var effectiveStart = lastIncludedLine > 0 ? start : (effectiveEnd > 0 ? Math.Min(start, effectiveEnd) : 1);
-
-        return new ToolExecutionOutcome
-        {
-            StepKind = AgentStepKind.Read,
-            TargetPath = rel,
-            LineRange = $"#L{effectiveStart}-{effectiveEnd}",
-            Summary = $"Analyzed {Path.GetFileName(full)}",
-            Output = output
-        };
     }
 
-    private static ToolExecutionOutcome ExecuteWriteFile(JsonObject args, string root)
+    private ToolExecutionOutcome ExecuteWriteFile(JsonObject args, string root)
     {
         var rawPath = GetString(args, "path");
         var content = GetString(args, "content");
+        if (string.IsNullOrWhiteSpace(rawPath))
+        {
+            return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Edit, Summary = "Missing file path", Output = "Error: 'path' argument is required for write_file." };
+        }
         if (!TryResolveWithinWorkspace(root, rawPath, out var full, out var err))
         {
             return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Edit, Summary = "Access denied", Output = err };
         }
         var rel = MakeRelative(root, full);
 
-        var isNew = !File.Exists(full);
-        var before = string.Empty;
-        if (!isNew)
+        try
         {
-            var existingLen = new FileInfo(full).Length;
-            if (existingLen <= MaxEditableFileBytes)
+            var isNew = !File.Exists(full);
+            var before = string.Empty;
+            if (!isNew)
             {
-                before = File.ReadAllText(full, Encoding.UTF8);
+                var existingLen = new FileInfo(full).Length;
+                if (existingLen <= MaxEditableFileBytes)
+                {
+                    before = File.ReadAllText(full, Encoding.UTF8);
+                }
             }
+
+            var dir = Path.GetDirectoryName(full);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllText(full, content, new UTF8Encoding(false));
+
+            var diff = UnifiedDiffBuilder.Build(rel, full, before, content, isNew);
+            return new ToolExecutionOutcome
+            {
+                StepKind = AgentStepKind.Edit,
+                TargetPath = rel,
+                Diff = diff,
+                Summary = $"{(isNew ? "Created" : "Wrote")} {Path.GetFileName(full)}",
+                Output = $"Saved {rel} (+{diff.AddedLines} -{diff.RemovedLines})"
+            };
         }
-
-        var dir = Path.GetDirectoryName(full);
-        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-        File.WriteAllText(full, content, new UTF8Encoding(false));
-
-        var diff = UnifiedDiffBuilder.Build(rel, full, before, content, isNew);
-        return new ToolExecutionOutcome
+        catch (Exception ex)
         {
-            StepKind = AgentStepKind.Edit,
-            TargetPath = rel,
-            Diff = diff,
-            Summary = $"{(isNew ? "Created" : "Wrote")} {Path.GetFileName(full)}",
-            Output = $"Saved {rel} (+{diff.AddedLines} -{diff.RemovedLines})"
-        };
+            return new ToolExecutionOutcome
+            {
+                IsError = true,
+                StepKind = AgentStepKind.Edit,
+                TargetPath = rel,
+                Summary = $"Failed to write {Path.GetFileName(full)}",
+                Output = $"Error writing '{rel}': {_redactor.Redact(ex.Message)}"
+            };
+        }
     }
 
-    private static ToolExecutionOutcome ExecuteEditFile(JsonObject args, string root)
+    private ToolExecutionOutcome ExecuteEditFile(JsonObject args, string root)
     {
         var rawPath = GetString(args, "path");
         var target = GetString(args, "target");
         var replacement = GetString(args, "replacement");
+        var replaceAll = GetBool(args, "replace_all", fallback: false);
+        if (string.IsNullOrWhiteSpace(rawPath))
+        {
+            return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Edit, Summary = "Missing file path", Output = "Error: 'path' argument is required for edit_file." };
+        }
+        if (string.IsNullOrEmpty(target))
+        {
+            return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Edit, Summary = "Invalid edit target", Output = "Error: 'target' argument must be a non-empty string for edit_file." };
+        }
         if (!TryResolveWithinWorkspace(root, rawPath, out var full, out var err))
         {
             return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Edit, Summary = "Access denied", Output = err };
@@ -410,46 +501,73 @@ public sealed class WorkspaceTools : IDisposable
             return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Edit, TargetPath = rel, Summary = $"Missing {rel}", Output = $"File not found: {full}" };
         }
 
-        if (new FileInfo(full).Length > MaxEditableFileBytes)
+        try
+        {
+            if (new FileInfo(full).Length > MaxEditableFileBytes)
+            {
+                return new ToolExecutionOutcome
+                {
+                    IsError = true,
+                    StepKind = AgentStepKind.Edit,
+                    TargetPath = rel,
+                    Summary = $"File too large to edit {Path.GetFileName(full)}",
+                    Output = $"File '{rel}' exceeds the {MaxEditableFileBytes / (1024 * 1024)} MB edit limit."
+                };
+            }
+
+            var before = File.ReadAllText(full, Encoding.UTF8);
+            var matchCount = CountOccurrences(before, target);
+            if (matchCount == 0)
+            {
+                return new ToolExecutionOutcome
+                {
+                    IsError = true,
+                    StepKind = AgentStepKind.Edit,
+                    TargetPath = rel,
+                    Summary = $"Edit target not found in {Path.GetFileName(full)}",
+                    Output = "Exact target string was not found in the file."
+                };
+            }
+
+            if (matchCount > 1 && !replaceAll)
+            {
+                return new ToolExecutionOutcome
+                {
+                    IsError = true,
+                    StepKind = AgentStepKind.Edit,
+                    TargetPath = rel,
+                    Summary = $"Ambiguous edit target ({matchCount} matches) in {Path.GetFileName(full)}",
+                    Output = $"Error: Target string appears {matchCount} times in '{rel}'. Provide more surrounding context to make the match unique, or pass \"replace_all\": true to replace all occurrences."
+                };
+            }
+
+            var after = before.Replace(target, replacement, StringComparison.Ordinal);
+            File.WriteAllText(full, after, new UTF8Encoding(false));
+            var diff = UnifiedDiffBuilder.Build(rel, full, before, after, isNewFile: false);
+
+            return new ToolExecutionOutcome
+            {
+                StepKind = AgentStepKind.Edit,
+                TargetPath = rel,
+                Diff = diff,
+                Summary = $"Edited {Path.GetFileName(full)}",
+                Output = $"Updated {rel} (+{diff.AddedLines} -{diff.RemovedLines})"
+            };
+        }
+        catch (Exception ex)
         {
             return new ToolExecutionOutcome
             {
                 IsError = true,
                 StepKind = AgentStepKind.Edit,
                 TargetPath = rel,
-                Summary = $"File too large to edit {Path.GetFileName(full)}",
-                Output = $"File '{rel}' exceeds the {MaxEditableFileBytes / (1024 * 1024)} MB edit limit."
+                Summary = $"Failed to edit {Path.GetFileName(full)}",
+                Output = $"Error editing '{rel}': {_redactor.Redact(ex.Message)}"
             };
         }
-
-        var before = File.ReadAllText(full, Encoding.UTF8);
-        if (!before.Contains(target, StringComparison.Ordinal))
-        {
-            return new ToolExecutionOutcome
-            {
-                IsError = true,
-                StepKind = AgentStepKind.Edit,
-                TargetPath = rel,
-                Summary = $"Edit target not found in {Path.GetFileName(full)}",
-                Output = "Exact target string was not found in the file."
-            };
-        }
-
-        var after = before.Replace(target, replacement, StringComparison.Ordinal);
-        File.WriteAllText(full, after, new UTF8Encoding(false));
-        var diff = UnifiedDiffBuilder.Build(rel, full, before, after, isNewFile: false);
-
-        return new ToolExecutionOutcome
-        {
-            StepKind = AgentStepKind.Edit,
-            TargetPath = rel,
-            Diff = diff,
-            Summary = $"Edited {Path.GetFileName(full)}",
-            Output = $"Updated {rel} (+{diff.AddedLines} -{diff.RemovedLines})"
-        };
     }
 
-    private static ToolExecutionOutcome ExecuteListDirectory(JsonObject args, string root)
+    private ToolExecutionOutcome ExecuteListDirectory(JsonObject args, string root)
     {
         var rawPath = GetString(args, "path");
         if (!TryResolveWithinWorkspace(root, rawPath, out var full, out var err))
@@ -463,35 +581,49 @@ public sealed class WorkspaceTools : IDisposable
             return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Search, TargetPath = rel, Summary = "Directory not found", Output = $"Directory not found: {full}" };
         }
 
-        var sb = new StringBuilder();
-        foreach (var dir in Directory.EnumerateDirectories(full).OrderBy(d => d, StringComparer.OrdinalIgnoreCase).Take(150))
+        try
         {
-            var name = Path.GetFileName(dir);
-            if (IgnoredDirs.Contains(name)) continue;
-            sb.AppendLine($"[dir]  {name}/");
-        }
-        foreach (var file in Directory.EnumerateFiles(full).OrderBy(f => f, StringComparer.OrdinalIgnoreCase).Take(200))
-        {
-            var info = new FileInfo(file);
-            sb.AppendLine($"[file] {info.Name} ({info.Length} bytes)");
-        }
+            var sb = new StringBuilder();
+            foreach (var dir in Directory.EnumerateDirectories(full).OrderBy(d => d, StringComparer.OrdinalIgnoreCase).Take(150))
+            {
+                var name = Path.GetFileName(dir);
+                if (IgnoredDirs.Contains(name)) continue;
+                sb.AppendLine($"[dir]  {name}/");
+            }
+            foreach (var file in Directory.EnumerateFiles(full).OrderBy(f => f, StringComparer.OrdinalIgnoreCase).Take(200))
+            {
+                var info = new FileInfo(file);
+                sb.AppendLine($"[file] {info.Name} ({info.Length} bytes)");
+            }
 
-        return new ToolExecutionOutcome
+            return new ToolExecutionOutcome
+            {
+                StepKind = AgentStepKind.Search,
+                TargetPath = string.IsNullOrEmpty(rel) ? "." : rel,
+                Summary = $"Listed {(string.IsNullOrEmpty(rel) ? "workspace root" : rel)}",
+                Output = sb.Length == 0 ? "(empty directory)" : sb.ToString().TrimEnd()
+            };
+        }
+        catch (Exception ex)
         {
-            StepKind = AgentStepKind.Search,
-            TargetPath = string.IsNullOrEmpty(rel) ? "." : rel,
-            Summary = $"Listed {(string.IsNullOrEmpty(rel) ? "workspace root" : rel)}",
-            Output = sb.Length == 0 ? "(empty directory)" : sb.ToString().TrimEnd()
-        };
+            return new ToolExecutionOutcome
+            {
+                IsError = true,
+                StepKind = AgentStepKind.Search,
+                TargetPath = string.IsNullOrEmpty(rel) ? "." : rel,
+                Summary = "Failed to list directory",
+                Output = $"Error listing '{(string.IsNullOrEmpty(rel) ? "." : rel)}': {_redactor.Redact(ex.Message)}"
+            };
+        }
     }
 
     private static readonly TimeSpan RegexMatchTimeout = TimeSpan.FromSeconds(1);
 
-    private static ToolExecutionOutcome ExecuteSearchFiles(JsonObject args, string root)
+    private ToolExecutionOutcome ExecuteSearchFiles(JsonObject args, string root)
     {
         var query = GetString(args, "query");
         var subPath = GetString(args, "path");
-        var isRegex = args["is_regex"]?.GetValue<bool>() == true;
+        var isRegex = GetBool(args, "is_regex", fallback: false);
         if (!TryResolveWithinWorkspace(root, subPath, out var baseDir, out var err))
         {
             return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Search, Summary = "Access denied", Output = err };
@@ -509,47 +641,61 @@ public sealed class WorkspaceTools : IDisposable
             catch (Exception ex) { return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Search, Summary = "Invalid regex", Output = ex.Message }; }
         }
 
-        var hits = new List<string>();
-        foreach (var file in EnumerateWorkspaceFiles(baseDir))
+        try
         {
-            if (hits.Count >= 100) break;
-            try
+            var hits = new List<string>();
+            foreach (var file in EnumerateWorkspaceFiles(baseDir))
             {
-                var info = new FileInfo(file);
-                if (info.Length > 1_048_576) continue;
-                var lines = File.ReadAllLines(file);
-                for (var i = 0; i < lines.Length; i++)
+                if (hits.Count >= 100) break;
+                try
                 {
-                    bool match;
-                    if (regex is not null)
+                    var info = new FileInfo(file);
+                    if (info.Length > 1_048_576) continue;
+                    var lines = File.ReadAllLines(file);
+                    for (var i = 0; i < lines.Length; i++)
                     {
-                        try { match = regex.IsMatch(lines[i]); }
-                        catch (RegexMatchTimeoutException) { continue; }
-                    }
-                    else
-                    {
-                        match = lines[i].Contains(query, StringComparison.OrdinalIgnoreCase);
-                    }
-                    if (match)
-                    {
-                        var rel = MakeRelative(root, file);
-                        var preview = lines[i].Trim();
-                        if (preview.Length > 140) preview = preview[..140] + "...";
-                        hits.Add($"{rel}:{i + 1}: {preview}");
-                        if (hits.Count >= 100) break;
+                        bool match;
+                        if (regex is not null)
+                        {
+                            try { match = regex.IsMatch(lines[i]); }
+                            catch (RegexMatchTimeoutException) { continue; }
+                        }
+                        else
+                        {
+                            match = lines[i].Contains(query, StringComparison.OrdinalIgnoreCase);
+                        }
+                        if (match)
+                        {
+                            var rel = MakeRelative(root, file);
+                            var preview = lines[i].Trim();
+                            if (preview.Length > 140) preview = preview[..140] + "...";
+                            hits.Add($"{rel}:{i + 1}: {preview}");
+                            if (hits.Count >= 100) break;
+                        }
                     }
                 }
+                catch { /* abaikan file tidak terbaca/terkunci */ }
             }
-            catch { /* abaikan file tidak terbaca/terkunci */ }
-        }
 
-        return new ToolExecutionOutcome
+            return new ToolExecutionOutcome
+            {
+                StepKind = AgentStepKind.Search,
+                TargetPath = MakeRelative(root, baseDir),
+                Summary = $"Searched \"{query}\" ({hits.Count} hits)",
+                Output = hits.Count == 0 ? "No matches found." : string.Join(Environment.NewLine, hits)
+            };
+        }
+        catch (Exception ex)
         {
-            StepKind = AgentStepKind.Search,
-            TargetPath = MakeRelative(root, baseDir),
-            Summary = $"Searched \"{query}\" ({hits.Count} hits)",
-            Output = hits.Count == 0 ? "No matches found." : string.Join(Environment.NewLine, hits)
-        };
+            return new ToolExecutionOutcome
+            {
+                IsError = true,
+                StepKind = AgentStepKind.Search,
+                TargetPath = MakeRelative(root, baseDir),
+                Summary = "Search failed",
+                Output = $"Error searching files: {_redactor.Redact(ex.Message)}"
+            };
+        }
     }
 
     private async Task<ToolExecutionOutcome> ExecuteGitDiffAsync(JsonObject args, string root, CancellationToken cancellationToken)
@@ -557,7 +703,7 @@ public sealed class WorkspaceTools : IDisposable
         var rawPath = GetString(args, "path");
         if (string.IsNullOrWhiteSpace(rawPath))
         {
-            return await ExecuteGitAsync("diff --stat", root, AgentStepKind.Git, "Inspected git diff", cancellationToken);
+            return await ExecuteGitAsync(["diff", "--stat"], root, AgentStepKind.Git, "Inspected git diff", cancellationToken);
         }
 
         if (!TryResolveWithinWorkspace(root, rawPath, out var full, out var err))
@@ -566,7 +712,7 @@ public sealed class WorkspaceTools : IDisposable
         }
 
         var rel = MakeRelative(root, full);
-        return await ExecuteGitAsync($"diff -- \"{rel}\"", root, AgentStepKind.Git, "Inspected git diff", cancellationToken);
+        return await ExecuteGitAsync(["diff", "--", rel], root, AgentStepKind.Git, "Inspected git diff", cancellationToken);
     }
 
     private static ToolExecutionOutcome RemoteSftpUnavailableOutcome(AgentStepKind kind, string hostLabel)
@@ -597,6 +743,10 @@ public sealed class WorkspaceTools : IDisposable
     private async Task<ToolExecutionOutcome?> ExecuteRemoteReadFileAsync(JsonObject args, SshHostConfig host, CancellationToken ct)
     {
         var rawPath = GetString(args, "path");
+        if (!SshSessionPool.TryResolveRemotePathWithinBase(host.DefaultRemotePath, rawPath, allowBaseRoot: false, out _, out var pathErr))
+        {
+            return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Read, TargetPath = rawPath, Summary = $"Blocked remote path {rawPath}", Output = pathErr };
+        }
         var (handled, exists, content, err) = await _sshPool.TryReadFileAsync(host, rawPath, ct);
         if (!handled) return null;
         if (!string.IsNullOrEmpty(err))
@@ -631,6 +781,10 @@ public sealed class WorkspaceTools : IDisposable
     {
         var rawPath = GetString(args, "path");
         var content = GetString(args, "content");
+        if (!SshSessionPool.TryResolveRemotePathWithinBase(host.DefaultRemotePath, rawPath, allowBaseRoot: false, out _, out var pathErr))
+        {
+            return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Edit, TargetPath = rawPath, Summary = $"Blocked remote path {rawPath}", Output = pathErr };
+        }
         var (readHandled, exists, before, readErr) = await _sshPool.TryReadFileAsync(host, rawPath, ct);
         if (!readHandled) return null;
         if (!string.IsNullOrEmpty(readErr))
@@ -669,6 +823,11 @@ public sealed class WorkspaceTools : IDisposable
         var rawPath = GetString(args, "path");
         var target = GetString(args, "target");
         var replacement = GetString(args, "replacement");
+        var replaceAll = GetBool(args, "replace_all", fallback: false);
+        if (!SshSessionPool.TryResolveRemotePathWithinBase(host.DefaultRemotePath, rawPath, allowBaseRoot: false, out _, out var pathErr))
+        {
+            return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Edit, TargetPath = rawPath, Summary = $"Blocked remote path {rawPath}", Output = pathErr };
+        }
         var (readHandled, exists, before, readErr) = await _sshPool.TryReadFileAsync(host, rawPath, ct);
         if (!readHandled) return null;
         if (!string.IsNullOrEmpty(readErr))
@@ -679,9 +838,25 @@ public sealed class WorkspaceTools : IDisposable
         {
             return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Edit, TargetPath = rawPath, Summary = $"Missing {rawPath}", Output = $"Remote file not found: {rawPath}" };
         }
-        if (string.IsNullOrEmpty(target) || !before.Contains(target, StringComparison.Ordinal))
+        if (string.IsNullOrEmpty(target))
+        {
+            return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Edit, TargetPath = rawPath, Summary = "Invalid edit target", Output = "Error: 'target' argument must be a non-empty string for edit_file." };
+        }
+        var matchCount = CountOccurrences(before, target);
+        if (matchCount == 0)
         {
             return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Edit, TargetPath = rawPath, Summary = "Edit target not found", Output = $"Target text not found in remote {rawPath}." };
+        }
+        if (matchCount > 1 && !replaceAll)
+        {
+            return new ToolExecutionOutcome
+            {
+                IsError = true,
+                StepKind = AgentStepKind.Edit,
+                TargetPath = rawPath,
+                Summary = $"Ambiguous edit target ({matchCount} matches) in {Path.GetFileName(rawPath)}",
+                Output = $"Error: Target string appears {matchCount} times in remote '{rawPath}'. Provide more surrounding context to make the match unique, or pass \"replace_all\": true to replace all occurrences."
+            };
         }
         var after = before.Replace(target, replacement, StringComparison.Ordinal);
         var (writeHandled, writeErr) = await _sshPool.TryWriteFileAsync(host, rawPath, after, ct);
@@ -704,6 +879,10 @@ public sealed class WorkspaceTools : IDisposable
     private async Task<ToolExecutionOutcome?> ExecuteRemoteListDirectoryAsync(JsonObject args, SshHostConfig host, CancellationToken ct)
     {
         var rawPath = GetString(args, "path");
+        if (!SshSessionPool.TryResolveRemotePathWithinBase(host.DefaultRemotePath, rawPath, allowBaseRoot: true, out _, out var pathErr))
+        {
+            return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Search, TargetPath = rawPath, Summary = $"Blocked remote path {rawPath}", Output = pathErr };
+        }
         var (handled, items, err) = await _sshPool.TryListDirectoryAsync(host, rawPath, ct);
         if (!handled) return null;
         if (!string.IsNullOrEmpty(err))
@@ -752,7 +931,20 @@ public sealed class WorkspaceTools : IDisposable
                 };
             }
 
-            psi = BuildSshStartInfo(sshHost, command);
+            try
+            {
+                psi = BuildSshStartInfo(sshHost, command);
+            }
+            catch (ArgumentException ex)
+            {
+                return new ToolExecutionOutcome
+                {
+                    IsError = true,
+                    StepKind = AgentStepKind.Command,
+                    Summary = "Invalid SSH host configuration",
+                    Output = _redactor.Redact(ex.Message)
+                };
+            }
         }
         else
         {
@@ -772,16 +964,39 @@ public sealed class WorkspaceTools : IDisposable
             psi.ArgumentList.Add(command);
         }
 
-        using var proc = new Process { StartInfo = psi };
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return new ToolExecutionOutcome
+            {
+                IsError = true,
+                StepKind = AgentStepKind.Command,
+                Summary = $"Cancelled {shortCmd}",
+                Output = "Command cancelled or timed out."
+            };
+        }
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(120));
+
+        Process? proc = null;
         try
         {
-            proc.Start();
-            var stdoutTask = proc.StandardOutput.ReadToEndAsync(cancellationToken);
-            var stderrTask = proc.StandardError.ReadToEndAsync(cancellationToken);
+            proc = Process.Start(psi);
+            if (proc is null)
+            {
+                return new ToolExecutionOutcome
+                {
+                    IsError = true,
+                    StepKind = AgentStepKind.Command,
+                    Summary = $"Failed {shortCmd}",
+                    Output = "Failed to start command process."
+                };
+            }
 
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeoutCts.CancelAfter(TimeSpan.FromSeconds(120));
-            await proc.WaitForExitAsync(timeoutCts.Token);
+            // Gunakan timeoutCts.Token pada ReadToEndAsync dan WaitForExitAsync agar child yang mewarisi pipe tidak menggantung selamanya
+            var stdoutTask = proc.StandardOutput.ReadToEndAsync(timeoutCts.Token);
+            var stderrTask = proc.StandardError.ReadToEndAsync(timeoutCts.Token);
+            await Task.WhenAll(stdoutTask, stderrTask, proc.WaitForExitAsync(timeoutCts.Token));
 
             var stdout = await stdoutTask;
             var stderr = await stderrTask;
@@ -798,24 +1013,47 @@ public sealed class WorkspaceTools : IDisposable
         }
         catch (OperationCanceledException)
         {
-            try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+            TryKillProcessTree(proc);
             return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Command, Summary = $"Cancelled {shortCmd}", Output = "Command cancelled or timed out." };
         }
         catch (Exception ex)
         {
+            TryKillProcessTree(proc);
             return new ToolExecutionOutcome { IsError = true, StepKind = AgentStepKind.Command, Summary = $"Failed {shortCmd}", Output = _redactor.Redact(ex.Message) };
+        }
+        finally
+        {
+            if (proc is not null)
+            {
+                TryKillProcessTree(proc);
+                proc.Dispose();
+            }
         }
     }
 
+    private static void TryKillProcessTree(Process? proc)
+    {
+        if (proc is null) return;
+        try
+        {
+            if (!proc.HasExited)
+            {
+                proc.Kill(entireProcessTree: true);
+                proc.WaitForExit(1500);
+            }
+        }
+        catch { }
+    }
+
     private async Task<ToolExecutionOutcome> ExecuteGitAsync(
-        string gitArgs,
+        IEnumerable<string> gitArgs,
         string root,
         AgentStepKind kind,
         string summary,
         CancellationToken cancellationToken,
         TimeSpan? timeout = null)
     {
-        var psi = new ProcessStartInfo("git", gitArgs)
+        var psi = new ProcessStartInfo("git")
         {
             WorkingDirectory = Directory.Exists(root) ? root : AppContext.BaseDirectory,
             RedirectStandardOutput = true,
@@ -825,6 +1063,10 @@ public sealed class WorkspaceTools : IDisposable
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8
         };
+        foreach (var arg in gitArgs)
+        {
+            psi.ArgumentList.Add(arg);
+        }
 
         if (cancellationToken.IsCancellationRequested)
         {
@@ -949,12 +1191,25 @@ public sealed class WorkspaceTools : IDisposable
 
     internal static ProcessStartInfo BuildSshStartInfo(SshHostConfig sshHost, string command)
     {
+        var host = (sshHost.Host ?? string.Empty).Trim();
+        var user = (sshHost.Username ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(host) || host.StartsWith('-'))
+        {
+            throw new ArgumentException("SSH host cannot be empty or start with '-'.", nameof(sshHost));
+        }
+        if (user.StartsWith('-'))
+        {
+            throw new ArgumentException("SSH username cannot start with '-'.", nameof(sshHost));
+        }
+
         var psi = new ProcessStartInfo("ssh")
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
-            CreateNoWindow = true
+            CreateNoWindow = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
         };
 
         var port = Math.Clamp(sshHost.Port, 1, 65535);
@@ -971,9 +1226,10 @@ public sealed class WorkspaceTools : IDisposable
             psi.ArgumentList.Add(sshHost.IdentityFile.Trim());
         }
 
-        var target = string.IsNullOrWhiteSpace(sshHost.Username)
-            ? sshHost.Host.Trim()
-            : $"{sshHost.Username.Trim()}@{sshHost.Host.Trim()}";
+        var target = string.IsNullOrWhiteSpace(user)
+            ? host
+            : $"{user}@{host}";
+        psi.ArgumentList.Add("--");
         psi.ArgumentList.Add(target);
 
         var quotedDir = QuotePosixRemotePath(sshHost.DefaultRemotePath);
@@ -1000,6 +1256,60 @@ public sealed class WorkspaceTools : IDisposable
     private static string QuotePosixSingle(string value)
         => "'" + value.Replace("'", "'\"'\"'") + "'";
 
+    private static readonly HashSet<string> ReservedWindowsDeviceNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    };
+
+    private static bool HasAlternateDataStream(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return false;
+        // Izinkan ':' hanya sebagai prefix huruf drive Windows (mis. C:\)
+        var startIdx = (path.Length >= 2 && char.IsAsciiLetter(path[0]) && path[1] == ':') ? 2 : 0;
+        return path.IndexOf(':', startIdx) >= 0;
+    }
+
+    private static bool HasReservedWindowsDeviceName(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        var segments = path.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+        foreach (var seg in segments)
+        {
+            if (seg.Length == 2 && char.IsAsciiLetter(seg[0]) && seg[1] == ':')
+            {
+                continue;
+            }
+
+            // Buang spasi/titik di akhir dan ekstensi (mis. "CON.txt" -> "CON")
+            var trimmed = seg.TrimEnd(' ', '.');
+            if (trimmed.Length == 0) continue;
+
+            var dotIdx = trimmed.IndexOf('.');
+            var baseName = dotIdx >= 0 ? trimmed[..dotIdx] : trimmed;
+            if (ReservedWindowsDeviceNames.Contains(baseName))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static int CountOccurrences(string source, string value)
+    {
+        if (string.IsNullOrEmpty(source) || string.IsNullOrEmpty(value)) return 0;
+        var count = 0;
+        var index = 0;
+        while ((index = source.IndexOf(value, index, StringComparison.Ordinal)) >= 0)
+        {
+            count++;
+            index += value.Length;
+        }
+        return count;
+    }
+
     internal static bool TryResolveWithinWorkspace(string root, string rawPath, out string fullPath, out string errorMessage)
     {
         fullPath = string.Empty;
@@ -1020,22 +1330,59 @@ public sealed class WorkspaceTools : IDisposable
             return true;
         }
 
-        var candidate = Path.IsPathRooted(rawPath)
-            ? Path.GetFullPath(rawPath)
-            : Path.GetFullPath(Path.Combine(fullRoot, rawPath));
+        if (HasAlternateDataStream(rawPath))
+        {
+            errorMessage = $"Access denied: path '{rawPath}' contains an alternate data stream specifier (':').";
+            return false;
+        }
 
-        if (!IsPathWithinRoot(fullRoot, candidate))
+        if (HasReservedWindowsDeviceName(rawPath))
+        {
+            errorMessage = $"Access denied: path '{rawPath}' uses a reserved Windows device name.";
+            return false;
+        }
+
+        string candidate;
+        try
+        {
+            candidate = Path.IsPathRooted(rawPath)
+                ? Path.GetFullPath(rawPath)
+                : Path.GetFullPath(Path.Combine(fullRoot, rawPath));
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Access denied: invalid path '{rawPath}': {ex.Message}";
+            return false;
+        }
+
+        if (HasAlternateDataStream(candidate))
+        {
+            errorMessage = $"Access denied: path '{rawPath}' contains an alternate data stream specifier (':').";
+            return false;
+        }
+
+        var matchedRoot = IsPathWithinRoot(fullRoot, candidate)
+            ? fullRoot
+            : (IsPathWithinRoot(canonicalRoot, candidate) ? canonicalRoot : null);
+
+        if (matchedRoot is null)
         {
             errorMessage = $"Access denied: path '{rawPath}' is outside the active workspace.";
             return false;
         }
 
-        // Validasi setiap komponen path di dalam workspace untuk menolak symlink/junction (termasuk dangling link) dan memastikan canonical path tetap dalam root
-        var relative = Path.GetRelativePath(fullRoot, candidate);
+        // Validasi setiap komponen path mulai dari canonicalRoot agar workspace root berupa symlink/junction tidak false-deny
+        var relative = Path.GetRelativePath(matchedRoot, candidate);
         if (!string.IsNullOrEmpty(relative) && relative != ".")
         {
+            if (HasReservedWindowsDeviceName(relative))
+            {
+                errorMessage = $"Access denied: path '{rawPath}' resolves to a reserved Windows device name.";
+                return false;
+            }
+
             var parts = relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
-            var probe = fullRoot;
+            var probe = canonicalRoot;
             foreach (var part in parts)
             {
                 probe = Path.Combine(probe, part);
@@ -1127,6 +1474,26 @@ public sealed class WorkspaceTools : IDisposable
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool FindClose(IntPtr hFindFile);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandleW(
+        SafeFileHandle hFile,
+        [Out] char[] lpszFilePath,
+        uint cchFilePath,
+        uint dwFlags);
+
+    private static string StripExtendedPathPrefix(string path)
+    {
+        if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
+        {
+            return @"\\" + path[8..];
+        }
+        if (path.StartsWith(@"\\?\", StringComparison.OrdinalIgnoreCase))
+        {
+            return path[4..];
+        }
+        return path;
+    }
 
     // Mendeteksi NTFS hard link yang memiliki tautan di luar workspace (hard link internal dalam workspace tetap diizinkan)
     internal static bool HasHardLinkOutsideWorkspace(string fullFilePath, string canonicalRoot)
@@ -1311,6 +1678,42 @@ public sealed class WorkspaceTools : IDisposable
 
     private static string ResolveCanonicalPath(string fullPath)
     {
+        if (OperatingSystem.IsWindows() && (Directory.Exists(fullPath) || File.Exists(fullPath)))
+        {
+            try
+            {
+                using var handle = CreateFileW(
+                    fullPath,
+                    0,
+                    FileShareAll,
+                    IntPtr.Zero,
+                    OpenExisting,
+                    FileFlagBackupSemantics,
+                    IntPtr.Zero);
+
+                if (!handle.IsInvalid)
+                {
+                    var buffer = new char[512];
+                    var len = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Length, 0);
+                    if (len > buffer.Length)
+                    {
+                        buffer = new char[len + 1];
+                        len = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Length, 0);
+                    }
+
+                    if (len > 0 && len < buffer.Length)
+                    {
+                        var resolved = StripExtendedPathPrefix(new string(buffer, 0, (int)len));
+                        return Path.GetFullPath(resolved).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    }
+                }
+            }
+            catch
+            {
+                // Fallback ke ResolveLinkTarget di bawah
+            }
+        }
+
         try
         {
             if (Directory.Exists(fullPath))
@@ -1348,6 +1751,39 @@ public sealed class WorkspaceTools : IDisposable
     private static string GetString(JsonObject obj, string key)
         => obj[key]?.ToString() ?? string.Empty;
 
+    private static bool GetBool(JsonObject obj, string key, bool fallback = false)
+    {
+        var node = obj[key];
+        if (node is null) return fallback;
+        if (node is JsonValue val)
+        {
+            if (val.TryGetValue<bool>(out var b)) return b;
+            if (val.TryGetValue<int>(out var i)) return i != 0;
+            if (val.TryGetValue<string>(out var s))
+            {
+                var trimmed = s.Trim();
+                if (bool.TryParse(trimmed, out var parsed)) return parsed;
+                if (trimmed == "1") return true;
+                if (trimmed == "0") return false;
+            }
+        }
+        return fallback;
+    }
+
     private static int GetInt(JsonObject obj, string key, int fallback)
-        => int.TryParse(obj[key]?.ToString(), out var v) ? v : fallback;
+    {
+        var node = obj[key];
+        if (node is null) return fallback;
+        if (node is JsonValue val)
+        {
+            if (val.TryGetValue<int>(out var i)) return i;
+            if (val.TryGetValue<long>(out var l)) return (int)Math.Clamp(l, int.MinValue, int.MaxValue);
+            if (val.TryGetValue<double>(out var d) && !double.IsNaN(d) && !double.IsInfinity(d))
+            {
+                return (int)Math.Clamp(d, int.MinValue, int.MaxValue);
+            }
+            if (val.TryGetValue<string>(out var s) && int.TryParse(s.Trim(), out var parsed)) return parsed;
+        }
+        return fallback;
+    }
 }

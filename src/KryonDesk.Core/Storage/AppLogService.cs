@@ -11,6 +11,7 @@ public sealed class AppLogService
     private readonly SecretRedactor _redactor;
     private readonly Lock _lock = new();
     private readonly List<AppLogEntry> _buffer = [];
+    private static readonly UTF8Encoding Utf8NoBom = new(false);
     private const int MaxBufferEntries = 500;
 
     public event Action<AppLogEntry>? LogAdded;
@@ -58,7 +59,10 @@ public sealed class AppLogService
             {
                 Directory.CreateDirectory(_paths.LogsDirectory);
                 var line = $"[{entry.Timestamp:yyyy-MM-dd HH:mm:ss.fff}] [{entry.Level,-5}] [{entry.Category}] {entry.Message}{Environment.NewLine}";
-                File.AppendAllText(_paths.GetDailyLogFile(entry.Timestamp), line, Encoding.UTF8);
+                var path = _paths.GetDailyLogFile(entry.Timestamp);
+                using var fs = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
+                using var writer = new StreamWriter(fs, Utf8NoBom);
+                writer.Write(line);
             }
             catch
             {
@@ -66,7 +70,21 @@ public sealed class AppLogService
             }
         }
 
-        LogAdded?.Invoke(entry);
+        var handlers = LogAdded;
+        if (handlers is not null)
+        {
+            foreach (var d in handlers.GetInvocationList())
+            {
+                try
+                {
+                    ((Action<AppLogEntry>)d)(entry);
+                }
+                catch
+                {
+                    // Isolasi error subscriber LogAdded agar tidak mengganggu pemanggil atau subscriber lain
+                }
+            }
+        }
     }
 
     public void ClearBuffer()

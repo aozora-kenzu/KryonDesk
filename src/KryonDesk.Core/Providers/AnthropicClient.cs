@@ -42,9 +42,9 @@ public sealed class AnthropicClient : IAiProviderClient
                 setupError = $"HTTP {(int)resp.StatusCode} {resp.ReasonPhrase}: {(body.Length > 400 ? body[..400] + "..." : body)}";
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            setupError = ex.Message;
+            setupError = FormatRequestException(ex);
         }
 
         if (setupError is not null || resp is null)
@@ -55,41 +55,179 @@ public sealed class AnthropicClient : IAiProviderClient
         }
 
         using (resp)
-        using (var stream = await resp.Content.ReadAsStreamAsync(cancellationToken))
-        using (var reader = new StreamReader(stream, Encoding.UTF8))
         {
-            var usage = new TokenUsage();
-            var activeTools = new Dictionary<int, (string Id, string Name, StringBuilder Json)>();
-            string? currentEvent = null;
-
-            while (await reader.ReadLineAsync(cancellationToken) is { } line)
+            // Cek Content-Type HTTP 200: jika application/json, baca & parse respons non-streaming atau error
+            var mediaType = resp.Content.Headers.ContentType?.MediaType;
+            if (IsJsonContentType(mediaType))
             {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                if (line.StartsWith("event:", StringComparison.Ordinal))
+                string? jsonBody = null;
+                string? bodyReadError = null;
+                try
                 {
-                    currentEvent = line[6..].Trim();
-                    continue;
+                    jsonBody = await resp.Content.ReadAsStringAsync(cancellationToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                {
+                    bodyReadError = FormatRequestException(ex);
                 }
 
-                if (!line.StartsWith("data:", StringComparison.Ordinal))
+                if (bodyReadError is not null)
                 {
-                    continue;
+                    yield return new AiStreamEvent { Kind = AiStreamEventKind.Error, Text = bodyReadError };
+                    yield break;
                 }
 
-                var data = line[5..].Trim();
-                foreach (var evt in ParseSseEvent(currentEvent, data, activeTools, usage))
+                foreach (var evt in ParseNonStreamingJsonResponse(jsonBody ?? string.Empty))
                 {
                     yield return evt;
+                    if (evt.Kind == AiStreamEventKind.Error)
+                    {
+                        yield break;
+                    }
                 }
+                yield break;
             }
 
-            if (usage.TotalTokens > 0)
+            Stream? stream = null;
+            string? streamOpenError = null;
+            try
             {
-                yield return new AiStreamEvent { Kind = AiStreamEventKind.Usage, Usage = usage };
+                stream = await resp.Content.ReadAsStreamAsync(cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                streamOpenError = FormatRequestException(ex);
             }
 
-            yield return new AiStreamEvent { Kind = AiStreamEventKind.Completed };
+            if (streamOpenError is not null || stream is null)
+            {
+                stream?.Dispose();
+                yield return new AiStreamEvent { Kind = AiStreamEventKind.Error, Text = streamOpenError ?? "Failed to open response stream." };
+                yield break;
+            }
+
+            using (stream)
+            using (var reader = new StreamReader(stream, Encoding.UTF8))
+            {
+                var usage = new TokenUsage();
+                var activeTools = new Dictionary<int, (string Id, string Name, StringBuilder Json)>();
+                var initialToolInputs = new Dictionary<int, string>();
+                var dataBuffer = new StringBuilder();
+                string? currentEvent = null;
+                string? streamReadError = null;
+
+                while (true)
+                {
+                    string? line;
+                    try
+                    {
+                        line = await reader.ReadLineAsync(cancellationToken);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                    {
+                        streamReadError = FormatRequestException(ex);
+                        break;
+                    }
+
+                    if (line is null)
+                    {
+                        break;
+                    }
+
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    // Framing SSE standar: dispatch pada baris kosong dan reset currentEvent pada setiap batas event
+                    if (line.Length == 0)
+                    {
+                        var dispatchedEvent = currentEvent;
+                        currentEvent = null;
+                        if (dataBuffer.Length == 0)
+                        {
+                            continue;
+                        }
+
+                        var data = dataBuffer.ToString().Trim();
+                        dataBuffer.Clear();
+                        if (string.IsNullOrEmpty(data))
+                        {
+                            continue;
+                        }
+
+                        foreach (var evt in ParseSseEvent(dispatchedEvent, data, activeTools, usage, initialToolInputs))
+                        {
+                            yield return evt;
+                            if (evt.Kind == AiStreamEventKind.Error)
+                            {
+                                yield break;
+                            }
+                        }
+                        continue;
+                    }
+
+                    if (line.StartsWith(':'))
+                    {
+                        continue;
+                    }
+
+                    if (line.StartsWith("event:", StringComparison.Ordinal))
+                    {
+                        currentEvent = line[6..].Trim();
+                        continue;
+                    }
+
+                    if (line.StartsWith("data:", StringComparison.Ordinal))
+                    {
+                        var part = line.Length > 5 && line[5] == ' ' ? line[6..] : line[5..];
+                        if (dataBuffer.Length > 0)
+                        {
+                            dataBuffer.Append('\n');
+                        }
+                        dataBuffer.Append(part);
+                    }
+                }
+
+                if (streamReadError is not null)
+                {
+                    yield return new AiStreamEvent { Kind = AiStreamEventKind.Error, Text = streamReadError };
+                    yield break;
+                }
+
+                // Flush sisa buffer SSE jika EOF terjadi tanpa baris kosong penutup
+                if (dataBuffer.Length > 0)
+                {
+                    var remaining = dataBuffer.ToString().Trim();
+                    dataBuffer.Clear();
+                    if (!string.IsNullOrEmpty(remaining))
+                    {
+                        foreach (var evt in ParseSseEvent(currentEvent, remaining, activeTools, usage, initialToolInputs))
+                        {
+                            yield return evt;
+                            if (evt.Kind == AiStreamEventKind.Error)
+                            {
+                                yield break;
+                            }
+                        }
+                    }
+                }
+
+                // Jika stream berakhir dengan tool call yang belum menerima content_block_stop, laporkan error (stream terpotong)
+                if (activeTools.Count > 0)
+                {
+                    yield return new AiStreamEvent
+                    {
+                        Kind = AiStreamEventKind.Error,
+                        Text = $"Anthropic stream ended prematurely with {activeTools.Count} incomplete tool call(s)."
+                    };
+                    yield break;
+                }
+
+                if (usage.TotalTokens > 0)
+                {
+                    yield return new AiStreamEvent { Kind = AiStreamEventKind.Usage, Usage = usage };
+                }
+
+                yield return new AiStreamEvent { Kind = AiStreamEventKind.Completed };
+            }
         }
     }
 
@@ -156,65 +294,119 @@ public sealed class AnthropicClient : IAiProviderClient
         string dataJson,
         Dictionary<int, (string Id, string Name, StringBuilder Json)> activeTools,
         TokenUsage usage)
+        => ParseSseEvent(eventName, dataJson, activeTools, usage, initialToolInputs: null);
+
+    internal static List<AiStreamEvent> ParseSseEvent(
+        string? eventName,
+        string dataJson,
+        Dictionary<int, (string Id, string Name, StringBuilder Json)> activeTools,
+        TokenUsage usage,
+        Dictionary<int, string>? initialToolInputs)
     {
         var events = new List<AiStreamEvent>();
         JsonNode? root;
         try { root = JsonNode.Parse(dataJson); }
         catch { return events; }
-        if (root is null) return events;
+        if (root is not JsonObject rootObj) return events;
 
-        var type = root["type"]?.GetValue<string>() ?? eventName ?? string.Empty;
+        var type = TryGetString(rootObj["type"]) ?? eventName ?? string.Empty;
         switch (type)
         {
             case "message_start":
-                usage.InputTokens = root["message"]?["usage"]?["input_tokens"]?.GetValue<int>() ?? usage.InputTokens;
+                var msgUsage = (rootObj["message"] as JsonObject)?["usage"] as JsonObject;
+                if (msgUsage is not null && TryGetIntNullable(msgUsage["input_tokens"], out var inTokens))
+                {
+                    usage.InputTokens = inTokens;
+                }
                 break;
 
             case "content_block_start":
-                var block = root["content_block"];
-                if (block?["type"]?.GetValue<string>() == "tool_use")
+                if (rootObj["content_block"] is JsonObject block &&
+                    string.Equals(TryGetString(block["type"]), "tool_use", StringComparison.Ordinal))
                 {
-                    var idx = root["index"]?.GetValue<int>() ?? 0;
-                    var id = block["id"]?.GetValue<string>() ?? $"tool_{idx}";
-                    var name = block["name"]?.GetValue<string>() ?? string.Empty;
-                    activeTools[idx] = (id, name, new StringBuilder());
+                    var idx = TryGetInt(rootObj["index"]);
+                    var id = TryGetString(block["id"]) ?? $"tool_{idx}";
+                    var name = TryGetString(block["name"]) ?? string.Empty;
+                    var sb = new StringBuilder();
+                    // Simpan input awal non-kosong dari content_block_start sebagai fallback jika tidak ada input_json_delta
+                    if (block["input"] is JsonObject inputObj && inputObj.Count > 0)
+                    {
+                        var initialJson = inputObj.ToJsonString();
+                        if (initialToolInputs is not null)
+                        {
+                            initialToolInputs[idx] = initialJson;
+                        }
+                        else
+                        {
+                            sb.Append(initialJson);
+                        }
+                    }
+                    else
+                    {
+                        initialToolInputs?.Remove(idx);
+                    }
+                    activeTools[idx] = (id, name, sb);
                 }
                 break;
 
             case "content_block_delta":
-                var delta = root["delta"];
-                var deltaType = delta?["type"]?.GetValue<string>();
-                if (deltaType == "text_delta")
+                if (rootObj["delta"] is JsonObject delta)
                 {
-                    var txt = delta?["text"]?.GetValue<string>();
-                    if (!string.IsNullOrEmpty(txt))
+                    var deltaType = TryGetString(delta["type"]);
+                    if (deltaType == "text_delta")
                     {
-                        events.Add(new AiStreamEvent { Kind = AiStreamEventKind.TextDelta, Text = txt });
+                        var txt = TryGetString(delta["text"]);
+                        if (!string.IsNullOrEmpty(txt))
+                        {
+                            events.Add(new AiStreamEvent { Kind = AiStreamEventKind.TextDelta, Text = txt });
+                        }
                     }
-                }
-                else if (deltaType == "thinking_delta")
-                {
-                    var thought = delta?["thinking"]?.GetValue<string>();
-                    if (!string.IsNullOrEmpty(thought))
+                    else if (deltaType == "thinking_delta")
                     {
-                        events.Add(new AiStreamEvent { Kind = AiStreamEventKind.ReasoningDelta, Text = thought });
+                        var thought = TryGetString(delta["thinking"]);
+                        if (!string.IsNullOrEmpty(thought))
+                        {
+                            events.Add(new AiStreamEvent { Kind = AiStreamEventKind.ReasoningDelta, Text = thought });
+                        }
                     }
-                }
-                else if (deltaType == "input_json_delta")
-                {
-                    var idx = root["index"]?.GetValue<int>() ?? 0;
-                    var partial = delta?["partial_json"]?.GetValue<string>();
-                    if (!string.IsNullOrEmpty(partial) && activeTools.TryGetValue(idx, out var acc))
+                    else if (deltaType == "signature_delta")
                     {
-                        acc.Json.Append(partial);
+                        var sig = TryGetString(delta["signature"]);
+                        if (!string.IsNullOrEmpty(sig))
+                        {
+                            events.Add(new AiStreamEvent
+                            {
+                                Kind = AiStreamEventKind.ReasoningSignature,
+                                Text = sig,
+                                Signature = sig
+                            });
+                        }
+                    }
+                    else if (deltaType == "input_json_delta")
+                    {
+                        var idx = TryGetInt(rootObj["index"]);
+                        var partial = TryGetString(delta["partial_json"]);
+                        if (!string.IsNullOrEmpty(partial) && activeTools.TryGetValue(idx, out var acc))
+                        {
+                            acc.Json.Append(partial);
+                        }
                     }
                 }
                 break;
 
             case "content_block_stop":
-                var stopIdx = root["index"]?.GetValue<int>() ?? 0;
+                var stopIdx = TryGetInt(rootObj["index"]);
+                string? initialFallback = null;
+                if (initialToolInputs is not null)
+                {
+                    initialToolInputs.Remove(stopIdx, out initialFallback);
+                }
+
                 if (activeTools.Remove(stopIdx, out var completed))
                 {
+                    var argsJson = completed.Json.Length > 0
+                        ? completed.Json.ToString()
+                        : (!string.IsNullOrWhiteSpace(initialFallback) ? initialFallback : "{}");
                     events.Add(new AiStreamEvent
                     {
                         Kind = AiStreamEventKind.ToolCallCompleted,
@@ -222,21 +414,24 @@ public sealed class AnthropicClient : IAiProviderClient
                         {
                             Id = completed.Id,
                             Name = completed.Name,
-                            ArgumentsJson = completed.Json.Length == 0 ? "{}" : completed.Json.ToString()
+                            ArgumentsJson = argsJson
                         }
                     });
                 }
                 break;
 
             case "message_delta":
-                usage.OutputTokens = root["usage"]?["output_tokens"]?.GetValue<int>() ?? usage.OutputTokens;
+                if (rootObj["usage"] is JsonObject deltaUsage && TryGetIntNullable(deltaUsage["output_tokens"], out var outTokens))
+                {
+                    usage.OutputTokens = outTokens;
+                }
                 break;
 
             case "error":
                 events.Add(new AiStreamEvent
                 {
                     Kind = AiStreamEventKind.Error,
-                    Text = root["error"]?["message"]?.GetValue<string>() ?? "Unknown Anthropic stream error."
+                    Text = ExtractErrorMessage(rootObj["error"]) ?? "Unknown Anthropic stream error."
                 });
                 break;
         }
@@ -244,31 +439,207 @@ public sealed class AnthropicClient : IAiProviderClient
         return events;
     }
 
-    internal static JsonObject BuildPayload(AiChatRequest request)
+    internal static List<AiStreamEvent> ParseNonStreamingJsonResponse(string jsonBody)
     {
-        var messages = new JsonArray();
-        foreach (var msg in request.Messages)
+        var events = new List<AiStreamEvent>();
+        if (string.IsNullOrWhiteSpace(jsonBody))
         {
-            if (msg.Role == "tool" && msg.ToolResult is not null)
+            events.Add(new AiStreamEvent { Kind = AiStreamEventKind.Error, Text = "Empty JSON response from Anthropic." });
+            return events;
+        }
+
+        JsonNode? root;
+        try { root = JsonNode.Parse(jsonBody); }
+        catch (Exception ex)
+        {
+            events.Add(new AiStreamEvent { Kind = AiStreamEventKind.Error, Text = $"Invalid JSON response from Anthropic: {ex.Message}" });
+            return events;
+        }
+
+        if (root is not JsonObject rootObj)
+        {
+            events.Add(new AiStreamEvent { Kind = AiStreamEventKind.Error, Text = $"Unexpected JSON response: {(jsonBody.Length > 400 ? jsonBody[..400] + "..." : jsonBody)}" });
+            return events;
+        }
+
+        if (string.Equals(TryGetString(rootObj["type"]), "error", StringComparison.OrdinalIgnoreCase) ||
+            rootObj["error"] is not null)
+        {
+            events.Add(new AiStreamEvent
             {
-                messages.Add(new JsonObject
+                Kind = AiStreamEventKind.Error,
+                Text = ExtractErrorMessage(rootObj["error"]) ?? "Anthropic returned an error response."
+            });
+            return events;
+        }
+
+        if (rootObj["content"] is not JsonArray contentArr)
+        {
+            events.Add(new AiStreamEvent
+            {
+                Kind = AiStreamEventKind.Error,
+                Text = $"Unexpected JSON response instead of SSE stream: {(jsonBody.Length > 400 ? jsonBody[..400] + "..." : jsonBody)}"
+            });
+            return events;
+        }
+
+        foreach (var item in contentArr)
+        {
+            if (item is not JsonObject block) continue;
+            var bType = TryGetString(block["type"]);
+            if (bType == "thinking")
+            {
+                var thought = TryGetString(block["thinking"]);
+                if (!string.IsNullOrEmpty(thought))
                 {
-                    ["role"] = "user",
-                    ["content"] = new JsonArray
+                    events.Add(new AiStreamEvent { Kind = AiStreamEventKind.ReasoningDelta, Text = thought });
+                }
+                var sig = TryGetString(block["signature"]);
+                if (!string.IsNullOrEmpty(sig))
+                {
+                    events.Add(new AiStreamEvent { Kind = AiStreamEventKind.ReasoningSignature, Text = sig, Signature = sig });
+                }
+            }
+            else if (bType == "text")
+            {
+                var txt = TryGetString(block["text"]);
+                if (!string.IsNullOrEmpty(txt))
+                {
+                    events.Add(new AiStreamEvent { Kind = AiStreamEventKind.TextDelta, Text = txt });
+                }
+            }
+            else if (bType == "tool_use")
+            {
+                var name = TryGetString(block["name"]);
+                if (string.IsNullOrWhiteSpace(name)) continue;
+                var id = TryGetString(block["id"]) ?? $"tool_{Guid.NewGuid():N}"[..14];
+                events.Add(new AiStreamEvent
+                {
+                    Kind = AiStreamEventKind.ToolCallCompleted,
+                    ToolCall = new AiToolCall
                     {
-                        new JsonObject
-                        {
-                            ["type"] = "tool_result",
-                            ["tool_use_id"] = msg.ToolResult.ToolCallId,
-                            ["content"] = msg.ToolResult.Content,
-                            ["is_error"] = msg.ToolResult.IsError
-                        }
+                        Id = id,
+                        Name = name,
+                        ArgumentsJson = block["input"]?.ToJsonString() ?? "{}"
                     }
                 });
             }
-            else if (msg.Role == "assistant" && msg.ToolCalls.Count > 0)
+        }
+
+        if (rootObj["usage"] is JsonObject uObj)
+        {
+            var usage = new TokenUsage
+            {
+                InputTokens = TryGetInt(uObj["input_tokens"]),
+                OutputTokens = TryGetInt(uObj["output_tokens"])
+            };
+            if (usage.TotalTokens > 0)
+            {
+                events.Add(new AiStreamEvent { Kind = AiStreamEventKind.Usage, Usage = usage });
+            }
+        }
+
+        events.Add(new AiStreamEvent { Kind = AiStreamEventKind.Completed });
+        return events;
+    }
+
+    private static string? ExtractErrorMessage(JsonNode? errNode)
+    {
+        if (errNode is null) return null;
+        if (errNode is JsonValue val && val.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s))
+        {
+            return s;
+        }
+        if (errNode is JsonObject errObj)
+        {
+            return TryGetString(errObj["message"]) ?? errObj.ToJsonString();
+        }
+        return errNode.ToJsonString();
+    }
+
+    private static string? TryGetString(JsonNode? node)
+        => node is JsonValue val && val.TryGetValue<string>(out var s) ? s : null;
+
+    private static int TryGetInt(JsonNode? node)
+        => TryGetIntNullable(node, out var value) ? value : 0;
+
+    private static bool TryGetIntNullable(JsonNode? node, out int value)
+    {
+        value = 0;
+        if (node is not JsonValue val) return false;
+        if (val.TryGetValue<int>(out var i))
+        {
+            value = i;
+            return true;
+        }
+        if (val.TryGetValue<long>(out var l))
+        {
+            value = (int)Math.Clamp(l, int.MinValue, int.MaxValue);
+            return true;
+        }
+        if (val.TryGetValue<double>(out var d) && double.IsFinite(d))
+        {
+            value = (int)Math.Clamp(Math.Round(d), int.MinValue, int.MaxValue);
+            return true;
+        }
+        return false;
+    }
+
+    private static bool IsJsonContentType(string? mediaType)
+        => string.Equals(mediaType, "application/json", StringComparison.OrdinalIgnoreCase)
+           || (mediaType is not null && mediaType.EndsWith("+json", StringComparison.OrdinalIgnoreCase));
+
+    private static string FormatRequestException(Exception ex)
+        => ex is OperationCanceledException
+            ? "Request timed out while waiting for Anthropic."
+            : ex.Message;
+
+    internal static JsonObject BuildPayload(AiChatRequest request)
+    {
+        var messages = new JsonArray();
+        for (var i = 0; i < request.Messages.Count; i++)
+        {
+            var msg = request.Messages[i];
+            if (msg.Role == "tool" && msg.ToolResult is not null)
+            {
+                // Gabungkan semua tool_result berturut-turut ke satu pesan role=user (menghindari HTTP 400 parallel tool calls)
+                var toolBlocks = new JsonArray();
+                while (i < request.Messages.Count &&
+                       request.Messages[i].Role == "tool" &&
+                       request.Messages[i].ToolResult is { } tr)
+                {
+                    toolBlocks.Add(new JsonObject
+                    {
+                        ["type"] = "tool_result",
+                        ["tool_use_id"] = tr.ToolCallId,
+                        ["content"] = tr.Content,
+                        ["is_error"] = tr.IsError
+                    });
+                    i++;
+                }
+                i--; // Compensate outer for-loop increment
+
+                messages.Add(new JsonObject
+                {
+                    ["role"] = "user",
+                    ["content"] = toolBlocks
+                });
+            }
+            else if (msg.Role == "assistant" &&
+                     (msg.ToolCalls.Count > 0 ||
+                      (!string.IsNullOrEmpty(msg.ThinkingContent) && !string.IsNullOrEmpty(msg.ThinkingSignature))))
             {
                 var contentBlocks = new JsonArray();
+                // Sisipkan thinking block + signature di awal pesan assistant agar Anthropic Extended Thinking multi-turn valid
+                if (!string.IsNullOrEmpty(msg.ThinkingContent) && !string.IsNullOrEmpty(msg.ThinkingSignature))
+                {
+                    contentBlocks.Add(new JsonObject
+                    {
+                        ["type"] = "thinking",
+                        ["thinking"] = msg.ThinkingContent,
+                        ["signature"] = msg.ThinkingSignature
+                    });
+                }
                 if (!string.IsNullOrEmpty(msg.Content))
                 {
                     contentBlocks.Add(new JsonObject { ["type"] = "text", ["text"] = msg.Content });
@@ -330,7 +701,7 @@ public sealed class AnthropicClient : IAiProviderClient
                 ThinkingEffort.Low => 2048,
                 ThinkingEffort.Medium => 8192,
                 ThinkingEffort.High => 16384,
-                ThinkingEffort.ExtraHigh => 32768,
+                ThinkingEffort.ExtraHigh or ThinkingEffort.Max => 32768,
                 _ => 0
             };
             if (budget > 0)
@@ -396,11 +767,22 @@ public sealed class AnthropicClient : IAiProviderClient
         {
             if (!string.IsNullOrWhiteSpace(kv.Key) && !string.IsNullOrWhiteSpace(kv.Value))
             {
-                req.Headers.TryAddWithoutValidation(kv.Key.Trim(), kv.Value.Trim());
+                var headerName = kv.Key.Trim();
+                // Hapus header lama agar custom header tidak terduplikasi dengan header bawaan
+                req.Headers.Remove(headerName);
+                req.Headers.TryAddWithoutValidation(headerName, kv.Value.Trim());
             }
         }
     }
 
     private static string NormalizeBaseUrl(string url)
-        => (string.IsNullOrWhiteSpace(url) ? "https://api.anthropic.com" : url.Trim()).TrimEnd('/');
+    {
+        var normalized = (string.IsNullOrWhiteSpace(url) ? "https://api.anthropic.com" : url.Trim()).TrimEnd('/');
+        // Normalisasi suffix /v1 agar custom BaseUrl tidak membentuk path ganda /v1/v1/messages
+        while (normalized.EndsWith("/v1", StringComparison.OrdinalIgnoreCase))
+        {
+            normalized = normalized[..^3].TrimEnd('/');
+        }
+        return string.IsNullOrWhiteSpace(normalized) ? "https://api.anthropic.com" : normalized;
+    }
 }

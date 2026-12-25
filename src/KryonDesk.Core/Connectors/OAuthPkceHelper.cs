@@ -42,11 +42,88 @@ public static class OAuthPkceHelper
 
     public static int AllocateFreeLoopbackPort()
     {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        return port;
+        // Cari port ephemeral yang bebas di IPv4 loopback (dan bila IPv6 aktif, hindari port yang sedang dipakai di ::1)
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            int port;
+            using (var v4 = new TcpListener(IPAddress.Loopback, 0))
+            {
+                v4.Start();
+                port = ((IPEndPoint)v4.LocalEndpoint).Port;
+                v4.Stop();
+            }
+
+            if (!Socket.OSSupportsIPv6)
+            {
+                return port;
+            }
+
+            try
+            {
+                using var v6 = new TcpListener(IPAddress.IPv6Loopback, port);
+                v6.Start();
+                v6.Stop();
+                return port;
+            }
+            catch (SocketException ex) when (ex.SocketErrorCode is SocketError.AddressAlreadyInUse or SocketError.AccessDenied)
+            {
+                if (attempt == 4)
+                {
+                    return port;
+                }
+            }
+            catch (SocketException)
+            {
+                // IPv6 loopback tidak tersedia pada mesin ini; port IPv4 tetap valid
+                return port;
+            }
+        }
+
+        using var fallback = new TcpListener(IPAddress.Loopback, 0);
+        fallback.Start();
+        var fallbackPort = ((IPEndPoint)fallback.LocalEndpoint).Port;
+        fallback.Stop();
+        return fallbackPort;
+    }
+
+    internal static bool FixedTimeEqualsString(string? actual, string? expected)
+    {
+        if (actual is null || expected is null)
+        {
+            return false;
+        }
+
+        var actualBytes = Encoding.UTF8.GetBytes(actual);
+        var expectedBytes = Encoding.UTF8.GetBytes(expected);
+        if (actualBytes.Length != expectedBytes.Length)
+        {
+            return false;
+        }
+
+        return CryptographicOperations.FixedTimeEquals(actualBytes, expectedBytes);
+    }
+
+    internal static bool IsMatchingCallbackPath(string? requestPath, string? expectedPath)
+    {
+        var reqNorm = NormalizeCallbackPath(requestPath);
+        var expNorm = NormalizeCallbackPath(expectedPath);
+        return string.Equals(reqNorm, expNorm, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string NormalizeCallbackPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return "/";
+        }
+
+        var trimmed = path.Trim();
+        if (!trimmed.StartsWith('/'))
+        {
+            trimmed = "/" + trimmed;
+        }
+
+        return trimmed.Length > 1 ? trimmed.TrimEnd('/') : trimmed;
     }
 
     public static string BuildLoopbackRedirectUri(int port, string host = "127.0.0.1", string path = "/")
@@ -75,10 +152,41 @@ public static class OAuthPkceHelper
             return new OAuthTokenResult(false, "", "", DateTimeOffset.MinValue, "OAuth Client Secret is required for this connector.");
         }
 
-        var port = AllocateFreeLoopbackPort();
-        var redirectUri = BuildLoopbackRedirectUri(port, endpoints.RedirectHost, endpoints.RedirectPath);
         var (verifier, challenge) = GeneratePkcePair();
         var state = GenerateState();
+
+        // Bind HttpListener dengan retry singkat agar aman terhadap TOCTOU perebutan port loopback
+        HttpListener? listener = null;
+        var redirectUri = string.Empty;
+        Exception? bindError = null;
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var port = AllocateFreeLoopbackPort();
+            var candidateUri = BuildLoopbackRedirectUri(port, endpoints.RedirectHost, endpoints.RedirectPath);
+            var candidateListener = new HttpListener();
+            try
+            {
+                candidateListener.Prefixes.Add(candidateUri);
+                candidateListener.Start();
+                listener = candidateListener;
+                redirectUri = candidateUri;
+                bindError = null;
+                break;
+            }
+            catch (Exception ex)
+            {
+                bindError = ex;
+                try { candidateListener.Close(); } catch { }
+            }
+        }
+
+        if (listener is null)
+        {
+            return new OAuthTokenResult(false, "", "", DateTimeOffset.MinValue, $"Failed to start local OAuth callback listener: {bindError?.Message}");
+        }
+
+        using var ownedListener = listener;
+        var expectedPath = new Uri(redirectUri).AbsolutePath;
 
         var query = new StringBuilder();
         query.Append($"client_id={Uri.EscapeDataString(clientId.Trim())}");
@@ -95,17 +203,6 @@ public static class OAuthPkceHelper
 
         var authUrl = $"{endpoints.AuthorizationEndpoint}?{query}";
 
-        using var listener = new HttpListener();
-        try
-        {
-            listener.Prefixes.Add(redirectUri);
-            listener.Start();
-        }
-        catch (Exception ex)
-        {
-            return new OAuthTokenResult(false, "", "", DateTimeOffset.MinValue, $"Failed to start local OAuth callback listener ({redirectUri}): {ex.Message}");
-        }
-
         try
         {
             Process.Start(new ProcessStartInfo
@@ -116,33 +213,44 @@ public static class OAuthPkceHelper
         }
         catch (Exception ex)
         {
-            listener.Stop();
+            try { ownedListener.Stop(); } catch { }
             return new OAuthTokenResult(false, "", "", DateTimeOffset.MinValue, $"Failed to open browser for OAuth login: {ex.Message}");
         }
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(TimeSpan.FromMinutes(3));
 
+        // Hentikan listener lewat callback token agar GetContextAsync langsung batal tanpa meninggalkan abandoned task
+        using var cancelReg = timeoutCts.Token.Register(() =>
+        {
+            try { ownedListener.Stop(); } catch { }
+        });
+
         HttpListenerContext ctx;
         try
         {
-            // Lewati request sampingan browser seperti /favicon.ico agar callback OAuth di root "/" tetap tertangkap bersih
             while (true)
             {
-                var incoming = await listener.GetContextAsync().WaitAsync(timeoutCts.Token);
+                var incoming = await ownedListener.GetContextAsync().ConfigureAwait(false);
                 var reqPath = incoming.Request.Url?.AbsolutePath ?? string.Empty;
-                var hasOAuthParams = !string.IsNullOrEmpty(incoming.Request.QueryString["code"])
-                                     || !string.IsNullOrEmpty(incoming.Request.QueryString["error"])
-                                     || !string.IsNullOrEmpty(incoming.Request.QueryString["state"]);
+                var hasCodeOrError = !string.IsNullOrEmpty(incoming.Request.QueryString["code"])
+                                     || !string.IsNullOrEmpty(incoming.Request.QueryString["error"]);
 
-                if (!hasOAuthParams && reqPath.Equals("/favicon.ico", StringComparison.OrdinalIgnoreCase))
+                if (!IsMatchingCallbackPath(reqPath, expectedPath))
                 {
-                    try
-                    {
-                        incoming.Response.StatusCode = 204;
-                        incoming.Response.OutputStream.Close();
-                    }
-                    catch { }
+                    await WritePlainResponseAsync(
+                        incoming,
+                        reqPath.Equals("/favicon.ico", StringComparison.OrdinalIgnoreCase) ? 204 : 404,
+                        string.Empty).ConfigureAwait(false);
+                    continue;
+                }
+
+                if (!hasCodeOrError)
+                {
+                    await WritePlainResponseAsync(
+                        incoming,
+                        400,
+                        "Missing OAuth callback parameters.").ConfigureAwait(false);
                     continue;
                 }
 
@@ -150,17 +258,22 @@ public static class OAuthPkceHelper
                 break;
             }
         }
-        catch (OperationCanceledException)
+        catch (Exception ex) when (ex is OperationCanceledException or HttpListenerException or ObjectDisposedException)
         {
-            try { listener.Stop(); } catch { }
-            return new OAuthTokenResult(false, "", "", DateTimeOffset.MinValue, "OAuth login timed out or was cancelled.");
+            try { ownedListener.Stop(); } catch { }
+            if (timeoutCts.IsCancellationRequested)
+            {
+                return new OAuthTokenResult(false, "", "", DateTimeOffset.MinValue, "OAuth login timed out or was cancelled.");
+            }
+            return new OAuthTokenResult(false, "", "", DateTimeOffset.MinValue, $"OAuth callback listener failed: {ex.Message}");
         }
 
         var code = ctx.Request.QueryString["code"];
         var returnedState = ctx.Request.QueryString["state"];
         var error = ctx.Request.QueryString["error"];
+        var stateMatches = FixedTimeEqualsString(returnedState, state);
 
-        var okHtml = string.IsNullOrWhiteSpace(error) && !string.IsNullOrWhiteSpace(code) && string.Equals(returnedState, state, StringComparison.Ordinal)
+        var okHtml = string.IsNullOrWhiteSpace(error) && !string.IsNullOrWhiteSpace(code) && stateMatches
             ? "<html><body style='font-family:sans-serif;background:#0e0e10;color:#f3f4f6;padding:32px;'><h2>KryonDesk Connected</h2><p>Authorization complete. You may close this browser tab.</p></body></html>"
             : $"<html><body style='font-family:sans-serif;background:#0e0e10;color:#f87171;padding:32px;'><h2>Authorization Failed</h2><p>{WebUtility.HtmlEncode(error ?? "Invalid state or missing code.")}</p></body></html>";
 
@@ -175,7 +288,7 @@ public static class OAuthPkceHelper
         catch { }
         finally
         {
-            listener.Stop();
+            try { ownedListener.Stop(); } catch { }
         }
 
         if (!string.IsNullOrWhiteSpace(error))
@@ -183,7 +296,7 @@ public static class OAuthPkceHelper
             return new OAuthTokenResult(false, "", "", DateTimeOffset.MinValue, $"OAuth provider returned error: {error}");
         }
 
-        if (string.IsNullOrWhiteSpace(code) || !string.Equals(returnedState, state, StringComparison.Ordinal))
+        if (string.IsNullOrWhiteSpace(code) || !stateMatches)
         {
             return new OAuthTokenResult(false, "", "", DateTimeOffset.MinValue, "OAuth callback validation failed (state mismatch or missing code).");
         }
@@ -346,6 +459,23 @@ public static class OAuthPkceHelper
         {
             return new OAuthTokenResult(false, "", "", DateTimeOffset.MinValue, $"OAuth token exchange error: {ex.Message}");
         }
+    }
+
+    private static async Task WritePlainResponseAsync(HttpListenerContext context, int statusCode, string body)
+    {
+        try
+        {
+            context.Response.StatusCode = statusCode;
+            if (!string.IsNullOrEmpty(body))
+            {
+                var buf = Encoding.UTF8.GetBytes(body);
+                context.Response.ContentType = "text/plain; charset=utf-8";
+                context.Response.ContentLength64 = buf.Length;
+                await context.Response.OutputStream.WriteAsync(buf, CancellationToken.None).ConfigureAwait(false);
+            }
+            context.Response.OutputStream.Close();
+        }
+        catch { }
     }
 
     public static string Base64UrlEncode(byte[] bytes)

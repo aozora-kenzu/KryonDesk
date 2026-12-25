@@ -10,8 +10,8 @@ public static partial class ComposerListHelper
         var current = text ?? string.Empty;
         var safeCaret = Math.Clamp(caretIndex, 0, current.Length);
 
-        var lineStart = current.LastIndexOf('\n', Math.Max(0, safeCaret - 1));
-        lineStart = lineStart < 0 ? 0 : lineStart + 1;
+        // Hindari ArgumentOutOfRangeException saat caret berada di indeks 0 pada teks berawalan '\n'
+        var lineStart = safeCaret == 0 ? 0 : current.LastIndexOf('\n', safeCaret - 1) + 1;
         var beforeCaretOnLine = current[lineStart..safeCaret];
 
         var lineEnd = current.IndexOf('\n', safeCaret);

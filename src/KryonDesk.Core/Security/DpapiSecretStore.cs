@@ -16,43 +16,69 @@ public static class DpapiSecretStore
             return string.Empty;
         }
 
-        if (plainText.StartsWith(Prefix, StringComparison.Ordinal))
+        // Hanya lewati enkripsi bila string benar-benar ciphertext DPAPI valid,
+        // agar secret plaintext yang kebetulan diawali "dpapi:" tetap terenkripsi.
+        if (plainText.StartsWith(Prefix, StringComparison.Ordinal) && TryDecrypt(plainText, out _))
         {
             return plainText;
         }
 
         var raw = Encoding.UTF8.GetBytes(plainText);
-        var encrypted = ProtectedData.Protect(raw, Entropy, DataProtectionScope.CurrentUser);
-        return Prefix + Convert.ToBase64String(encrypted);
+        try
+        {
+            var encrypted = ProtectedData.Protect(raw, Entropy, DataProtectionScope.CurrentUser);
+            return Prefix + Convert.ToBase64String(encrypted);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(raw);
+        }
     }
 
-    public static string Decrypt(string? storedValue)
+    // Mencoba mendekripsi nilai DPAPI; mengembalikan false (plainText = "") saat payload rusak/beda akun Windows
+    public static bool TryDecrypt(string? storedValue, out string plainText)
     {
         if (string.IsNullOrEmpty(storedValue))
         {
-            return string.Empty;
+            plainText = string.Empty;
+            return true;
         }
 
         if (!storedValue.StartsWith(Prefix, StringComparison.Ordinal))
         {
-            return storedValue;
+            plainText = storedValue;
+            return true;
         }
 
+        byte[]? decrypted = null;
         try
         {
             var payload = Convert.FromBase64String(storedValue[Prefix.Length..]);
-            var decrypted = ProtectedData.Unprotect(payload, Entropy, DataProtectionScope.CurrentUser);
-            return Encoding.UTF8.GetString(decrypted);
+            decrypted = ProtectedData.Unprotect(payload, Entropy, DataProtectionScope.CurrentUser);
+            plainText = Encoding.UTF8.GetString(decrypted);
+            return true;
         }
         catch (CryptographicException)
         {
-            return string.Empty;
+            plainText = string.Empty;
+            return false;
         }
         catch (FormatException)
         {
-            return string.Empty;
+            plainText = string.Empty;
+            return false;
+        }
+        finally
+        {
+            if (decrypted is not null)
+            {
+                CryptographicOperations.ZeroMemory(decrypted);
+            }
         }
     }
+
+    public static string Decrypt(string? storedValue)
+        => TryDecrypt(storedValue, out var plainText) ? plainText : string.Empty;
 
     public static string Mask(string? plainText)
     {

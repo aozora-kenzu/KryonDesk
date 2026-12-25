@@ -13,9 +13,9 @@
     <AssemblyName>KryonDesk</AssemblyName>
     <RootNamespace>KryonDesk.App</RootNamespace>
     <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
-    <Version>2.1.0</Version>
-    <AssemblyVersion>2.1.0.0</AssemblyVersion>
-    <FileVersion>2.1.0.0</FileVersion>
+    <Version>2.1.1</Version>
+    <AssemblyVersion>2.1.1.0</AssemblyVersion>
+    <FileVersion>2.1.1.0</FileVersion>
     <Authors>Aozora Kenzu</Authors>
     <Company>AKZ Team</Company>
     <Product>KryonDesk</Product>
@@ -34,7 +34,6 @@
     <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.1" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
-    <PackageReference Include="CommunityToolkit.WinUI.Notifications" Version="7.1.2" />
     <PackageReference Include="System.Drawing.Common" Version="10.0.0" />
     <PackageReference Include="TextMateSharp" Version="3.0.2" />
     <PackageReference Include="TextMateSharp.Grammars" Version="3.0.2" />

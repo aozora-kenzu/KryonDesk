@@ -36,6 +36,7 @@ public static class WorkspaceDiffTracker
     {
         public required string WorkspaceRoot { get; init; }
         public bool IsGitRepo { get; init; }
+        public bool HasGitHead { get; init; }
         public Dictionary<string, FileStamp> Files { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, string> CachedBeforeContents { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
@@ -49,21 +50,39 @@ public static class WorkspaceDiffTracker
 
         var fullRoot = Path.GetFullPath(workspaceRoot);
         var isGit = GitService.IsGitRepository(fullRoot);
+        var hasGitHead = false;
+        string? gitTopLevel = null;
+
+        if (isGit)
+        {
+            var (headCode, _, _) = await GitService.RunGitArgsAsync(fullRoot, ["rev-parse", "--verify", "HEAD"], ct, TimeSpan.FromSeconds(5));
+            hasGitHead = headCode == 0;
+            var (topCode, topOut, _) = await GitService.RunGitArgsAsync(fullRoot, ["rev-parse", "--show-toplevel"], ct, TimeSpan.FromSeconds(5));
+            var topTrimmed = topOut.TrimEnd('\r', '\n');
+            if (topCode == 0 && !string.IsNullOrEmpty(topTrimmed))
+            {
+                try { gitTopLevel = Path.GetFullPath(topTrimmed); }
+                catch { gitTopLevel = null; }
+            }
+        }
+
         var snapshot = new WorkspaceSnapshot
         {
             WorkspaceRoot = fullRoot,
-            IsGitRepo = isGit
+            IsGitRepo = isGit,
+            HasGitHead = hasGitHead
         };
 
         var walked = WalkWorkspaceFiles(fullRoot, MaxWalkFiles);
         long totalCached = 0;
+        var shouldCacheAllSmallFiles = !isGit || !hasGitHead;
 
         foreach (var (relPath, fullPath, stamp) in walked)
         {
             ct.ThrowIfCancellationRequested();
             snapshot.Files[relPath] = stamp;
 
-            if (!isGit && stamp.Length <= MaxNonGitFileCacheBytes && totalCached + stamp.Length <= MaxNonGitTotalCacheBytes)
+            if (shouldCacheAllSmallFiles && stamp.Length <= MaxNonGitFileCacheBytes && totalCached + stamp.Length <= MaxNonGitTotalCacheBytes)
             {
                 if (TryReadTextFile(fullPath, MaxNonGitFileCacheBytes, out var content))
                 {
@@ -73,37 +92,86 @@ public static class WorkspaceDiffTracker
             }
         }
 
-        if (isGit)
+        if (isGit && hasGitHead)
         {
-            // Simpan isi sebelum turn untuk file yang sudah dirty/untracked agar diff tetap turn-scoped
-            var (exitCode, stdout, _) = await GitService.RunGitAsync(fullRoot, "status --porcelain -uall", ct, TimeSpan.FromSeconds(10));
-            if (exitCode == 0 && !string.IsNullOrWhiteSpace(stdout))
+            // Simpan isi sebelum turn untuk file dirty, untracked, dan gitignored (mis. .env) agar /rewind tidak kehilangan konten awal
+            var (exitCode, stdout, _) = await GitService.RunGitArgsAsync(
+                fullRoot,
+                ["-c", "core.quotepath=false", "status", "--porcelain=v1", "-z", "-uall", "--ignored=matching", "--", "."],
+                ct,
+                TimeSpan.FromSeconds(10));
+            if (exitCode == 0 && !string.IsNullOrEmpty(stdout))
             {
-                foreach (var line in stdout.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+                var baseDir = gitTopLevel ?? fullRoot;
+                var normalizedRootPrefix = Path.TrimEndingDirectorySeparator(fullRoot) + Path.DirectorySeparatorChar;
+                foreach (var rawPath in ParsePorcelainZPaths(stdout))
                 {
-                    if (line.Length < 4) continue;
-                    var rawPath = line[3..].Trim();
-                    var arrowIdx = rawPath.IndexOf(" -> ", StringComparison.Ordinal);
-                    if (arrowIdx >= 0)
-                    {
-                        rawPath = rawPath[(arrowIdx + 4)..].Trim();
-                    }
-                    rawPath = rawPath.Trim('"').Replace('\\', '/');
-                    if (string.IsNullOrWhiteSpace(rawPath) || snapshot.CachedBeforeContents.ContainsKey(rawPath))
+                    if (rawPath.Length == 0 || rawPath.EndsWith('/'))
                     {
                         continue;
                     }
 
-                    var fullPath = Path.Combine(fullRoot, rawPath.Replace('/', Path.DirectorySeparatorChar));
+                    string fullPath;
+                    try
+                    {
+                        fullPath = Path.GetFullPath(Path.Combine(baseDir, rawPath.Replace('/', Path.DirectorySeparatorChar)));
+                    }
+                    catch
+                    {
+                        continue;
+                    }
+
+                    if (!fullPath.StartsWith(normalizedRootPrefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    var relPath = Path.GetRelativePath(fullRoot, fullPath).Replace('\\', '/');
+                    if (relPath.Length == 0 || snapshot.CachedBeforeContents.ContainsKey(relPath))
+                    {
+                        continue;
+                    }
+
                     if (File.Exists(fullPath) && TryReadTextFile(fullPath, MaxGitDirtyCacheBytes, out var dirtyContent))
                     {
-                        snapshot.CachedBeforeContents[rawPath] = dirtyContent;
+                        snapshot.CachedBeforeContents[relPath] = dirtyContent;
                     }
                 }
             }
         }
 
         return snapshot;
+    }
+
+    // Parser berbasis delimiter NUL untuk output `git -c core.quotepath=false status --porcelain=v1 -z` tanpa memotong spasi nama file
+    internal static IEnumerable<string> ParsePorcelainZPaths(string porcelainOutput)
+    {
+        if (string.IsNullOrEmpty(porcelainOutput))
+        {
+            yield break;
+        }
+
+        var entries = porcelainOutput.Split('\0');
+        for (var i = 0; i < entries.Length; i++)
+        {
+            var entry = entries[i];
+            if (entry.Length < 4 || entry[2] != ' ') continue;
+
+            var x = entry[0];
+            var y = entry[1];
+            var rawPath = entry[3..];
+
+            // Pada format -z, rename/copy (R/C) menempatkan path baru di entry ini dan path lama di entry NUL berikutnya
+            if (x is 'R' or 'C' || y is 'R' or 'C')
+            {
+                i++;
+            }
+
+            if (rawPath.Length > 0)
+            {
+                yield return rawPath;
+            }
+        }
     }
 
     public static async Task<List<FileDiffRecord>> ComputeDiffsAsync(WorkspaceSnapshot snapshot, CancellationToken ct = default)
@@ -182,21 +250,24 @@ public static class WorkspaceDiffTracker
                 {
                     before = cached;
                 }
-                else if (snapshot.IsGitRepo)
+                else if (snapshot.IsGitRepo && snapshot.HasGitHead)
                 {
-                    var (code, gitBefore, _) = await GitService.RunGitAsync(
+                    // Gunakan HEAD:./<relPath> via ArgumentList agar akurat di subdirektori repo Git & tahan karakter khusus
+                    var (code, gitBefore, _) = await GitService.RunGitArgsAsync(
                         snapshot.WorkspaceRoot,
-                        $"show \"HEAD:{item.RelPath}\"",
+                        ["show", $"HEAD:./{item.RelPath}"],
                         ct,
                         TimeSpan.FromSeconds(10));
-                    if (code == 0)
+                    if (code != 0)
                     {
-                        before = gitBefore;
+                        // Jangan pernah menyimpan BeforeContent="" untuk file yang sebelumnya ada (mencegah /rewind menimpa file jadi 0 byte)
+                        continue;
                     }
+                    before = gitBefore;
                 }
                 else
                 {
-                    // File non-Git yang terlalu besar untuk di-cache dilewati agar tidak menghasilkan diff palsu
+                    // File yang terlalu besar untuk di-cache atau repo tanpa HEAD dilewati agar tidak menghasilkan diff palsu
                     continue;
                 }
             }
@@ -227,20 +298,24 @@ public static class WorkspaceDiffTracker
         }
 
         var existing = target[existingIdx];
-        if (!string.IsNullOrEmpty(existing.BeforeContent) || existing.IsNewFile)
+        // Jaga catatan file biner agar tidak tertimpa diff teks kosong saat digabung ulang
+        if (string.Equals(existing.UnifiedDiff, "--- binary file changed ---", StringComparison.Ordinal) ||
+            string.Equals(incoming.UnifiedDiff, "--- binary file changed ---", StringComparison.Ordinal))
         {
-            var merged = UnifiedDiffBuilder.Build(
-                normalized,
-                string.IsNullOrWhiteSpace(incoming.FullPath) ? existing.FullPath : incoming.FullPath,
-                existing.BeforeContent,
-                incoming.AfterContent,
-                existing.IsNewFile);
-            target[existingIdx] = merged;
-            return merged;
+            incoming.IsNewFile = existing.IsNewFile;
+            target[existingIdx] = incoming;
+            return incoming;
         }
 
-        target[existingIdx] = incoming;
-        return incoming;
+        // Selalu pertahankan BeforeContent asli dari catatan pertama (termasuk "" untuk file lama berukuran 0 byte)
+        var merged = UnifiedDiffBuilder.Build(
+            normalized,
+            string.IsNullOrWhiteSpace(incoming.FullPath) ? existing.FullPath : incoming.FullPath,
+            existing.BeforeContent,
+            incoming.AfterContent,
+            existing.IsNewFile);
+        target[existingIdx] = merged;
+        return merged;
     }
 
     private static List<(string RelPath, string FullPath, FileStamp Stamp)> WalkWorkspaceFiles(string root, int maxFiles)
@@ -259,10 +334,25 @@ public static class WorkspaceDiffTracker
             foreach (var sub in subDirs)
             {
                 var name = Path.GetFileName(sub);
-                if (!IgnoredDirectories.Contains(name))
+                if (IgnoredDirectories.Contains(name))
                 {
-                    stack.Push(sub);
+                    continue;
                 }
+
+                // Lewati symlink/junction direktori agar tidak terjadi loop siklik atau keluar dari workspace
+                try
+                {
+                    if ((File.GetAttributes(sub) & FileAttributes.ReparsePoint) != 0)
+                    {
+                        continue;
+                    }
+                }
+                catch
+                {
+                    continue;
+                }
+
+                stack.Push(sub);
             }
 
             IEnumerable<string> files;
@@ -275,6 +365,12 @@ public static class WorkspaceDiffTracker
                 try
                 {
                     var fi = new FileInfo(file);
+                    // Lewati file symlink/reparse point untuk menghindari escape workspace
+                    if ((fi.Attributes & FileAttributes.ReparsePoint) != 0)
+                    {
+                        continue;
+                    }
+
                     var rel = Path.GetRelativePath(root, file).Replace('\\', '/');
                     list.Add((rel, file, new FileStamp(fi.Length, fi.LastWriteTimeUtc.Ticks)));
                 }

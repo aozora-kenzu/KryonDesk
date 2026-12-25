@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
@@ -5,6 +6,8 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
+using KryonDesk.App.Services;
 using KryonDesk.App.ViewModels;
 using KryonDesk.Core.Models;
 using KryonDesk.Core.SystemServices;
@@ -20,6 +23,12 @@ public sealed partial class MainWindow : Window
     private double _rightResizeStartX;
     private double _rightResizeStartWidth;
     private long _lastIdleEscapeTickMs;
+    private MainWindowViewModel? _subscribedVm;
+    private double _lastNormalX;
+    private double _lastNormalY;
+    private double _lastNormalWidth = 1360;
+    private double _lastNormalHeight = 840;
+    private bool _hasNormalBounds;
 
     public MainWindow()
     {
@@ -27,37 +36,149 @@ public sealed partial class MainWindow : Window
         Opened += OnWindowOpened;
         Closing += OnWindowClosing;
         KeyDown += OnGlobalKeyDown;
+        PositionChanged += OnWindowPositionChanged;
+        PropertyChanged += OnWindowPropertyChanged;
+        DataContextChanged += OnWindowDataContextChanged;
     }
 
     private MainWindowViewModel? Vm => DataContext as MainWindowViewModel;
 
+    private void OnWindowDataContextChanged(object? sender, EventArgs e)
+    {
+        AttachVmSubscription();
+    }
+
+    private void AttachVmSubscription()
+    {
+        if (ReferenceEquals(_subscribedVm, Vm)) return;
+        DetachVmSubscription();
+        _subscribedVm = Vm;
+        if (_subscribedVm is not null)
+        {
+            _subscribedVm.PropertyChanged += OnVmPropertyChanged;
+            AppAnimationPolicy.ForceSmoothAnimations = _subscribedVm.ForceSmoothAnimations;
+        }
+    }
+
+    private void DetachVmSubscription()
+    {
+        if (_subscribedVm is not null)
+        {
+            _subscribedVm.PropertyChanged -= OnVmPropertyChanged;
+            _subscribedVm = null;
+        }
+    }
+
+    private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        var vm = _subscribedVm;
+        if (vm is null) return;
+
+        if (args.PropertyName == nameof(MainWindowViewModel.IsRenameModalOpen) && vm.IsRenameModalOpen)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                RenameTitleBox.Focus();
+                RenameTitleBox.SelectAll();
+            });
+        }
+        else if (args.PropertyName == nameof(MainWindowViewModel.IsSearchOpen) && vm.IsSearchOpen)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                QuickSearchBox.Focus();
+                if (!string.IsNullOrEmpty(QuickSearchBox.Text))
+                {
+                    QuickSearchBox.SelectAll();
+                }
+            });
+        }
+        else if (args.PropertyName == nameof(MainWindowViewModel.ForceSmoothAnimations))
+        {
+            AppAnimationPolicy.ForceSmoothAnimations = vm.ForceSmoothAnimations;
+        }
+    }
+
+    private double GetCurrentScaling()
+    {
+        var screen = Screens.ScreenFromPoint(Position) ?? Screens.Primary ?? Screens.All.FirstOrDefault();
+        return screen is { Scaling: > 0 } ? screen.Scaling : (RenderScaling > 0 ? RenderScaling : 1.0);
+    }
+
+    private void CaptureNormalBounds()
+    {
+        if (WindowState != Avalonia.Controls.WindowState.Normal) return;
+        // Hindari koordinat sentinel Windows saat proses minimize (-32000, -32000)
+        if (Position.X <= -10000 || Position.Y <= -10000) return;
+
+        var scaling = GetCurrentScaling();
+        var w = Width > 0 && !double.IsNaN(Width) ? Width : Bounds.Width;
+        var h = Height > 0 && !double.IsNaN(Height) ? Height : Bounds.Height;
+        if (w < 100 || h < 100) return;
+
+        _lastNormalX = Position.X / scaling;
+        _lastNormalY = Position.Y / scaling;
+        _lastNormalWidth = w;
+        _lastNormalHeight = h;
+        _hasNormalBounds = true;
+    }
+
+    private void OnWindowPositionChanged(object? sender, PixelPointEventArgs e)
+    {
+        CaptureNormalBounds();
+    }
+
+    private void OnWindowPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs change)
+    {
+        if (change.Property == ClientSizeProperty || change.Property == BoundsProperty)
+        {
+            CaptureNormalBounds();
+        }
+    }
+
     private void OnWindowOpened(object? sender, EventArgs e)
     {
         if (Vm is null) return;
-        Vm.PropertyChanged += (_, args) =>
-        {
-            if (args.PropertyName == nameof(MainWindowViewModel.IsRenameModalOpen) && Vm.IsRenameModalOpen)
-            {
-                Dispatcher.UIThread.Post(() =>
-                {
-                    RenameTitleBox.Focus();
-                    RenameTitleBox.SelectAll();
-                });
-            }
-        };
+        AttachVmSubscription();
         var saved = Vm.WindowStateService.Load();
 
         var screens = Screens.All;
         if (screens.Count > 0)
         {
-            var minX = screens.Min(s => (double)s.WorkingArea.X);
-            var minY = screens.Min(s => (double)s.WorkingArea.Y);
-            var maxX = screens.Max(s => (double)(s.WorkingArea.X + s.WorkingArea.Width));
-            var maxY = screens.Max(s => (double)(s.WorkingArea.Y + s.WorkingArea.Height));
+            // Konversi WorkingArea dari physical pixels ke DIPs memakai screen.Scaling
+            var dipBounds = screens.Select(s =>
+            {
+                var scale = s.Scaling > 0 ? s.Scaling : 1.0;
+                var left = s.WorkingArea.X / scale;
+                var top = s.WorkingArea.Y / scale;
+                return (Screen: s, Scale: scale, Left: left, Top: top, Right: left + s.WorkingArea.Width / scale, Bottom: top + s.WorkingArea.Height / scale);
+            }).ToList();
+
+            var minX = dipBounds.Min(b => b.Left);
+            var minY = dipBounds.Min(b => b.Top);
+            var maxX = dipBounds.Max(b => b.Right);
+            var maxY = dipBounds.Max(b => b.Bottom);
             var clamped = WindowStateService.ClampToVirtualBounds(saved, minX, minY, maxX, maxY);
+
+            var target = dipBounds.FirstOrDefault(b =>
+                clamped.X >= b.Left && clamped.X < b.Right &&
+                clamped.Y >= b.Top && clamped.Y < b.Bottom);
+            var restoreScale = target.Screen is not null
+                ? target.Scale
+                : (Screens.Primary is { Scaling: > 0 } primary ? primary.Scaling : 1.0);
+
             Width = clamped.Width;
             Height = clamped.Height;
-            Position = new PixelPoint((int)clamped.X, (int)clamped.Y);
+            Position = new PixelPoint(
+                (int)Math.Round(clamped.X * restoreScale),
+                (int)Math.Round(clamped.Y * restoreScale));
+
+            _lastNormalX = clamped.X;
+            _lastNormalY = clamped.Y;
+            _lastNormalWidth = clamped.Width;
+            _lastNormalHeight = clamped.Height;
+            _hasNormalBounds = true;
+
             if (clamped.IsMaximized)
             {
                 WindowState = Avalonia.Controls.WindowState.Maximized;
@@ -68,23 +189,51 @@ public sealed partial class MainWindow : Window
     private void OnWindowClosing(object? sender, WindowClosingEventArgs e)
     {
         if (Vm is null) return;
+        if (WindowState == Avalonia.Controls.WindowState.Normal)
+        {
+            CaptureNormalBounds();
+        }
+
         var isMax = WindowState == Avalonia.Controls.WindowState.Maximized;
+        var scaling = GetCurrentScaling();
         var state = new KryonDesk.Core.Models.WindowState
         {
-            X = Position.X,
-            Y = Position.Y,
-            Width = isMax ? 1360 : Width,
-            Height = isMax ? 840 : Height,
+            X = _hasNormalBounds ? _lastNormalX : Position.X / scaling,
+            Y = _hasNormalBounds ? _lastNormalY : Position.Y / scaling,
+            Width = _hasNormalBounds ? _lastNormalWidth : 1360,
+            Height = _hasNormalBounds ? _lastNormalHeight : 840,
             IsMaximized = isMax
         };
         Vm.WindowStateService.Save(state);
     }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        DetachVmSubscription();
+        Opened -= OnWindowOpened;
+        Closing -= OnWindowClosing;
+        KeyDown -= OnGlobalKeyDown;
+        PositionChanged -= OnWindowPositionChanged;
+        PropertyChanged -= OnWindowPropertyChanged;
+        DataContextChanged -= OnWindowDataContextChanged;
+        base.OnClosed(e);
+    }
+
+    private static bool IsBlockingModalOpen(MainWindowViewModel vm)
+        => vm.IsSettingsOpen || vm.IsAboutOpen || vm.IsConfirmOpen ||
+           vm.IsRenameModalOpen || vm.IsRewindModalOpen || vm.IsImagePreviewOpen;
 
     private void OnGlobalKeyDown(object? sender, KeyEventArgs e)
     {
         if (Vm is null) return;
         if (e.KeyModifiers.HasFlag(KeyModifiers.Control))
         {
+            // Abaikan shortcut navigasi global saat modal lain sedang aktif
+            if (IsBlockingModalOpen(Vm))
+            {
+                return;
+            }
+
             if (e.Key == Key.K)
             {
                 e.Handled = true;
@@ -183,9 +332,21 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private static bool IsInteractiveTitleBarSource(object? source)
+    {
+        if (source is not Visual visual) return false;
+        return visual is Button or TextBox or ComboBox ||
+               visual.FindAncestorOfType<Button>() is not null ||
+               visual.FindAncestorOfType<TextBox>() is not null ||
+               visual.FindAncestorOfType<ComboBox>() is not null;
+    }
+
     private void OnTitleBarPointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed && e.Source is Border or TextBlock or DockPanel)
+        if (e.ClickCount == 1 &&
+            e.GetCurrentPoint(this).Properties.IsLeftButtonPressed &&
+            !IsInteractiveTitleBarSource(e.Source) &&
+            e.Source is Border or TextBlock or DockPanel)
         {
             BeginMoveDrag(e);
         }
@@ -193,7 +354,8 @@ public sealed partial class MainWindow : Window
 
     private void OnTitleBarDoubleTapped(object? sender, TappedEventArgs e)
     {
-        if (e.Source is Border or TextBlock or DockPanel)
+        if (!IsInteractiveTitleBarSource(e.Source) &&
+            e.Source is Border or TextBlock or DockPanel)
         {
             ToggleMaximize();
         }
@@ -218,35 +380,106 @@ public sealed partial class MainWindow : Window
 
     private async void OnAddProjectClick(object? sender, RoutedEventArgs e)
     {
-        if (Vm is null) return;
-        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        try
         {
-            Title = "Add Project Folder",
-            AllowMultiple = false
-        });
+            if (Vm is null) return;
+            var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+            {
+                Title = "Add Project Folder",
+                AllowMultiple = false
+            });
 
-        var path = folders.FirstOrDefault()?.TryGetLocalPath();
-        if (!string.IsNullOrWhiteSpace(path))
+            var path = folders.FirstOrDefault()?.TryGetLocalPath();
+            if (!string.IsNullOrWhiteSpace(path))
+            {
+                Vm.AddProjectFolder(path);
+            }
+        }
+        catch (OperationCanceledException)
         {
-            Vm.AddProjectFolder(path);
+            // Dibatalkan oleh pengguna
+        }
+        catch (Exception ex)
+        {
+            ReportUiError("add project folder", ex);
+        }
+    }
+
+    private async void OnBrowseNotificationSoundClick(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (Vm is null) return;
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Select Notification WAV Sound",
+                AllowMultiple = false,
+                FileTypeFilter =
+                [
+                    new FilePickerFileType("WAV Audio") { Patterns = ["*.wav"] }
+                ]
+            });
+
+            var path = files.FirstOrDefault()?.TryGetLocalPath();
+            if (!string.IsNullOrWhiteSpace(path))
+            {
+                Vm.ImportCustomNotificationSound(path);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Dibatalkan oleh pengguna
+        }
+        catch (Exception ex)
+        {
+            ReportUiError("select notification sound", ex);
         }
     }
 
     private async void OnExportMarkdownClick(object? sender, RoutedEventArgs e)
     {
-        if (Vm is null) return;
-        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        try
         {
-            Title = "Export Conversation",
-            SuggestedFileName = "conversation.md",
-            DefaultExtension = "md"
-        });
-        if (file is null) return;
+            if (Vm is null) return;
+            var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "Export Conversation",
+                SuggestedFileName = "conversation.md",
+                DefaultExtension = "md"
+            });
+            if (file is null) return;
 
-        await using var stream = await file.OpenWriteAsync();
-        await using var writer = new StreamWriter(stream);
-        await writer.WriteAsync(Vm.ExportConversationMarkdown());
-        Vm.ShowToast("Conversation exported to Markdown.", "success");
+            await using var stream = await file.OpenWriteAsync();
+            await using var writer = new StreamWriter(stream);
+            await writer.WriteAsync(Vm.ExportConversationMarkdown());
+            Vm.ShowToast("Conversation exported to Markdown.", "success");
+        }
+        catch (OperationCanceledException)
+        {
+            // Dibatalkan oleh pengguna
+        }
+        catch (Exception ex)
+        {
+            ReportUiError("export conversation to Markdown", ex);
+        }
+    }
+
+    private void ReportUiError(string action, Exception ex)
+    {
+        var safeMsg = Program.RedactText(ex.Message);
+        Trace.TraceError($"[MainWindow] Failed to {action}: {safeMsg}");
+        try
+        {
+            if (Dispatcher.UIThread.CheckAccess())
+            {
+                Vm?.ShowToast($"Failed to {action}: {safeMsg}", "error");
+            }
+            else
+            {
+                Dispatcher.UIThread.Post(() => Vm?.ShowToast($"Failed to {action}: {safeMsg}", "error"));
+            }
+        }
+        catch { }
     }
 
     private void OnOpenGitHubClick(object? sender, RoutedEventArgs e)
@@ -282,6 +515,11 @@ public sealed partial class MainWindow : Window
         e.Handled = true;
     }
 
+    private void OnSidebarResizeCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        _isResizingSidebar = false;
+    }
+
     private void OnSidebarResizeDoubleTapped(object? sender, TappedEventArgs e)
     {
         if (Vm is null) return;
@@ -305,7 +543,7 @@ public sealed partial class MainWindow : Window
         if (!_isResizingRightPanel || Vm is null) return;
         // Arah drag kanan berlawanan dengan sidebar kiri (drag ke kiri = perlebar)
         var delta = e.GetPosition(this).X - _rightResizeStartX;
-        var maxAllowed = Math.Min(780, Math.Max(340, Bounds.Width - 420));
+        var maxAllowed = Math.Min(1100, Math.Max(340, Bounds.Width - 380));
         Vm.RightPanelWidth = Math.Clamp(Math.Round(_rightResizeStartWidth - delta), 300, maxAllowed);
         e.Handled = true;
     }
@@ -317,6 +555,11 @@ public sealed partial class MainWindow : Window
         e.Pointer.Capture(null);
         Vm.SaveRightPanelWidth(Vm.RightPanelWidth);
         e.Handled = true;
+    }
+
+    private void OnRightPanelResizeCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        _isResizingRightPanel = false;
     }
 
     private void OnRightPanelResizeDoubleTapped(object? sender, TappedEventArgs e)

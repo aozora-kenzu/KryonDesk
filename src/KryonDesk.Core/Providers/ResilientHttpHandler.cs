@@ -8,6 +8,9 @@ namespace KryonDesk.Core.Providers;
 // DelegatingHandler berbasis Polly v8 dengan auto-retry exponential backoff + jitter & dukungan header Retry-After
 public sealed class ResilientHttpHandler : DelegatingHandler
 {
+    // Opsi per-request untuk menonaktifkan auto-retry (mis. pemanggilan MCP tools/call yang non-idempoten)
+    public static readonly HttpRequestOptionsKey<bool> AllowRetryKey = new("KryonDesk.AllowRetry");
+
     private readonly ResiliencePipeline<HttpResponseMessage> _pipeline;
     private readonly AppLogService? _log;
     private readonly TimeSpan _maxRetryAfter = TimeSpan.FromSeconds(15);
@@ -91,6 +94,12 @@ public sealed class ResilientHttpHandler : DelegatingHandler
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
+        // Patuhi opt-out retry eksplisit untuk operasi non-idempoten
+        if (request.Options.TryGetValue(AllowRetryKey, out var allowRetry) && !allowRetry)
+        {
+            return await base.SendAsync(request, cancellationToken);
+        }
+
         byte[]? bufferedContent = null;
         if (request.Content is not null)
         {
@@ -115,6 +124,12 @@ public sealed class ResilientHttpHandler : DelegatingHandler
         foreach (var header in original.Headers)
         {
             clone.Headers.TryAddWithoutValidation(header.Key, header.Value);
+        }
+
+        // Salin seluruh HttpRequestOptions agar opsi kustom tetap terbawa di setiap retry
+        foreach (var option in (IDictionary<string, object?>)original.Options)
+        {
+            ((IDictionary<string, object?>)clone.Options)[option.Key] = option.Value;
         }
 
         if (original.Content is not null && bufferedContent is not null)

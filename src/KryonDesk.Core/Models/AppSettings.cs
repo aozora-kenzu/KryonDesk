@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace KryonDesk.Core.Models;
 
 public sealed record AppFontDefinition(
@@ -45,9 +47,11 @@ public sealed class AppSettings
 {
     public string DisplayName { get; set; } = "AKZ";
     public string FontFamily { get; set; } = AppFontCatalog.DefaultFamilyName;
+    public IconColorMode IconColorMode { get; set; } = IconColorMode.Default;
     public string? DefaultProviderId { get; set; }
     public string? DefaultModelId { get; set; }
     public ThinkingEffort DefaultThinkingEffort { get; set; } = ThinkingEffort.Medium;
+    [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
     public Dictionary<string, ThinkingEffort> ModelEfforts { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public WorkspaceMode DefaultWorkspaceMode { get; set; } = WorkspaceMode.Agent;
     public PermissionMode DefaultPermissionMode { get; set; } = PermissionMode.RequestReview;
@@ -65,6 +69,9 @@ public sealed class AppSettings
     public bool EnableDesktopNotifications { get; set; } = true;
     public bool EnableNotificationSound { get; set; } = true;
     public bool NotifyOnlyWhenUnfocused { get; set; }
+    public string NotificationSoundId { get; set; } = NotificationSoundCatalog.DefaultSoundId;
+    public int NotificationVolume { get; set; } = 80;
+    public string CustomNotificationSoundFileName { get; set; } = string.Empty;
 
     // Konfigurasi runtime global Antigravity CLI (agy.exe dipakai bersama oleh seluruh profil akun)
     public string AgyExecutablePath { get; set; } = string.Empty;

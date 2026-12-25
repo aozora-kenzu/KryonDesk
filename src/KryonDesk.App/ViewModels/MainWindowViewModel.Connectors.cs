@@ -12,6 +12,8 @@ public sealed partial class MainWindowViewModel
 {
     private readonly ConnectorManagerService? _connectorManager;
     private List<ConnectorConfig> _connectors = [];
+    private CancellationTokenSource? _connectorOAuthCts;
+    private int _connectorLifecycleVersion;
 
     [ObservableProperty] private string _pluginsTab = "Marketplace"; // Marketplace | Installed
     [ObservableProperty] private string _pluginsSearchQuery = string.Empty;
@@ -298,6 +300,61 @@ public sealed partial class MainWindowViewModel
         }
     }
 
+    private void CancelActiveConnectorOperation()
+    {
+        var cts = Interlocked.Exchange(ref _connectorOAuthCts, null);
+        if (cts is not null)
+        {
+            try { cts.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
+        IsConnectorBusy = false;
+    }
+
+    private bool IsConnectorStillInstalled(ConnectorConfig cfg)
+        => cfg.IsInstalled && _connectors.Any(c => ReferenceEquals(c, cfg));
+
+    private static ConnectorConfig CloneConnectorForAsyncOp(ConnectorConfig source) => new()
+    {
+        Id = source.Id,
+        Kind = source.Kind,
+        Name = source.Name,
+        Handle = source.Handle,
+        Description = source.Description,
+        MarketplaceGroup = source.MarketplaceGroup,
+        IconName = source.IconName,
+        AuthKind = source.AuthKind,
+        IsInstalled = source.IsInstalled,
+        Enabled = source.Enabled,
+        IsConnected = source.IsConnected,
+        ConnectedAccountLabel = source.ConnectedAccountLabel,
+        LastStatus = source.LastStatus,
+        EncryptedSecrets = new Dictionary<string, string>(source.EncryptedSecrets, StringComparer.OrdinalIgnoreCase),
+        Settings = new Dictionary<string, string>(source.Settings, StringComparer.OrdinalIgnoreCase),
+        ReadGroupDefault = source.ReadGroupDefault,
+        WriteDeleteGroupDefault = source.WriteDeleteGroupDefault,
+        ActionOverrides = new Dictionary<string, ConnectorActionPermission>(source.ActionOverrides, StringComparer.OrdinalIgnoreCase)
+    };
+
+    private static void ApplyConnectorAsyncResult(ConnectorConfig target, ConnectorConfig workingCopy)
+    {
+        target.EncryptedSecrets.Clear();
+        foreach (var kv in workingCopy.EncryptedSecrets)
+        {
+            target.EncryptedSecrets[kv.Key] = kv.Value;
+        }
+
+        target.Settings.Clear();
+        foreach (var kv in workingCopy.Settings)
+        {
+            target.Settings[kv.Key] = kv.Value;
+        }
+
+        target.IsConnected = workingCopy.IsConnected;
+        target.ConnectedAccountLabel = workingCopy.ConnectedAccountLabel;
+        target.LastStatus = workingCopy.LastStatus;
+    }
+
     [RelayCommand]
     private async Task SaveAndTestConnectorAsync()
     {
@@ -307,51 +364,89 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
+        var cfg = detail.BuiltInConfig;
+        cfg.IsInstalled = true;
+        var lifecycleVersion = Volatile.Read(ref _connectorLifecycleVersion);
+
+        // Gunakan salinan kerja agar Uninstall/Disconnect saat await tidak tertimpa kembali oleh hasil async terlambat
+        var workingCopy = CloneConnectorForAsyncOp(cfg);
+        var hasNewApiToken = false;
+        var hasNewOAuthSecret = false;
+        var hasNewManualToken = false;
+
+        if (detail.IsApiTokenAuth)
+        {
+            if (!string.IsNullOrWhiteSpace(detail.ApiTokenInput))
+            {
+                workingCopy.EncryptedSecrets["token"] = DpapiSecretStore.Encrypt(detail.ApiTokenInput.Trim());
+                hasNewApiToken = true;
+            }
+            if (detail.IsCloudflare)
+            {
+                workingCopy.Settings["account_id"] = detail.AccountIdInput.Trim();
+            }
+        }
+        else if (detail.IsOAuthAuth)
+        {
+            if (!string.IsNullOrWhiteSpace(detail.OAuthClientIdInput))
+            {
+                workingCopy.Settings["client_id"] = detail.OAuthClientIdInput.Trim();
+            }
+            if (!string.IsNullOrWhiteSpace(detail.OAuthClientSecretInput))
+            {
+                workingCopy.EncryptedSecrets["client_secret"] = DpapiSecretStore.Encrypt(detail.OAuthClientSecretInput.Trim());
+                hasNewOAuthSecret = true;
+            }
+            if (!string.IsNullOrWhiteSpace(detail.ManualAccessTokenInput))
+            {
+                workingCopy.EncryptedSecrets["access_token"] = DpapiSecretStore.Encrypt(detail.ManualAccessTokenInput.Trim());
+                workingCopy.Settings.Remove("token_expires_utc");
+                hasNewManualToken = true;
+            }
+        }
+
+        using var opCts = new CancellationTokenSource();
+        _connectorOAuthCts = opCts;
         IsConnectorBusy = true;
         try
         {
-            var cfg = detail.BuiltInConfig;
-            cfg.IsInstalled = true;
+            var test = await _connectorManager.TestConnectionAsync(workingCopy, opCts.Token);
 
-            if (detail.IsApiTokenAuth)
+            // Pastikan connector masih terpasang dan belum di-uninstall/disconnect selama pengujian berlangsung
+            if (opCts.IsCancellationRequested ||
+                Volatile.Read(ref _connectorLifecycleVersion) != lifecycleVersion ||
+                !IsConnectorStillInstalled(cfg))
             {
-                if (!string.IsNullOrWhiteSpace(detail.ApiTokenInput))
-                {
-                    cfg.EncryptedSecrets["token"] = DpapiSecretStore.Encrypt(detail.ApiTokenInput.Trim());
-                    detail.ApiTokenInput = string.Empty;
-                }
-                if (detail.IsCloudflare)
-                {
-                    cfg.Settings["account_id"] = detail.AccountIdInput.Trim();
-                }
+                return;
             }
-            else if (detail.IsOAuthAuth)
+
+            ApplyConnectorAsyncResult(cfg, workingCopy);
+            if (hasNewApiToken) detail.ApiTokenInput = string.Empty;
+            if (hasNewOAuthSecret) detail.OAuthClientSecretInput = string.Empty;
+            if (hasNewManualToken) detail.ManualAccessTokenInput = string.Empty;
+            if (detail.IsOAuthAuth)
             {
-                if (!string.IsNullOrWhiteSpace(detail.OAuthClientIdInput))
-                {
-                    cfg.Settings["client_id"] = detail.OAuthClientIdInput.Trim();
-                }
-                if (!string.IsNullOrWhiteSpace(detail.OAuthClientSecretInput))
-                {
-                    cfg.EncryptedSecrets["client_secret"] = DpapiSecretStore.Encrypt(detail.OAuthClientSecretInput.Trim());
-                    detail.OAuthClientSecretInput = string.Empty;
-                }
-                if (!string.IsNullOrWhiteSpace(detail.ManualAccessTokenInput))
-                {
-                    cfg.EncryptedSecrets["access_token"] = DpapiSecretStore.Encrypt(detail.ManualAccessTokenInput.Trim());
-                    cfg.Settings.Remove("token_expires_utc");
-                    detail.ManualAccessTokenInput = string.Empty;
-                }
                 ConnectorManagerService.SyncSharedGoogleOAuthCredentials(_connectors, cfg);
             }
 
-            var test = await _connectorManager.TestConnectionAsync(cfg);
             PersistConnectors();
             ShowToast($"{cfg.Name}: {test.Message}", test.Success ? "success" : "error");
         }
+        catch (OperationCanceledException)
+        {
+            // Pengujian dibatalkan karena connector dihapus atau diputus
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Connectors", $"Failed to save/test connector '{cfg.Name}'", ex);
+            ShowToast($"{cfg.Name}: {ex.Message}", "error");
+        }
         finally
         {
-            IsConnectorBusy = false;
+            if (ReferenceEquals(Interlocked.CompareExchange(ref _connectorOAuthCts, null, opCts), opCts))
+            {
+                IsConnectorBusy = false;
+            }
         }
     }
 
@@ -371,25 +466,53 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
+        var cfg = detail.BuiltInConfig;
         var clientSecret = detail.ShowClientSecretField
             ? (!string.IsNullOrWhiteSpace(detail.OAuthClientSecretInput)
                 ? detail.OAuthClientSecretInput.Trim()
-                : OAuthPkceHelper.GetDecryptedSecret(detail.BuiltInConfig, "client_secret"))
+                : OAuthPkceHelper.GetDecryptedSecret(cfg, "client_secret"))
             : null;
 
+        var lifecycleVersion = Volatile.Read(ref _connectorLifecycleVersion);
+        var workingCopy = CloneConnectorForAsyncOp(cfg);
+
+        using var opCts = new CancellationTokenSource();
+        _connectorOAuthCts = opCts;
         IsConnectorBusy = true;
         try
         {
             ShowToast($"Opening browser to sign in to {detail.Name}...", "info");
-            var res = await _connectorManager.ConnectWithOAuthPkceAsync(detail.BuiltInConfig, clientId, clientSecret);
+            var res = await _connectorManager.ConnectWithOAuthPkceAsync(workingCopy, clientId, clientSecret, opCts.Token);
+
+            // Verifikasi connector masih terpasang sebelum menyimpan token OAuth dan memperbarui status
+            if (opCts.IsCancellationRequested ||
+                Volatile.Read(ref _connectorLifecycleVersion) != lifecycleVersion ||
+                !IsConnectorStillInstalled(cfg))
+            {
+                return;
+            }
+
+            ApplyConnectorAsyncResult(cfg, workingCopy);
             detail.OAuthClientSecretInput = string.Empty;
-            ConnectorManagerService.SyncSharedGoogleOAuthCredentials(_connectors, detail.BuiltInConfig);
+            ConnectorManagerService.SyncSharedGoogleOAuthCredentials(_connectors, cfg);
             PersistConnectors();
-            ShowToast($"{detail.Name}: {res.Message}", res.Success ? "success" : "error");
+            ShowToast($"{cfg.Name}: {res.Message}", res.Success ? "success" : "error");
+        }
+        catch (OperationCanceledException)
+        {
+            // Alur OAuth dibatalkan karena connector dihapus atau diputus
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Connectors", $"OAuth connection failed for connector '{cfg.Name}'", ex);
+            ShowToast($"{cfg.Name}: {ex.Message}", "error");
         }
         finally
         {
-            IsConnectorBusy = false;
+            if (ReferenceEquals(Interlocked.CompareExchange(ref _connectorOAuthCts, null, opCts), opCts))
+            {
+                IsConnectorBusy = false;
+            }
         }
     }
 
@@ -398,6 +521,9 @@ public sealed partial class MainWindowViewModel
     {
         var detail = SelectedConnectorDetail;
         if (detail is null || !detail.IsBuiltIn || detail.BuiltInConfig is null) return;
+
+        Interlocked.Increment(ref _connectorLifecycleVersion);
+        CancelActiveConnectorOperation();
 
         var cfg = detail.BuiltInConfig;
         cfg.EncryptedSecrets.Remove("token");
@@ -419,6 +545,10 @@ public sealed partial class MainWindowViewModel
 
         if (detail.IsBuiltIn && detail.BuiltInConfig is not null)
         {
+            // Batalkan alur OAuth/Test yang sedang berjalan sebelum menghapus connector
+            Interlocked.Increment(ref _connectorLifecycleVersion);
+            CancelActiveConnectorOperation();
+
             var cfg = detail.BuiltInConfig;
             cfg.EncryptedSecrets.Clear();
             cfg.Settings.Remove("token_expires_utc");
@@ -449,6 +579,11 @@ public sealed partial class MainWindowViewModel
         {
             await TestPluginAsync(detail.CustomPlugin);
             detail.RebuildCustomMcpActions(OnDetailActionPermissionChanged);
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Connectors", $"Failed to rediscover tools for MCP plugin '{detail.Name}'", ex);
+            ShowToast($"{detail.Name}: {ex.Message}", "error");
         }
         finally
         {

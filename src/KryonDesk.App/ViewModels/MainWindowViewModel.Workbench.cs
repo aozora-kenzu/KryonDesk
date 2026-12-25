@@ -22,6 +22,7 @@ public sealed record TerminalLineItem(string Text, bool IsError, bool IsCommand 
 public sealed partial class MainWindowViewModel
 {
     private readonly InteractiveTerminalService _terminal;
+    private int _gitWorkbenchVersion;
     private string _lastTerminalCommand = string.Empty;
     private int _lastTerminalExitCode;
     private string _lastTerminalOutput = string.Empty;
@@ -110,6 +111,18 @@ public sealed partial class MainWindowViewModel
             TerminalStatusText = status;
             AppendTerminalLine($"[{status}]", isError: result.ExitCode != 0 && !result.WasCancelled);
         }
+        catch (OperationCanceledException)
+        {
+            TerminalStatusText = "Cancelled";
+            AppendTerminalLine("[Cancelled]", isError: false);
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Terminal", $"Failed to execute terminal command '{cmd}'", ex);
+            TerminalStatusText = $"Error: {ex.Message}";
+            AppendTerminalLine($"[Error: {ex.Message}]", isError: true);
+            ShowToast($"Terminal error: {ex.Message}", "error");
+        }
         finally
         {
             IsTerminalRunning = false;
@@ -173,6 +186,7 @@ public sealed partial class MainWindowViewModel
     [RelayCommand]
     private async Task RefreshGitWorkbenchAsync()
     {
+        var version = Interlocked.Increment(ref _gitWorkbenchVersion);
         var cwd = ResolveActiveWorkspaceDir();
         if (!GitService.IsGitRepository(cwd))
         {
@@ -181,6 +195,7 @@ public sealed partial class MainWindowViewModel
             GitRecentCommits.Clear();
             GitStashes.Clear();
             GitWorkbenchStatusText = "Active workspace is not a Git repository.";
+            IsGitWorkbenchBusy = false;
             NotifyGitWorkbenchCounts();
             return;
         }
@@ -194,6 +209,13 @@ public sealed partial class MainWindowViewModel
             var branchTask = _git.GetCurrentBranchAsync(cwd);
 
             await Task.WhenAll(entriesTask, commitsTask, stashesTask, branchTask);
+
+            // Abaikan hasil async terlambat jika refresh baru sudah dipicu atau workspace aktif telah berganti
+            if (Volatile.Read(ref _gitWorkbenchVersion) != version ||
+                !string.Equals(ResolveActiveWorkspaceDir(), cwd, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
 
             GitStagedFiles.Clear();
             GitUnstagedFiles.Clear();
@@ -213,9 +235,24 @@ public sealed partial class MainWindowViewModel
             GitWorkbenchStatusText = $"{branch} · {GitStagedFiles.Count} staged, {GitUnstagedFiles.Count} unstaged";
             NotifyGitWorkbenchCounts();
         }
+        catch (OperationCanceledException)
+        {
+            // Abaikan pembatalan normal
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Git", $"Failed to refresh Git workbench for '{cwd}'", ex);
+            if (Volatile.Read(ref _gitWorkbenchVersion) == version)
+            {
+                GitWorkbenchStatusText = $"Git status failed: {ex.Message}";
+            }
+        }
         finally
         {
-            IsGitWorkbenchBusy = false;
+            if (Volatile.Read(ref _gitWorkbenchVersion) == version)
+            {
+                IsGitWorkbenchBusy = false;
+            }
         }
     }
 
@@ -223,71 +260,111 @@ public sealed partial class MainWindowViewModel
     private async Task StageGitFileAsync(GitFileChange? file)
     {
         if (file is null) return;
-        var cwd = ResolveActiveWorkspaceDir();
-        var (ok, msg) = await _git.StageFileAsync(cwd, file.RelativePath);
-        if (!ok) ShowToast(msg, "error");
-        await RefreshGitWorkbenchAsync();
+        try
+        {
+            var cwd = ResolveActiveWorkspaceDir();
+            var (ok, msg) = await _git.StageFileAsync(cwd, file.RelativePath);
+            if (!ok) ShowToast(msg, "error");
+            await RefreshGitWorkbenchAsync();
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Git", $"Failed to stage file '{file.RelativePath}'", ex);
+            ShowToast($"Git stage failed: {ex.Message}", "error");
+        }
     }
 
     [RelayCommand]
     private async Task UnstageGitFileAsync(GitFileChange? file)
     {
         if (file is null) return;
-        var cwd = ResolveActiveWorkspaceDir();
-        var (ok, msg) = await _git.UnstageFileAsync(cwd, file.RelativePath);
-        if (!ok) ShowToast(msg, "error");
-        await RefreshGitWorkbenchAsync();
+        try
+        {
+            var cwd = ResolveActiveWorkspaceDir();
+            var (ok, msg) = await _git.UnstageFileAsync(cwd, file.RelativePath);
+            if (!ok) ShowToast(msg, "error");
+            await RefreshGitWorkbenchAsync();
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Git", $"Failed to unstage file '{file.RelativePath}'", ex);
+            ShowToast($"Git unstage failed: {ex.Message}", "error");
+        }
     }
 
     [RelayCommand]
     private async Task StageAllGitAsync()
     {
-        var cwd = ResolveActiveWorkspaceDir();
-        var (ok, msg) = await _git.StageAllAsync(cwd);
-        ShowToast(msg, ok ? "success" : "error");
-        await RefreshGitWorkbenchAsync();
+        try
+        {
+            var cwd = ResolveActiveWorkspaceDir();
+            var (ok, msg) = await _git.StageAllAsync(cwd);
+            ShowToast(msg, ok ? "success" : "error");
+            await RefreshGitWorkbenchAsync();
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Git", "Failed to stage all git changes", ex);
+            ShowToast($"Git stage all failed: {ex.Message}", "error");
+        }
     }
 
     [RelayCommand]
     private async Task UnstageAllGitAsync()
     {
-        var cwd = ResolveActiveWorkspaceDir();
-        var (ok, msg) = await _git.UnstageAllAsync(cwd);
-        ShowToast(msg, ok ? "success" : "error");
-        await RefreshGitWorkbenchAsync();
+        try
+        {
+            var cwd = ResolveActiveWorkspaceDir();
+            var (ok, msg) = await _git.UnstageAllAsync(cwd);
+            ShowToast(msg, ok ? "success" : "error");
+            await RefreshGitWorkbenchAsync();
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Git", "Failed to unstage all git changes", ex);
+            ShowToast($"Git unstage all failed: {ex.Message}", "error");
+        }
     }
 
     [RelayCommand]
     private async Task PreviewGitFileDiffAsync(GitFileChange? file)
     {
         if (file is null) return;
-        var cwd = ResolveActiveWorkspaceDir();
-        var (ok, diffText) = await _git.GetFileDiffAsync(cwd, file.RelativePath, file.IsStaged);
-        if (!ok || string.IsNullOrWhiteSpace(diffText))
+        try
         {
-            ShowToast(file.IsUntracked ? $"Untracked file: {file.RelativePath}" : $"No diff available for {file.RelativePath}.", "info");
-            return;
-        }
+            var cwd = ResolveActiveWorkspaceDir();
+            var (ok, diffText) = await _git.GetFileDiffAsync(cwd, file.RelativePath, file.IsStaged);
+            if (!ok || string.IsNullOrWhiteSpace(diffText))
+            {
+                ShowToast(file.IsUntracked ? $"Untracked file: {file.RelativePath}" : $"No diff available for {file.RelativePath}.", "info");
+                return;
+            }
 
-        var added = 0;
-        var removed = 0;
-        foreach (var line in diffText.Split('\n'))
-        {
-            if (line.StartsWith('+') && !line.StartsWith("+++", StringComparison.Ordinal)) added++;
-            else if (line.StartsWith('-') && !line.StartsWith("---", StringComparison.Ordinal)) removed++;
-        }
+            var added = 0;
+            var removed = 0;
+            foreach (var line in diffText.Split('\n'))
+            {
+                if (line.StartsWith('+') && !line.StartsWith("+++", StringComparison.Ordinal)) added++;
+                else if (line.StartsWith('-') && !line.StartsWith("---", StringComparison.Ordinal)) removed++;
+            }
 
-        var record = new FileDiffRecord
+            var record = new FileDiffRecord
+            {
+                RelativePath = file.RelativePath,
+                AddedLines = added,
+                RemovedLines = removed,
+                UnifiedDiff = diffText
+            };
+            UpsertSessionDiff(record);
+            SelectedDiffFile = record;
+            RightPanelTab = "Diff";
+            IsRightPanelVisible = true;
+        }
+        catch (Exception ex)
         {
-            RelativePath = file.RelativePath,
-            AddedLines = added,
-            RemovedLines = removed,
-            UnifiedDiff = diffText
-        };
-        UpsertSessionDiff(record);
-        SelectedDiffFile = record;
-        RightPanelTab = "Diff";
-        IsRightPanelVisible = true;
+            _log.Error("Git", $"Failed to preview diff for '{file.RelativePath}'", ex);
+            ShowToast($"Failed to preview diff: {ex.Message}", "error");
+        }
     }
 
     [RelayCommand]
@@ -317,6 +394,11 @@ public sealed partial class MainWindowViewModel
                 GitCommitMessage = string.Empty;
                 await RefreshGitWorkbenchAsync();
             }
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Git", "Git commit failed", ex);
+            ShowToast($"Git commit failed: {ex.Message}", "error");
         }
         finally
         {
@@ -401,19 +483,35 @@ public sealed partial class MainWindowViewModel
     [RelayCommand]
     private async Task StashGitChangesAsync()
     {
-        var cwd = ResolveActiveWorkspaceDir();
-        var (ok, msg) = await _git.StashPushAsync(cwd);
-        ShowToast(msg, ok ? "success" : "error");
-        await RefreshGitWorkbenchAsync();
+        try
+        {
+            var cwd = ResolveActiveWorkspaceDir();
+            var (ok, msg) = await _git.StashPushAsync(cwd);
+            ShowToast(msg, ok ? "success" : "error");
+            await RefreshGitWorkbenchAsync();
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Git", "Git stash push failed", ex);
+            ShowToast($"Git stash failed: {ex.Message}", "error");
+        }
     }
 
     [RelayCommand]
     private async Task PopGitStashAsync()
     {
-        var cwd = ResolveActiveWorkspaceDir();
-        var (ok, msg) = await _git.StashPopAsync(cwd);
-        ShowToast(msg, ok ? "success" : "error");
-        await RefreshGitWorkbenchAsync();
+        try
+        {
+            var cwd = ResolveActiveWorkspaceDir();
+            var (ok, msg) = await _git.StashPopAsync(cwd);
+            ShowToast(msg, ok ? "success" : "error");
+            await RefreshGitWorkbenchAsync();
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Git", "Git stash pop failed", ex);
+            ShowToast($"Git stash pop failed: {ex.Message}", "error");
+        }
     }
 
     private void NotifyGitWorkbenchCounts()

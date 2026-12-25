@@ -3,6 +3,7 @@ using System.Xml.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
+using KryonDesk.App.Services;
 
 namespace KryonDesk.App.Controls;
 
@@ -49,6 +50,7 @@ public sealed class SvgDiagramPreviewControl : Control
 
     private ParsedDiagram? _parsed;
     private string _lastMarkup = string.Empty;
+    private bool _fontSubscribed;
 
     static SvgDiagramPreviewControl()
     {
@@ -58,6 +60,31 @@ public sealed class SvgDiagramPreviewControl : Control
             ctrl.InvalidateMeasure();
             ctrl.InvalidateVisual();
         });
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        if (!_fontSubscribed)
+        {
+            AppFontManager.FontChanged += OnAppFontChanged;
+            _fontSubscribed = true;
+        }
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        if (_fontSubscribed)
+        {
+            AppFontManager.FontChanged -= OnAppFontChanged;
+            _fontSubscribed = false;
+        }
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private void OnAppFontChanged(FontFamily _)
+    {
+        InvalidateVisual();
     }
 
     protected override Size MeasureOverride(Size availableSize)
@@ -94,7 +121,7 @@ public sealed class SvgDiagramPreviewControl : Control
         var offsetY = (Bounds.Height - _parsed.ViewBoxH * scale) / 2.0 - _parsed.ViewBoxY * scale;
 
         var rootMatrix = Matrix.CreateScale(scale, scale) * Matrix.CreateTranslation(offsetX, offsetY);
-        var uiFont = Application.Current?.FindResource("AppSansFont") as FontFamily ?? FontFamily.Default;
+        var uiFont = AppFontManager.CurrentFontFamily;
 
         using (context.PushTransform(rootMatrix))
         {

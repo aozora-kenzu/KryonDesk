@@ -30,7 +30,15 @@ public sealed class InteractiveTerminalService : IDisposable
         {
             lock (_procLock)
             {
-                return _activeProcess is not null && !_activeProcess.HasExited;
+                if (_activeProcess is null) return false;
+                try
+                {
+                    return !_activeProcess.HasExited;
+                }
+                catch (InvalidOperationException)
+                {
+                    return false;
+                }
             }
         }
     }
@@ -89,57 +97,127 @@ public sealed class InteractiveTerminalService : IDisposable
         var sw = Stopwatch.StartNew();
         var combined = new StringBuilder();
         var outputLock = new object();
+        var callbacksStopped = false;
 
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(externalCt);
         var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
 
+        CancellationTokenSource? prevCts;
+        Process? prevProc;
         lock (_procLock)
         {
-            _activeCts?.Cancel();
+            prevCts = _activeCts;
+            prevProc = _activeProcess;
             _activeCts = linkedCts;
-            _activeProcess = proc;
+            _activeProcess = null;
+        }
+
+        // Batalkan proses sebelumnya di luar _procLock agar tidak menahan lock saat kill
+        try { prevCts?.Cancel(); } catch { }
+        if (prevProc is not null)
+        {
+            TryKillProcessTree(prevProc, waitForExit: false);
         }
 
         void AppendLine(string? raw, bool isError)
         {
             if (raw is null) return;
             var redacted = _redactor.Redact(raw);
+            // Sinkronisasi append & callback agar listener non-thread-safe (mis. List.Add) tidak kena data race stdout vs stderr
             lock (outputLock)
             {
+                if (callbacksStopped) return;
                 if (combined.Length < 120_000)
                 {
                     combined.AppendLine(redacted);
                 }
+                onOutputLine?.Invoke(redacted, isError);
             }
-            onOutputLine?.Invoke(redacted, isError);
         }
 
-        proc.OutputDataReceived += (_, e) => AppendLine(e.Data, isError: false);
-        proc.ErrorDataReceived += (_, e) => AppendLine(e.Data, isError: true);
+        var stdoutEof = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stderrEof = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        proc.OutputDataReceived += (_, e) =>
+        {
+            if (e.Data is null)
+            {
+                stdoutEof.TrySetResult(true);
+                return;
+            }
+            AppendLine(e.Data, isError: false);
+        };
+        proc.ErrorDataReceived += (_, e) =>
+        {
+            if (e.Data is null)
+            {
+                stderrEof.TrySetResult(true);
+                return;
+            }
+            AppendLine(e.Data, isError: true);
+        };
 
         var wasCancelled = false;
         var exitCode = -1;
+        var readingStarted = false;
         try
         {
-            if (!proc.Start())
+            if (linkedCts.IsCancellationRequested)
+            {
+                wasCancelled = true;
+            }
+            else if (!proc.Start())
             {
                 return new TerminalRunResult(-1, false, "Failed to start shell process.", sw.Elapsed);
             }
-
-            proc.BeginOutputReadLine();
-            proc.BeginErrorReadLine();
-
-            try
+            else
             {
-                await proc.WaitForExitAsync(linkedCts.Token).ConfigureAwait(false);
-                // Tunggu flush async event handlers
-                proc.WaitForExit();
-                exitCode = proc.ExitCode;
-            }
-            catch (OperationCanceledException)
-            {
-                wasCancelled = true;
-                TryKillProcessTree(proc);
+                // Set _activeProcess hanya SETELAH proc.Start() berhasil agar IsRunning tidak melempar InvalidOperationException
+                bool cancelledDuringStart;
+                lock (_procLock)
+                {
+                    cancelledDuringStart = linkedCts.IsCancellationRequested || !ReferenceEquals(_activeCts, linkedCts);
+                    if (!cancelledDuringStart)
+                    {
+                        _activeProcess = proc;
+                    }
+                }
+
+                if (cancelledDuringStart)
+                {
+                    wasCancelled = true;
+                    TryKillProcessTree(proc, waitForExit: true);
+                }
+                else
+                {
+                    proc.BeginOutputReadLine();
+                    proc.BeginErrorReadLine();
+                    readingStarted = true;
+
+                    try
+                    {
+                        await proc.WaitForExitAsync(linkedCts.Token).ConfigureAwait(false);
+                        exitCode = proc.ExitCode;
+
+                        // Tunggu EOF stdout & stderr dengan batas waktu singkat pasca-exit agar tidak deadlock bila child mewarisi pipe
+                        var allEof = Task.WhenAll(stdoutEof.Task, stderrEof.Task);
+                        using var flushCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                        try
+                        {
+                            await allEof.WaitAsync(flushCts.Token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            TryCancelAsyncReads(proc, !stdoutEof.Task.IsCompleted, !stderrEof.Task.IsCompleted);
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        wasCancelled = true;
+                        TryKillProcessTree(proc, waitForExit: true);
+                        TryCancelAsyncReads(proc, !stdoutEof.Task.IsCompleted, !stderrEof.Task.IsCompleted);
+                    }
+                }
             }
         }
         catch (Exception ex)
@@ -149,11 +227,24 @@ public sealed class InteractiveTerminalService : IDisposable
         finally
         {
             sw.Stop();
+            if (readingStarted)
+            {
+                TryCancelAsyncReads(proc, !stdoutEof.Task.IsCompleted, !stderrEof.Task.IsCompleted);
+            }
+            lock (outputLock)
+            {
+                callbacksStopped = true;
+            }
+            stdoutEof.TrySetResult(false);
+            stderrEof.TrySetResult(false);
             lock (_procLock)
             {
                 if (ReferenceEquals(_activeProcess, proc))
                 {
                     _activeProcess = null;
+                }
+                if (ReferenceEquals(_activeCts, linkedCts))
+                {
                     _activeCts = null;
                 }
             }
@@ -171,13 +262,19 @@ public sealed class InteractiveTerminalService : IDisposable
 
     public void CancelRunning()
     {
+        CancellationTokenSource? cts;
+        Process? proc;
         lock (_procLock)
         {
-            try { _activeCts?.Cancel(); } catch { }
-            if (_activeProcess is not null)
-            {
-                TryKillProcessTree(_activeProcess);
-            }
+            cts = _activeCts;
+            proc = _activeProcess;
+        }
+
+        // Lepas _procLock sebelum membatalkan dan kill proses agar tidak memblokir UI thread
+        try { cts?.Cancel(); } catch { }
+        if (proc is not null)
+        {
+            TryKillProcessTree(proc, waitForExit: false);
         }
     }
 
@@ -201,14 +298,29 @@ public sealed class InteractiveTerminalService : IDisposable
         return sb.ToString();
     }
 
-    private static void TryKillProcessTree(Process proc)
+    private static void TryCancelAsyncReads(Process proc, bool cancelStdout, bool cancelStderr)
+    {
+        if (cancelStdout)
+        {
+            try { proc.CancelOutputRead(); } catch { }
+        }
+        if (cancelStderr)
+        {
+            try { proc.CancelErrorRead(); } catch { }
+        }
+    }
+
+    private static void TryKillProcessTree(Process proc, bool waitForExit = true)
     {
         try
         {
             if (!proc.HasExited)
             {
                 proc.Kill(entireProcessTree: true);
-                proc.WaitForExit(1500);
+                if (waitForExit)
+                {
+                    proc.WaitForExit(1500);
+                }
             }
         }
         catch { }

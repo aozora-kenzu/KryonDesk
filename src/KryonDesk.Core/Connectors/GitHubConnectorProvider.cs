@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using KryonDesk.Core.Models;
 using KryonDesk.Core.Security;
+using KryonDesk.Core.SystemServices;
 
 namespace KryonDesk.Core.Connectors;
 
@@ -245,14 +246,14 @@ public sealed class GitHubConnectorProvider : IConnectorProvider
 
     private async Task<ConnectorExecutionResult> GetFileContentsAsync(string token, JsonObject args, CancellationToken ct)
     {
-        var owner = RequireString(args, "owner");
-        var repo = RequireString(args, "repo");
+        var owner = ConnectorPathValidator.ValidateAndEncodeSegment(RequireString(args, "owner"), "owner");
+        var repo = ConnectorPathValidator.ValidateAndEncodeSegment(RequireString(args, "repo"), "repo");
         var path = GetString(args, "path", "").TrimStart('/');
         var refName = GetString(args, "ref", "");
         var query = string.IsNullOrWhiteSpace(refName) ? "" : $"?ref={Uri.EscapeDataString(refName)}";
-        var encodedPath = string.Join('/', path.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.EscapeDataString));
+        var encodedPath = ConnectorPathValidator.ValidateAndEncodePath(path, "path", allowEmpty: true);
 
-        var (ok, body, status) = await SendAsync(HttpMethod.Get, $"/repos/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(repo)}/contents/{encodedPath}{query}", token, null, ct);
+        var (ok, body, status) = await SendAsync(HttpMethod.Get, $"/repos/{owner}/{repo}/contents/{encodedPath}{query}", token, null, ct);
         if (!ok) return new ConnectorExecutionResult(true, $"HTTP {status}: {Truncate(body, 1200)}");
 
         var parsed = JsonNode.Parse(body);
@@ -283,11 +284,11 @@ public sealed class GitHubConnectorProvider : IConnectorProvider
 
     private async Task<ConnectorExecutionResult> ListIssuesAsync(string token, JsonObject args, CancellationToken ct)
     {
-        var owner = RequireString(args, "owner");
-        var repo = RequireString(args, "repo");
+        var owner = ConnectorPathValidator.ValidateAndEncodeSegment(RequireString(args, "owner"), "owner");
+        var repo = ConnectorPathValidator.ValidateAndEncodeSegment(RequireString(args, "repo"), "repo");
         var state = Uri.EscapeDataString(GetString(args, "state", "open"));
         var perPage = Math.Clamp(GetInt(args, "per_page", 20), 1, 100);
-        var (ok, body, status) = await SendAsync(HttpMethod.Get, $"/repos/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(repo)}/issues?state={state}&per_page={perPage}", token, null, ct);
+        var (ok, body, status) = await SendAsync(HttpMethod.Get, $"/repos/{owner}/{repo}/issues?state={state}&per_page={perPage}", token, null, ct);
         if (!ok) return new ConnectorExecutionResult(true, $"HTTP {status}: {Truncate(body, 1200)}");
 
         var arr = JsonNode.Parse(body) as JsonArray;
@@ -307,11 +308,11 @@ public sealed class GitHubConnectorProvider : IConnectorProvider
 
     private async Task<ConnectorExecutionResult> ListPullRequestsAsync(string token, JsonObject args, CancellationToken ct)
     {
-        var owner = RequireString(args, "owner");
-        var repo = RequireString(args, "repo");
+        var owner = ConnectorPathValidator.ValidateAndEncodeSegment(RequireString(args, "owner"), "owner");
+        var repo = ConnectorPathValidator.ValidateAndEncodeSegment(RequireString(args, "repo"), "repo");
         var state = Uri.EscapeDataString(GetString(args, "state", "open"));
         var perPage = Math.Clamp(GetInt(args, "per_page", 20), 1, 100);
-        var (ok, body, status) = await SendAsync(HttpMethod.Get, $"/repos/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(repo)}/pulls?state={state}&per_page={perPage}", token, null, ct);
+        var (ok, body, status) = await SendAsync(HttpMethod.Get, $"/repos/{owner}/{repo}/pulls?state={state}&per_page={perPage}", token, null, ct);
         if (!ok) return new ConnectorExecutionResult(true, $"HTTP {status}: {Truncate(body, 1200)}");
 
         var arr = JsonNode.Parse(body) as JsonArray;
@@ -332,10 +333,10 @@ public sealed class GitHubConnectorProvider : IConnectorProvider
 
     private async Task<ConnectorExecutionResult> ListReleasesAsync(string token, JsonObject args, CancellationToken ct)
     {
-        var owner = RequireString(args, "owner");
-        var repo = RequireString(args, "repo");
+        var owner = ConnectorPathValidator.ValidateAndEncodeSegment(RequireString(args, "owner"), "owner");
+        var repo = ConnectorPathValidator.ValidateAndEncodeSegment(RequireString(args, "repo"), "repo");
         var perPage = Math.Clamp(GetInt(args, "per_page", 10), 1, 50);
-        var (ok, body, status) = await SendAsync(HttpMethod.Get, $"/repos/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(repo)}/releases?per_page={perPage}", token, null, ct);
+        var (ok, body, status) = await SendAsync(HttpMethod.Get, $"/repos/{owner}/{repo}/releases?per_page={perPage}", token, null, ct);
         if (!ok) return new ConnectorExecutionResult(true, $"HTTP {status}: {Truncate(body, 1200)}");
 
         var arr = JsonNode.Parse(body) as JsonArray;
@@ -354,10 +355,10 @@ public sealed class GitHubConnectorProvider : IConnectorProvider
 
     private async Task<ConnectorExecutionResult> ListWorkflowRunsAsync(string token, JsonObject args, CancellationToken ct)
     {
-        var owner = RequireString(args, "owner");
-        var repo = RequireString(args, "repo");
+        var owner = ConnectorPathValidator.ValidateAndEncodeSegment(RequireString(args, "owner"), "owner");
+        var repo = ConnectorPathValidator.ValidateAndEncodeSegment(RequireString(args, "repo"), "repo");
         var perPage = Math.Clamp(GetInt(args, "per_page", 10), 1, 50);
-        var (ok, body, status) = await SendAsync(HttpMethod.Get, $"/repos/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(repo)}/actions/runs?per_page={perPage}", token, null, ct);
+        var (ok, body, status) = await SendAsync(HttpMethod.Get, $"/repos/{owner}/{repo}/actions/runs?per_page={perPage}", token, null, ct);
         if (!ok) return new ConnectorExecutionResult(true, $"HTTP {status}: {Truncate(body, 1200)}");
 
         var runs = JsonNode.Parse(body)?["workflow_runs"] as JsonArray;
@@ -378,43 +379,44 @@ public sealed class GitHubConnectorProvider : IConnectorProvider
 
     private async Task<ConnectorExecutionResult> CreateIssueAsync(string token, JsonObject args, CancellationToken ct)
     {
-        var owner = RequireString(args, "owner");
-        var repo = RequireString(args, "repo");
+        var owner = ConnectorPathValidator.ValidateAndEncodeSegment(RequireString(args, "owner"), "owner");
+        var repo = ConnectorPathValidator.ValidateAndEncodeSegment(RequireString(args, "repo"), "repo");
         var payload = new JsonObject
         {
             ["title"] = RequireString(args, "title"),
             ["body"] = GetString(args, "body", "")
         };
-        var (ok, body, status) = await SendAsync(HttpMethod.Post, $"/repos/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(repo)}/issues", token, payload, ct);
+        var (ok, body, status) = await SendAsync(HttpMethod.Post, $"/repos/{owner}/{repo}/issues", token, payload, ct);
         return FormatMutationResult(ok, status, body, "Issue created");
     }
 
     private async Task<ConnectorExecutionResult> AddIssueCommentAsync(string token, JsonObject args, CancellationToken ct)
     {
-        var owner = RequireString(args, "owner");
-        var repo = RequireString(args, "repo");
+        var owner = ConnectorPathValidator.ValidateAndEncodeSegment(RequireString(args, "owner"), "owner");
+        var repo = ConnectorPathValidator.ValidateAndEncodeSegment(RequireString(args, "repo"), "repo");
         var number = GetInt(args, "issue_number", 0);
         if (number <= 0) return new ConnectorExecutionResult(true, "issue_number must be > 0.");
         var payload = new JsonObject { ["body"] = RequireString(args, "body") };
-        var (ok, body, status) = await SendAsync(HttpMethod.Post, $"/repos/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(repo)}/issues/{number}/comments", token, payload, ct);
+        var (ok, body, status) = await SendAsync(HttpMethod.Post, $"/repos/{owner}/{repo}/issues/{number}/comments", token, payload, ct);
         return FormatMutationResult(ok, status, body, "Comment added");
     }
 
     private async Task<ConnectorExecutionResult> CreateBranchAsync(string token, JsonObject args, CancellationToken ct)
     {
-        var owner = RequireString(args, "owner");
-        var repo = RequireString(args, "repo");
+        var owner = ConnectorPathValidator.ValidateAndEncodeSegment(RequireString(args, "owner"), "owner");
+        var repo = ConnectorPathValidator.ValidateAndEncodeSegment(RequireString(args, "repo"), "repo");
         var branch = RequireString(args, "branch");
         var fromBranch = GetString(args, "from_branch", "");
 
         if (string.IsNullOrWhiteSpace(fromBranch))
         {
-            var (repoOk, repoBody, repoStatus) = await SendAsync(HttpMethod.Get, $"/repos/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(repo)}", token, null, ct);
+            var (repoOk, repoBody, repoStatus) = await SendAsync(HttpMethod.Get, $"/repos/{owner}/{repo}", token, null, ct);
             if (!repoOk) return new ConnectorExecutionResult(true, $"Failed to read repo default branch (HTTP {repoStatus}): {Truncate(repoBody, 800)}");
             fromBranch = JsonNode.Parse(repoBody)?["default_branch"]?.GetValue<string>() ?? "main";
         }
 
-        var (refOk, refBody, refStatus) = await SendAsync(HttpMethod.Get, $"/repos/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(repo)}/git/ref/heads/{Uri.EscapeDataString(fromBranch)}", token, null, ct);
+        var encodedFromBranch = ConnectorPathValidator.ValidateAndEncodePath(fromBranch, "from_branch", allowEmpty: false);
+        var (refOk, refBody, refStatus) = await SendAsync(HttpMethod.Get, $"/repos/{owner}/{repo}/git/ref/heads/{encodedFromBranch}", token, null, ct);
         if (!refOk) return new ConnectorExecutionResult(true, $"Source branch '{fromBranch}' not found (HTTP {refStatus}).");
         var sha = JsonNode.Parse(refBody)?["object"]?["sha"]?.GetValue<string>();
         if (string.IsNullOrWhiteSpace(sha)) return new ConnectorExecutionResult(true, "Could not resolve source branch SHA.");
@@ -424,16 +426,16 @@ public sealed class GitHubConnectorProvider : IConnectorProvider
             ["ref"] = $"refs/heads/{branch}",
             ["sha"] = sha
         };
-        var (ok, body, status) = await SendAsync(HttpMethod.Post, $"/repos/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(repo)}/git/refs", token, payload, ct);
+        var (ok, body, status) = await SendAsync(HttpMethod.Post, $"/repos/{owner}/{repo}/git/refs", token, payload, ct);
         return FormatMutationResult(ok, status, body, $"Branch '{branch}' created from '{fromBranch}'");
     }
 
     private async Task<ConnectorExecutionResult> CreateOrUpdateFileAsync(string token, JsonObject args, CancellationToken ct)
     {
-        var owner = RequireString(args, "owner");
-        var repo = RequireString(args, "repo");
+        var owner = ConnectorPathValidator.ValidateAndEncodeSegment(RequireString(args, "owner"), "owner");
+        var repo = ConnectorPathValidator.ValidateAndEncodeSegment(RequireString(args, "repo"), "repo");
         var path = RequireString(args, "path").TrimStart('/');
-        var encodedPath = string.Join('/', path.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.EscapeDataString));
+        var encodedPath = ConnectorPathValidator.ValidateAndEncodePath(path, "path", allowEmpty: false);
 
         var payload = new JsonObject
         {
@@ -444,16 +446,16 @@ public sealed class GitHubConnectorProvider : IConnectorProvider
         var sha = GetString(args, "sha", "");
         if (!string.IsNullOrWhiteSpace(sha)) payload["sha"] = sha;
 
-        var (ok, body, status) = await SendAsync(HttpMethod.Put, $"/repos/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(repo)}/contents/{encodedPath}", token, payload, ct);
+        var (ok, body, status) = await SendAsync(HttpMethod.Put, $"/repos/{owner}/{repo}/contents/{encodedPath}", token, payload, ct);
         return FormatMutationResult(ok, status, body, $"File '{path}' committed");
     }
 
     private async Task<ConnectorExecutionResult> DeleteFileAsync(string token, JsonObject args, CancellationToken ct)
     {
-        var owner = RequireString(args, "owner");
-        var repo = RequireString(args, "repo");
+        var owner = ConnectorPathValidator.ValidateAndEncodeSegment(RequireString(args, "owner"), "owner");
+        var repo = ConnectorPathValidator.ValidateAndEncodeSegment(RequireString(args, "repo"), "repo");
         var path = RequireString(args, "path").TrimStart('/');
-        var encodedPath = string.Join('/', path.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.EscapeDataString));
+        var encodedPath = ConnectorPathValidator.ValidateAndEncodePath(path, "path", allowEmpty: false);
 
         var payload = new JsonObject
         {
@@ -462,14 +464,14 @@ public sealed class GitHubConnectorProvider : IConnectorProvider
             ["sha"] = RequireString(args, "sha")
         };
 
-        var (ok, body, status) = await SendAsync(HttpMethod.Delete, $"/repos/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(repo)}/contents/{encodedPath}", token, payload, ct);
+        var (ok, body, status) = await SendAsync(HttpMethod.Delete, $"/repos/{owner}/{repo}/contents/{encodedPath}", token, payload, ct);
         return FormatMutationResult(ok, status, body, $"File '{path}' deleted");
     }
 
     private async Task<ConnectorExecutionResult> CreatePullRequestAsync(string token, JsonObject args, CancellationToken ct)
     {
-        var owner = RequireString(args, "owner");
-        var repo = RequireString(args, "repo");
+        var owner = ConnectorPathValidator.ValidateAndEncodeSegment(RequireString(args, "owner"), "owner");
+        var repo = ConnectorPathValidator.ValidateAndEncodeSegment(RequireString(args, "repo"), "repo");
         var payload = new JsonObject
         {
             ["title"] = RequireString(args, "title"),
@@ -477,7 +479,7 @@ public sealed class GitHubConnectorProvider : IConnectorProvider
             ["base"] = RequireString(args, "base"),
             ["body"] = GetString(args, "body", "")
         };
-        var (ok, body, status) = await SendAsync(HttpMethod.Post, $"/repos/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(repo)}/pulls", token, payload, ct);
+        var (ok, body, status) = await SendAsync(HttpMethod.Post, $"/repos/{owner}/{repo}/pulls", token, payload, ct);
         return FormatMutationResult(ok, status, body, "Pull request created");
     }
 
@@ -505,7 +507,7 @@ public sealed class GitHubConnectorProvider : IConnectorProvider
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         req.Headers.TryAddWithoutValidation("X-GitHub-Api-Version", "2022-11-28");
-        req.Headers.UserAgent.ParseAdd("KryonDesk/2.0");
+        req.Headers.UserAgent.ParseAdd($"KryonDesk/{GitHubUpdateService.CurrentVersion}");
 
         if (payload is not null)
         {

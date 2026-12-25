@@ -2,15 +2,91 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using KryonDesk.Core.Models;
+using KryonDesk.Core.SystemServices;
 
 namespace KryonDesk.Core.Connectors;
 
 // Utilitas bersama Google Workspace OAuth2 PKCE (BYO Client ID/Secret terenkripsi DPAPI)
-public static class GoogleOAuthSupport
+public static partial class GoogleOAuthSupport
 {
     public const string AuthEndpoint = "https://accounts.google.com/o/oauth2/v2/auth";
     public const string TokenEndpoint = "https://oauth2.googleapis.com/token";
+
+    [GeneratedRegex(@"^[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]{0,63}/[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]{0,63}$", RegexOptions.CultureInvariant)]
+    private static partial Regex StrictMimeTypeRegex();
+
+    public static bool HasHeaderControlChars(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return false;
+        }
+
+        foreach (var ch in value)
+        {
+            if (ch == '\r' || ch == '\n' || ch < 0x20 || ch == 0x7F)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public static string ValidateHeaderSafe(string? rawValue, string fieldName)
+    {
+        if (rawValue is null)
+        {
+            return string.Empty;
+        }
+
+        if (HasHeaderControlChars(rawValue))
+        {
+            throw new ArgumentException($"Invalid control character (CR/LF/control) in '{fieldName}'.");
+        }
+
+        return rawValue.Trim();
+    }
+
+    public static string EncodeRfc2047IfNeeded(string value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return string.Empty;
+        }
+
+        var hasNonAscii = false;
+        foreach (var ch in value)
+        {
+            if (ch > 0x7E)
+            {
+                hasNonAscii = true;
+                break;
+            }
+        }
+
+        if (!hasNonAscii)
+        {
+            return value;
+        }
+
+        return $"=?UTF-8?B?{Convert.ToBase64String(Encoding.UTF8.GetBytes(value))}?=";
+    }
+
+    public static bool IsValidMimeType(string? mimeType)
+    {
+        if (string.IsNullOrWhiteSpace(mimeType) || HasHeaderControlChars(mimeType))
+        {
+            return false;
+        }
+
+        return StrictMimeTypeRegex().IsMatch(mimeType.Trim());
+    }
+
+    public static string? GetRawString(JsonObject args, string key)
+        => args[key]?.GetValue<string>();
 
     public static bool IsGoogleWorkspaceConnector(ConnectorKind kind) => kind is
         ConnectorKind.Gmail or
@@ -38,7 +114,7 @@ public static class GoogleOAuthSupport
         using var req = new HttpRequestMessage(method, url);
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        req.Headers.UserAgent.ParseAdd("KryonDesk/2.0");
+        req.Headers.UserAgent.ParseAdd($"KryonDesk/{GitHubUpdateService.CurrentVersion}");
         if (payload is not null)
         {
             req.Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json");
@@ -155,7 +231,7 @@ public sealed class GmailConnectorProvider : IConnectorProvider
             Title = "Create email draft",
             Description = "Create a Gmail draft without sending it.",
             Category = ConnectorActionCategory.WriteDelete,
-            InputSchemaJson = "{\"type\":\"object\",\"properties\":{\"to\":{\"type\":\"string\"},\"subject\":{\"type\":\"string\"},\"body\":{\"type\":\"string\"}},\"required\":[\"to\",\"subject\",\"body\"]}"
+            InputSchemaJson = "{\"type\":\"object\",\"properties\":{\"to\":{\"type\":\"string\"},\"cc\":{\"type\":\"string\"},\"bcc\":{\"type\":\"string\"},\"subject\":{\"type\":\"string\"},\"body\":{\"type\":\"string\"}},\"required\":[\"to\",\"subject\",\"body\"]}"
         },
         new()
         {
@@ -163,7 +239,7 @@ public sealed class GmailConnectorProvider : IConnectorProvider
             Title = "Send email",
             Description = "Send an email immediately from the connected Gmail account.",
             Category = ConnectorActionCategory.WriteDelete,
-            InputSchemaJson = "{\"type\":\"object\",\"properties\":{\"to\":{\"type\":\"string\"},\"subject\":{\"type\":\"string\"},\"body\":{\"type\":\"string\"}},\"required\":[\"to\",\"subject\",\"body\"]}"
+            InputSchemaJson = "{\"type\":\"object\",\"properties\":{\"to\":{\"type\":\"string\"},\"cc\":{\"type\":\"string\"},\"bcc\":{\"type\":\"string\"},\"subject\":{\"type\":\"string\"},\"body\":{\"type\":\"string\"}},\"required\":[\"to\",\"subject\",\"body\"]}"
         },
         new()
         {
@@ -278,13 +354,59 @@ public sealed class GmailConnectorProvider : IConnectorProvider
         return new ConnectorExecutionResult(false, string.Join("\n", labels.Select(l => $"- {l?["name"]} (id: {l?["id"]})")));
     }
 
+    internal static string BuildRfc2822Message(
+        string to,
+        string subject,
+        string textBody,
+        string? cc = null,
+        string? bcc = null)
+    {
+        var safeTo = GoogleOAuthSupport.ValidateHeaderSafe(to, "to");
+        if (string.IsNullOrWhiteSpace(safeTo))
+        {
+            throw new ArgumentException("Missing required parameter 'to'.");
+        }
+
+        var safeSubject = GoogleOAuthSupport.ValidateHeaderSafe(subject, "subject");
+        if (string.IsNullOrWhiteSpace(safeSubject))
+        {
+            throw new ArgumentException("Missing required parameter 'subject'.");
+        }
+
+        var safeCc = GoogleOAuthSupport.ValidateHeaderSafe(cc, "cc");
+        var safeBcc = GoogleOAuthSupport.ValidateHeaderSafe(bcc, "bcc");
+
+        // Encode subject non-ASCII sesuai RFC 2047 UTF-8 Base64 agar header tetap valid secara RFC 2822
+        var encodedSubject = GoogleOAuthSupport.EncodeRfc2047IfNeeded(safeSubject);
+
+        var sb = new StringBuilder();
+        sb.Append("To: ").Append(safeTo).Append("\r\n");
+        if (!string.IsNullOrWhiteSpace(safeCc))
+        {
+            sb.Append("Cc: ").Append(safeCc).Append("\r\n");
+        }
+        if (!string.IsNullOrWhiteSpace(safeBcc))
+        {
+            sb.Append("Bcc: ").Append(safeBcc).Append("\r\n");
+        }
+        sb.Append("Subject: ").Append(encodedSubject).Append("\r\n");
+        sb.Append("MIME-Version: 1.0\r\n");
+        sb.Append("Content-Type: text/plain; charset=\"UTF-8\"\r\n\r\n");
+        sb.Append(textBody ?? string.Empty);
+        return sb.ToString();
+    }
+
     private async Task<ConnectorExecutionResult> CreateOrSendAsync(string token, JsonObject args, bool sendImmediately, CancellationToken ct)
     {
-        var to = GoogleOAuthSupport.RequireString(args, "to");
-        var subject = GoogleOAuthSupport.RequireString(args, "subject");
-        var textBody = GoogleOAuthSupport.GetString(args, "body", "");
+        // Validasi string mentah sebelum Trim agar CR/LF/karakter kontrol di tepi header tidak terlewat
+        var rawTo = GoogleOAuthSupport.GetRawString(args, "to") ?? string.Empty;
+        var rawCc = GoogleOAuthSupport.GetRawString(args, "cc");
+        var rawBcc = GoogleOAuthSupport.GetRawString(args, "bcc");
+        var rawSubject = GoogleOAuthSupport.GetRawString(args, "subject") ?? string.Empty;
+        var textBody = GoogleOAuthSupport.GetRawString(args, "body") ?? string.Empty;
 
-        var mime = $"To: {to}\r\nSubject: {subject}\r\nContent-Type: text/plain; charset=\"UTF-8\"\r\n\r\n{textBody}";
+        var mime = BuildRfc2822Message(rawTo, rawSubject, textBody, rawCc, rawBcc);
+        var to = rawTo.Trim();
         var raw = OAuthPkceHelper.Base64UrlEncode(Encoding.UTF8.GetBytes(mime));
 
         var url = sendImmediately ? $"{ApiBase}/messages/send" : $"{ApiBase}/drafts";
@@ -496,12 +618,20 @@ public sealed class GoogleDriveConnectorProvider : IConnectorProvider
 
     private async Task<ConnectorExecutionResult> CreateFolderAsync(string token, JsonObject args, CancellationToken ct)
     {
+        var rawName = GoogleOAuthSupport.GetRawString(args, "name") ?? string.Empty;
+        var name = GoogleOAuthSupport.ValidateHeaderSafe(rawName, "name");
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            throw new ArgumentException("Missing required parameter 'name'.");
+        }
+
         var payload = new JsonObject
         {
-            ["name"] = GoogleOAuthSupport.RequireString(args, "name"),
+            ["name"] = name,
             ["mimeType"] = "application/vnd.google-apps.folder"
         };
-        var parentId = GoogleOAuthSupport.GetString(args, "parent_id", "");
+        var rawParentId = GoogleOAuthSupport.GetRawString(args, "parent_id");
+        var parentId = GoogleOAuthSupport.ValidateHeaderSafe(rawParentId, "parent_id");
         if (!string.IsNullOrWhiteSpace(parentId)) payload["parents"] = new JsonArray(parentId);
 
         var (ok, body, status) = await GoogleOAuthSupport.SendJsonAsync(_http, HttpMethod.Post, $"{ApiBase}/files", token, payload, ct);
@@ -512,10 +642,32 @@ public sealed class GoogleDriveConnectorProvider : IConnectorProvider
 
     private async Task<ConnectorExecutionResult> UploadTextFileAsync(string token, JsonObject args, CancellationToken ct)
     {
-        var name = GoogleOAuthSupport.RequireString(args, "name");
-        var content = GoogleOAuthSupport.GetString(args, "content", "");
-        var mime = GoogleOAuthSupport.GetString(args, "mime_type", "text/plain");
-        var parentId = GoogleOAuthSupport.GetString(args, "parent_id", "");
+        var rawName = GoogleOAuthSupport.GetRawString(args, "name") ?? string.Empty;
+        var name = GoogleOAuthSupport.ValidateHeaderSafe(rawName, "name");
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            throw new ArgumentException("Missing required parameter 'name'.");
+        }
+
+        var content = GoogleOAuthSupport.GetRawString(args, "content") ?? string.Empty;
+        var rawMime = GoogleOAuthSupport.GetRawString(args, "mime_type");
+        var mime = string.IsNullOrEmpty(rawMime)
+            ? "text/plain"
+            : GoogleOAuthSupport.ValidateHeaderSafe(rawMime, "mime_type");
+
+        if (string.IsNullOrWhiteSpace(mime))
+        {
+            mime = "text/plain";
+        }
+
+        // Validasi ketat mime_type untuk mencegah MIME header injection pada body multipart
+        if (!GoogleOAuthSupport.IsValidMimeType(mime))
+        {
+            throw new ArgumentException($"Invalid MIME type '{mime}'. Expected format 'type/subtype' without control characters.");
+        }
+
+        var rawParentId = GoogleOAuthSupport.GetRawString(args, "parent_id");
+        var parentId = GoogleOAuthSupport.ValidateHeaderSafe(rawParentId, "parent_id");
 
         var meta = new JsonObject { ["name"] = name, ["mimeType"] = mime };
         if (!string.IsNullOrWhiteSpace(parentId)) meta["parents"] = new JsonArray(parentId);

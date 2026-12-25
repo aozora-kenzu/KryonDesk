@@ -45,9 +45,9 @@ public sealed class GeminiClient : IAiProviderClient
                 setupError = $"HTTP {(int)resp.StatusCode} {resp.ReasonPhrase}: {(body.Length > 400 ? body[..400] + "..." : body)}";
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            setupError = ex.Message;
+            setupError = FormatRequestException(ex);
         }
 
         if (setupError is not null || resp is null)
@@ -58,31 +58,157 @@ public sealed class GeminiClient : IAiProviderClient
         }
 
         using (resp)
-        using (var stream = await resp.Content.ReadAsStreamAsync(cancellationToken))
-        using (var reader = new StreamReader(stream, Encoding.UTF8))
         {
-            TokenUsage? usage = null;
-            while (await reader.ReadLineAsync(cancellationToken) is { } line)
+            // Cek Content-Type HTTP 200: jika application/json, baca & parse respons non-streaming atau error
+            var mediaType = resp.Content.Headers.ContentType?.MediaType;
+            if (IsJsonContentType(mediaType))
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (string.IsNullOrWhiteSpace(line) || !line.StartsWith("data:", StringComparison.Ordinal))
+                string? jsonBody = null;
+                string? bodyReadError = null;
+                try
                 {
-                    continue;
+                    jsonBody = await resp.Content.ReadAsStringAsync(cancellationToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                {
+                    bodyReadError = FormatRequestException(ex);
                 }
 
-                var data = line[5..].Trim();
-                foreach (var evt in ParseSseChunk(data, ref usage))
+                if (bodyReadError is not null)
+                {
+                    yield return new AiStreamEvent { Kind = AiStreamEventKind.Error, Text = bodyReadError };
+                    yield break;
+                }
+
+                foreach (var evt in ParseNonStreamingJsonResponse(jsonBody ?? string.Empty))
                 {
                     yield return evt;
+                    if (evt.Kind == AiStreamEventKind.Error)
+                    {
+                        yield break;
+                    }
                 }
+                yield break;
             }
 
-            if (usage is not null)
+            Stream? stream = null;
+            string? streamOpenError = null;
+            try
             {
-                yield return new AiStreamEvent { Kind = AiStreamEventKind.Usage, Usage = usage };
+                stream = await resp.Content.ReadAsStreamAsync(cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                streamOpenError = FormatRequestException(ex);
             }
 
-            yield return new AiStreamEvent { Kind = AiStreamEventKind.Completed };
+            if (streamOpenError is not null || stream is null)
+            {
+                stream?.Dispose();
+                yield return new AiStreamEvent { Kind = AiStreamEventKind.Error, Text = streamOpenError ?? "Failed to open response stream." };
+                yield break;
+            }
+
+            using (stream)
+            using (var reader = new StreamReader(stream, Encoding.UTF8))
+            {
+                TokenUsage? usage = null;
+                var dataBuffer = new StringBuilder();
+                string? streamReadError = null;
+
+                while (true)
+                {
+                    string? line;
+                    try
+                    {
+                        line = await reader.ReadLineAsync(cancellationToken);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                    {
+                        streamReadError = FormatRequestException(ex);
+                        break;
+                    }
+
+                    if (line is null)
+                    {
+                        break;
+                    }
+
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    // Framing SSE standar: dispatch akumulasi multi-line data: saat baris kosong diterima
+                    if (line.Length == 0)
+                    {
+                        if (dataBuffer.Length == 0)
+                        {
+                            continue;
+                        }
+
+                        var data = dataBuffer.ToString().Trim();
+                        dataBuffer.Clear();
+                        if (string.IsNullOrEmpty(data))
+                        {
+                            continue;
+                        }
+
+                        foreach (var evt in ParseSseChunk(data, ref usage))
+                        {
+                            yield return evt;
+                            if (evt.Kind == AiStreamEventKind.Error)
+                            {
+                                yield break;
+                            }
+                        }
+                        continue;
+                    }
+
+                    if (line.StartsWith(':'))
+                    {
+                        continue;
+                    }
+
+                    if (line.StartsWith("data:", StringComparison.Ordinal))
+                    {
+                        var part = line.Length > 5 && line[5] == ' ' ? line[6..] : line[5..];
+                        if (dataBuffer.Length > 0)
+                        {
+                            dataBuffer.Append('\n');
+                        }
+                        dataBuffer.Append(part);
+                    }
+                }
+
+                if (streamReadError is not null)
+                {
+                    yield return new AiStreamEvent { Kind = AiStreamEventKind.Error, Text = streamReadError };
+                    yield break;
+                }
+
+                // Flush sisa buffer SSE jika EOF terjadi tanpa baris kosong penutup
+                if (dataBuffer.Length > 0)
+                {
+                    var remaining = dataBuffer.ToString().Trim();
+                    dataBuffer.Clear();
+                    if (!string.IsNullOrEmpty(remaining))
+                    {
+                        foreach (var evt in ParseSseChunk(remaining, ref usage))
+                        {
+                            yield return evt;
+                            if (evt.Kind == AiStreamEventKind.Error)
+                            {
+                                yield break;
+                            }
+                        }
+                    }
+                }
+
+                if (usage is not null)
+                {
+                    yield return new AiStreamEvent { Kind = AiStreamEventKind.Usage, Usage = usage };
+                }
+
+                yield return new AiStreamEvent { Kind = AiStreamEventKind.Completed };
+            }
         }
     }
 
@@ -91,45 +217,77 @@ public sealed class GeminiClient : IAiProviderClient
         string apiKey,
         CancellationToken cancellationToken = default)
     {
+        const int maxPages = 10;
         var baseUrl = NormalizeBaseUrl(provider.BaseUrl);
-        using var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/v1beta/models");
-        ApplyHeaders(req, provider, apiKey);
-
-        using var resp = await _http.SendAsync(req, cancellationToken);
-        if (!resp.IsSuccessStatusCode)
-        {
-            var err = await resp.Content.ReadAsStringAsync(cancellationToken);
-            throw new InvalidOperationException($"Failed to fetch Gemini models (HTTP {(int)resp.StatusCode}): {err}");
-        }
-
-        var json = await resp.Content.ReadAsStringAsync(cancellationToken);
-        var root = JsonNode.Parse(json);
         var list = new List<ModelDescriptor>();
-        if (root?["models"] is JsonArray models)
+        var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenTokens = new HashSet<string>(StringComparer.Ordinal);
+        string? pageToken = null;
+
+        for (var page = 0; page < maxPages; page++)
         {
-            foreach (var item in models)
+            var url = string.IsNullOrEmpty(pageToken)
+                ? $"{baseUrl}/v1beta/models"
+                : $"{baseUrl}/v1beta/models?pageToken={Uri.EscapeDataString(pageToken)}";
+
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            ApplyHeaders(req, provider, apiKey);
+
+            using var resp = await _http.SendAsync(req, cancellationToken);
+            if (!resp.IsSuccessStatusCode)
             {
-                var methods = item?["supportedGenerationMethods"]?.AsArray();
-                var supportsGenerate = methods?.Any(m => m?.GetValue<string>() == "generateContent") == true;
-                if (!supportsGenerate) continue;
-
-                var fullName = item?["name"]?.GetValue<string>() ?? string.Empty;
-                var id = fullName.StartsWith("models/", StringComparison.OrdinalIgnoreCase) ? fullName[7..] : fullName;
-                if (string.IsNullOrWhiteSpace(id)) continue;
-
-                var model = new ModelDescriptor
-                {
-                    Id = id,
-                    DisplayName = item?["displayName"]?.GetValue<string>() ?? id,
-                    ProviderId = provider.Id,
-                    ProviderName = provider.Name,
-                    ProviderKind = provider.Kind,
-                    ContextWindow = item?["inputTokenLimit"]?.GetValue<int>() ?? 1_048_576,
-                    SupportsTools = true
-                };
-                ModelEffortDetector.Apply(model);
-                list.Add(model);
+                var err = await resp.Content.ReadAsStringAsync(cancellationToken);
+                throw new InvalidOperationException($"Failed to fetch Gemini models (HTTP {(int)resp.StatusCode}): {err}");
             }
+
+            var json = await resp.Content.ReadAsStringAsync(cancellationToken);
+            var root = JsonNode.Parse(json) as JsonObject;
+            if (root?["models"] is JsonArray models)
+            {
+                foreach (var item in models)
+                {
+                    if (item is not JsonObject itemObj) continue;
+                    if (itemObj["supportedGenerationMethods"] is not JsonArray methods) continue;
+                    var supportsGenerate = methods.Any(m =>
+                        m is JsonValue mv &&
+                        mv.TryGetValue<string>(out var methodName) &&
+                        string.Equals(methodName, "generateContent", StringComparison.Ordinal));
+                    if (!supportsGenerate) continue;
+
+                    var fullName = itemObj["name"] is JsonValue nameVal && nameVal.TryGetValue<string>(out var n)
+                        ? n
+                        : string.Empty;
+                    var id = fullName.StartsWith("models/", StringComparison.OrdinalIgnoreCase) ? fullName[7..] : fullName;
+                    if (string.IsNullOrWhiteSpace(id) || !seenIds.Add(id)) continue;
+
+                    var displayName = itemObj["displayName"] is JsonValue dispVal && dispVal.TryGetValue<string>(out var d) && !string.IsNullOrWhiteSpace(d)
+                        ? d
+                        : id;
+                    var ctxLimit = TryReadInt(itemObj["inputTokenLimit"]);
+
+                    var model = new ModelDescriptor
+                    {
+                        Id = id,
+                        DisplayName = displayName,
+                        ProviderId = provider.Id,
+                        ProviderName = provider.Name,
+                        ProviderKind = provider.Kind,
+                        ContextWindow = ctxLimit > 0 ? ctxLimit : 1_048_576,
+                        SupportsTools = true
+                    };
+                    ModelEffortDetector.Apply(model);
+                    list.Add(model);
+                }
+            }
+
+            var nextToken = root?["nextPageToken"] is JsonValue tokVal && tokVal.TryGetValue<string>(out var tok)
+                ? tok.Trim()
+                : null;
+            if (string.IsNullOrEmpty(nextToken) || !seenTokens.Add(nextToken))
+            {
+                break;
+            }
+            pageToken = nextToken;
         }
 
         return [.. list.OrderBy(m => m.Id, StringComparer.OrdinalIgnoreCase)];
@@ -157,32 +315,40 @@ public sealed class GeminiClient : IAiProviderClient
         JsonNode? root;
         try { root = JsonNode.Parse(dataJson); }
         catch { return events; }
-        if (root is null) return events;
+        if (root is not JsonObject rootObj) return events;
 
-        if (root["error"]?["message"]?.GetValue<string>() is { Length: > 0 } errMsg)
+        if (rootObj["error"] is JsonObject errObj &&
+            errObj["message"] is JsonValue errMsgVal &&
+            errMsgVal.TryGetValue<string>(out var errMsg) &&
+            errMsg.Length > 0)
         {
             events.Add(new AiStreamEvent { Kind = AiStreamEventKind.Error, Text = errMsg });
             return events;
         }
 
-        if (root["usageMetadata"] is JsonObject um)
+        if (rootObj["usageMetadata"] is JsonObject um)
         {
             usage = new TokenUsage
             {
-                InputTokens = um["promptTokenCount"]?.GetValue<int>() ?? 0,
-                OutputTokens = um["candidatesTokenCount"]?.GetValue<int>() ?? 0,
-                ReasoningTokens = um["thoughtsTokenCount"]?.GetValue<int>() ?? 0
+                InputTokens = TryReadInt(um["promptTokenCount"]),
+                OutputTokens = TryReadInt(um["candidatesTokenCount"]),
+                ReasoningTokens = TryReadInt(um["thoughtsTokenCount"])
             };
         }
 
-        var parts = root["candidates"]?[0]?["content"]?["parts"]?.AsArray();
-        if (parts is null) return events;
+        if (rootObj["candidates"] is not JsonArray { Count: > 0 } candidates ||
+            candidates[0] is not JsonObject firstCandidate ||
+            firstCandidate["content"] is not JsonObject contentObj ||
+            contentObj["parts"] is not JsonArray parts)
+        {
+            return events;
+        }
 
         foreach (var part in parts)
         {
-            if (part is null) continue;
-            var isThought = part["thought"]?.GetValue<bool>() == true;
-            var text = part["text"]?.GetValue<string>();
+            if (part is not JsonObject partObj) continue;
+            var isThought = partObj["thought"] is JsonValue thoughtVal && thoughtVal.TryGetValue<bool>(out var thoughtFlag) && thoughtFlag;
+            var text = partObj["text"] is JsonValue textVal && textVal.TryGetValue<string>(out var t) ? t : null;
             if (!string.IsNullOrEmpty(text))
             {
                 events.Add(new AiStreamEvent
@@ -192,9 +358,9 @@ public sealed class GeminiClient : IAiProviderClient
                 });
             }
 
-            if (part["functionCall"] is JsonObject fc)
+            if (partObj["functionCall"] is JsonObject fc)
             {
-                var name = fc["name"]?.GetValue<string>() ?? string.Empty;
+                var name = fc["name"] is JsonValue nameVal && nameVal.TryGetValue<string>(out var n) ? n : string.Empty;
                 var argsJson = fc["args"]?.ToJsonString() ?? "{}";
                 if (!string.IsNullOrWhiteSpace(name))
                 {
@@ -215,30 +381,162 @@ public sealed class GeminiClient : IAiProviderClient
         return events;
     }
 
+    private static int TryReadInt(JsonNode? node)
+    {
+        if (node is not JsonValue val) return 0;
+        if (val.TryGetValue<int>(out var i)) return i;
+        if (val.TryGetValue<long>(out var l)) return (int)Math.Clamp(l, int.MinValue, int.MaxValue);
+        if (val.TryGetValue<double>(out var d) && double.IsFinite(d)) return (int)Math.Clamp(Math.Round(d), int.MinValue, int.MaxValue);
+        return 0;
+    }
+
+    internal static List<AiStreamEvent> ParseNonStreamingJsonResponse(string jsonBody)
+    {
+        var events = new List<AiStreamEvent>();
+        if (string.IsNullOrWhiteSpace(jsonBody))
+        {
+            events.Add(new AiStreamEvent { Kind = AiStreamEventKind.Error, Text = "Empty JSON response from Gemini." });
+            return events;
+        }
+
+        JsonNode? root;
+        try { root = JsonNode.Parse(jsonBody); }
+        catch (Exception ex)
+        {
+            events.Add(new AiStreamEvent { Kind = AiStreamEventKind.Error, Text = $"Invalid JSON response from Gemini: {ex.Message}" });
+            return events;
+        }
+
+        TokenUsage? usage = null;
+        if (root is JsonObject rootObj)
+        {
+            if (TryExtractNonStreamingError(rootObj, out var errMsg))
+            {
+                events.Add(new AiStreamEvent { Kind = AiStreamEventKind.Error, Text = errMsg });
+                return events;
+            }
+
+            if (rootObj["candidates"] is not JsonArray)
+            {
+                events.Add(new AiStreamEvent
+                {
+                    Kind = AiStreamEventKind.Error,
+                    Text = $"Unexpected JSON response instead of SSE stream: {(jsonBody.Length > 400 ? jsonBody[..400] + "..." : jsonBody)}"
+                });
+                return events;
+            }
+
+            foreach (var evt in ParseSseChunk(jsonBody, ref usage))
+            {
+                events.Add(evt);
+                if (evt.Kind == AiStreamEventKind.Error) return events;
+            }
+        }
+        else if (root is JsonArray arr)
+        {
+            foreach (var elem in arr)
+            {
+                if (elem is not JsonObject elemObj) continue;
+                if (TryExtractNonStreamingError(elemObj, out var errMsg))
+                {
+                    events.Add(new AiStreamEvent { Kind = AiStreamEventKind.Error, Text = errMsg });
+                    return events;
+                }
+
+                foreach (var evt in ParseSseChunk(elemObj.ToJsonString(), ref usage))
+                {
+                    events.Add(evt);
+                    if (evt.Kind == AiStreamEventKind.Error) return events;
+                }
+            }
+        }
+        else
+        {
+            events.Add(new AiStreamEvent
+            {
+                Kind = AiStreamEventKind.Error,
+                Text = $"Unexpected JSON response instead of SSE stream: {(jsonBody.Length > 400 ? jsonBody[..400] + "..." : jsonBody)}"
+            });
+            return events;
+        }
+
+        if (usage is not null)
+        {
+            events.Add(new AiStreamEvent { Kind = AiStreamEventKind.Usage, Usage = usage });
+        }
+
+        events.Add(new AiStreamEvent { Kind = AiStreamEventKind.Completed });
+        return events;
+    }
+
+    private static bool TryExtractNonStreamingError(JsonObject rootObj, out string errorMessage)
+    {
+        errorMessage = string.Empty;
+        if (rootObj["error"] is not { } errNode) return false;
+
+        if (errNode is JsonObject errObj)
+        {
+            if (errObj["message"] is JsonValue msgVal && msgVal.TryGetValue<string>(out var msg) && !string.IsNullOrWhiteSpace(msg))
+            {
+                errorMessage = msg;
+                return true;
+            }
+            errorMessage = errObj.ToJsonString();
+            return true;
+        }
+
+        if (errNode is JsonValue strVal && strVal.TryGetValue<string>(out var raw) && !string.IsNullOrWhiteSpace(raw))
+        {
+            errorMessage = raw;
+            return true;
+        }
+
+        errorMessage = errNode.ToJsonString();
+        return true;
+    }
+
+    private static bool IsJsonContentType(string? mediaType)
+        => string.Equals(mediaType, "application/json", StringComparison.OrdinalIgnoreCase)
+           || (mediaType is not null && mediaType.EndsWith("+json", StringComparison.OrdinalIgnoreCase));
+
+    private static string FormatRequestException(Exception ex)
+        => ex is OperationCanceledException
+            ? "Request timed out while waiting for Gemini."
+            : ex.Message;
+
     internal static JsonObject BuildPayload(AiChatRequest request)
     {
         var contents = new JsonArray();
-        foreach (var msg in request.Messages)
+        for (var i = 0; i < request.Messages.Count; i++)
         {
+            var msg = request.Messages[i];
             if (msg.Role == "tool" && msg.ToolResult is not null)
             {
+                // Gabungkan semua functionResponse berturut-turut ke satu turn role=user (menghindari HTTP 400 INVALID_ARGUMENT)
+                var responseParts = new JsonArray();
+                while (i < request.Messages.Count &&
+                       request.Messages[i].Role == "tool" &&
+                       request.Messages[i].ToolResult is { } tr)
+                {
+                    responseParts.Add(new JsonObject
+                    {
+                        ["functionResponse"] = new JsonObject
+                        {
+                            ["name"] = tr.ToolName,
+                            ["response"] = new JsonObject
+                            {
+                                ["result"] = tr.Content
+                            }
+                        }
+                    });
+                    i++;
+                }
+                i--;
+
                 contents.Add(new JsonObject
                 {
                     ["role"] = "user",
-                    ["parts"] = new JsonArray
-                    {
-                        new JsonObject
-                        {
-                            ["functionResponse"] = new JsonObject
-                            {
-                                ["name"] = msg.ToolResult.ToolName,
-                                ["response"] = new JsonObject
-                                {
-                                    ["result"] = msg.ToolResult.Content
-                                }
-                            }
-                        }
-                    }
+                    ["parts"] = responseParts
                 });
             }
             else if (msg.Role == "assistant" && msg.ToolCalls.Count > 0)
@@ -312,7 +610,7 @@ public sealed class GeminiClient : IAiProviderClient
                 ThinkingEffort.Low => 2048,
                 ThinkingEffort.Medium => 8192,
                 ThinkingEffort.High => 16384,
-                ThinkingEffort.ExtraHigh => 24576,
+                ThinkingEffort.ExtraHigh or ThinkingEffort.Max => 24576,
                 _ => 0
             };
             if (budget > 0)
@@ -375,11 +673,22 @@ public sealed class GeminiClient : IAiProviderClient
         {
             if (!string.IsNullOrWhiteSpace(kv.Key) && !string.IsNullOrWhiteSpace(kv.Value))
             {
-                req.Headers.TryAddWithoutValidation(kv.Key.Trim(), kv.Value.Trim());
+                var headerName = kv.Key.Trim();
+                // Hapus header lama agar custom header tidak terduplikasi dengan header bawaan
+                req.Headers.Remove(headerName);
+                req.Headers.TryAddWithoutValidation(headerName, kv.Value.Trim());
             }
         }
     }
 
     private static string NormalizeBaseUrl(string url)
-        => (string.IsNullOrWhiteSpace(url) ? "https://generativelanguage.googleapis.com" : url.Trim()).TrimEnd('/');
+    {
+        var normalized = (string.IsNullOrWhiteSpace(url) ? "https://generativelanguage.googleapis.com" : url.Trim()).TrimEnd('/');
+        // Normalisasi suffix /v1beta agar custom BaseUrl tidak membentuk path ganda /v1beta/v1beta/models
+        while (normalized.EndsWith("/v1beta", StringComparison.OrdinalIgnoreCase))
+        {
+            normalized = normalized[..^7].TrimEnd('/');
+        }
+        return string.IsNullOrWhiteSpace(normalized) ? "https://generativelanguage.googleapis.com" : normalized;
+    }
 }

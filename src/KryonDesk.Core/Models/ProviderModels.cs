@@ -24,6 +24,7 @@ public sealed class ProviderConfig
     public string BaseUrl { get; set; } = string.Empty;
     public string EncryptedApiKey { get; set; } = string.Empty;
     public string OrganizationId { get; set; } = string.Empty;
+    [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
     public Dictionary<string, string> CustomHeaders { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public string DefaultModel { get; set; } = string.Empty;
     public bool Enabled { get; set; } = true;

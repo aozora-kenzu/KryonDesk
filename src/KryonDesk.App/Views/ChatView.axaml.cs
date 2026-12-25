@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -9,6 +10,7 @@ using Avalonia.Media.Transformation;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using KryonDesk.App.Services;
 using KryonDesk.App.ViewModels;
 using KryonDesk.Core.Agent;
 using KryonDesk.Core.Models;
@@ -39,6 +41,10 @@ public sealed partial class ChatView : UserControl
     private ScrollViewer? _chatScrollViewer;
     private MainWindowViewModel? _subscribedVm;
     private DispatcherTimer? _smoothScrollTimer;
+    private DispatcherTimer? _scrollNavHideTimer;
+    private DispatcherTimer? _orchestratorCloseTimer;
+    private DispatcherTimer? _effortCloseTimer;
+    private DispatcherTimer? _usageCloseTimer;
 
     public ChatView()
     {
@@ -57,10 +63,19 @@ public sealed partial class ChatView : UserControl
     {
         base.OnAttachedToVisualTree(e);
         AttachVmSubscription();
+        // Pasang ulang ScrollViewer saat re-attach karena TemplateApplied tidak dipanggil ulang
+        if (_chatScrollViewer is null)
+        {
+            var scrollViewer = MessagesItemsControl.GetVisualChildren()
+                .OfType<ScrollViewer>()
+                .FirstOrDefault(s => s.Name == "PART_ScrollViewer");
+            AttachChatScrollViewer(scrollViewer);
+        }
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        StopPopupAndScrollTimers();
         DetachChatScrollViewer();
         if (_subscribedVm is not null)
         {
@@ -69,6 +84,14 @@ public sealed partial class ChatView : UserControl
             _subscribedVm = null;
         }
         base.OnDetachedFromVisualTree(e);
+    }
+
+    private void StopPopupAndScrollTimers()
+    {
+        _scrollNavHideTimer?.Stop();
+        _orchestratorCloseTimer?.Stop();
+        _effortCloseTimer?.Stop();
+        _usageCloseTimer?.Stop();
     }
 
     private void DetachChatScrollViewer()
@@ -89,9 +112,14 @@ public sealed partial class ChatView : UserControl
 
     private void OnMessagesTemplateApplied(object? sender, TemplateAppliedEventArgs e)
     {
+        AttachChatScrollViewer(e.NameScope.Find<ScrollViewer>("PART_ScrollViewer"));
+    }
+
+    private void AttachChatScrollViewer(ScrollViewer? scrollViewer)
+    {
         DetachChatScrollViewer();
 
-        _chatScrollViewer = e.NameScope.Find<ScrollViewer>("PART_ScrollViewer");
+        _chatScrollViewer = scrollViewer;
         if (_chatScrollViewer is not null)
         {
             _chatScrollViewer.ScrollChanged += OnChatScrollChanged;
@@ -289,7 +317,7 @@ public sealed partial class ChatView : UserControl
     }
 
     private bool ShouldUseSmoothStreamScroll()
-        => Vm is { IsGenerating: true, ReducedMotion: false };
+        => Vm is { IsGenerating: true } vm && AppAnimationPolicy.ShouldAnimate(vm.ReducedMotion);
 
     private void StopSmoothScrollChase()
     {
@@ -556,20 +584,31 @@ public sealed partial class ChatView : UserControl
 
     private async void OnPickNewProjectClick(object? sender, RoutedEventArgs e)
     {
-        ProjectSelectorButton.Flyout?.Hide();
-        var top = TopLevel.GetTopLevel(this);
-        if (top is null || Vm is null) return;
-
-        var folders = await top.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        try
         {
-            Title = "Select Project Folder",
-            AllowMultiple = false
-        });
+            ProjectSelectorButton.Flyout?.Hide();
+            var top = TopLevel.GetTopLevel(this);
+            if (top is null || Vm is null) return;
 
-        var path = folders.FirstOrDefault()?.TryGetLocalPath();
-        if (!string.IsNullOrWhiteSpace(path))
+            var folders = await top.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+            {
+                Title = "Select Project Folder",
+                AllowMultiple = false
+            });
+
+            var path = folders.FirstOrDefault()?.TryGetLocalPath();
+            if (!string.IsNullOrWhiteSpace(path))
+            {
+                Vm.AddProjectFolder(path);
+            }
+        }
+        catch (OperationCanceledException)
         {
-            Vm.AddProjectFolder(path);
+            // Dibatalkan oleh pengguna
+        }
+        catch (Exception ex)
+        {
+            ReportUiError("select project folder", ex);
         }
     }
 
@@ -808,85 +847,143 @@ public sealed partial class ChatView : UserControl
 
     private async void OnAttachImagesClick(object? sender, RoutedEventArgs e)
     {
-        AddContextButton.Flyout?.Hide();
-        var top = TopLevel.GetTopLevel(this);
-        if (top is null || Vm is null) return;
-
-        var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        try
         {
-            Title = "Attach Images",
-            AllowMultiple = true,
-            FileTypeFilter =
-            [
-                new FilePickerFileType("Images")
-                {
-                    Patterns = ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.gif", "*.bmp"]
-                }
-            ]
-        });
+            AddContextButton.Flyout?.Hide();
+            var top = TopLevel.GetTopLevel(this);
+            if (top is null || Vm is null) return;
 
-        foreach (var f in files)
-        {
-            var path = f.TryGetLocalPath();
-            if (!string.IsNullOrWhiteSpace(path))
+            var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                Vm.AttachImageFile(path);
+                Title = "Attach Images",
+                AllowMultiple = true,
+                FileTypeFilter =
+                [
+                    new FilePickerFileType("Images")
+                    {
+                        Patterns = ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.gif", "*.bmp"]
+                    }
+                ]
+            });
+
+            foreach (var f in files)
+            {
+                var path = f.TryGetLocalPath();
+                if (!string.IsNullOrWhiteSpace(path))
+                {
+                    Vm.AttachImageFile(path);
+                }
             }
+        }
+        catch (OperationCanceledException)
+        {
+            // Dibatalkan oleh pengguna
+        }
+        catch (Exception ex)
+        {
+            ReportUiError("attach images", ex);
         }
     }
 
     private async void OnAttachFilesClick(object? sender, RoutedEventArgs e)
     {
-        AddContextButton.Flyout?.Hide();
-        var top = TopLevel.GetTopLevel(this);
-        if (top is null || Vm is null) return;
-
-        var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        try
         {
-            Title = "Attach Files",
-            AllowMultiple = true
-        });
+            AddContextButton.Flyout?.Hide();
+            var top = TopLevel.GetTopLevel(this);
+            if (top is null || Vm is null) return;
 
-        foreach (var f in files)
-        {
-            var path = f.TryGetLocalPath();
-            if (!string.IsNullOrWhiteSpace(path))
+            var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                Vm.AttachFile(path);
+                Title = "Attach Files",
+                AllowMultiple = true
+            });
+
+            foreach (var f in files)
+            {
+                var path = f.TryGetLocalPath();
+                if (!string.IsNullOrWhiteSpace(path))
+                {
+                    Vm.AttachFile(path);
+                }
             }
+        }
+        catch (OperationCanceledException)
+        {
+            // Dibatalkan oleh pengguna
+        }
+        catch (Exception ex)
+        {
+            ReportUiError("attach files", ex);
         }
     }
 
     private async void OnAttachFolderClick(object? sender, RoutedEventArgs e)
     {
-        AddContextButton.Flyout?.Hide();
-        var top = TopLevel.GetTopLevel(this);
-        if (top is null || Vm is null) return;
-
-        var folders = await top.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        try
         {
-            Title = "Attach Folder",
-            AllowMultiple = false
-        });
+            AddContextButton.Flyout?.Hide();
+            var top = TopLevel.GetTopLevel(this);
+            if (top is null || Vm is null) return;
 
-        var path = folders.FirstOrDefault()?.TryGetLocalPath();
-        if (!string.IsNullOrWhiteSpace(path))
+            var folders = await top.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+            {
+                Title = "Attach Folder",
+                AllowMultiple = false
+            });
+
+            var path = folders.FirstOrDefault()?.TryGetLocalPath();
+            if (!string.IsNullOrWhiteSpace(path))
+            {
+                Vm.AttachFolder(path);
+            }
+        }
+        catch (OperationCanceledException)
         {
-            Vm.AttachFolder(path);
+            // Dibatalkan oleh pengguna
+        }
+        catch (Exception ex)
+        {
+            ReportUiError("attach folder", ex);
         }
     }
 
     private async void OnCopyMessageClick(object? sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: string text })
+        try
         {
-            var top = TopLevel.GetTopLevel(this);
-            if (top?.Clipboard is not null)
+            if (sender is Button { Tag: string text })
             {
-                await top.Clipboard.SetTextAsync(text);
-                Vm?.ShowToast("Copied response to clipboard.", "success");
+                var top = TopLevel.GetTopLevel(this);
+                if (top?.Clipboard is not null)
+                {
+                    await top.Clipboard.SetTextAsync(text);
+                    Vm?.ShowToast("Copied response to clipboard.", "success");
+                }
             }
         }
+        catch (Exception ex)
+        {
+            ReportUiError("copy response to clipboard", ex);
+        }
+    }
+
+    private void ReportUiError(string action, Exception ex)
+    {
+        var safeMsg = Program.RedactText(ex.Message);
+        Trace.TraceError($"[ChatView] Failed to {action}: {safeMsg}");
+        try
+        {
+            if (Dispatcher.UIThread.CheckAccess())
+            {
+                Vm?.ShowToast($"Failed to {action}: {safeMsg}", "error");
+            }
+            else
+            {
+                Dispatcher.UIThread.Post(() => Vm?.ShowToast($"Failed to {action}: {safeMsg}", "error"));
+            }
+        }
+        catch { }
     }
 
     private void OnFeedbackUpClick(object? sender, RoutedEventArgs e)
@@ -1015,6 +1112,7 @@ public sealed partial class ChatView : UserControl
     {
         _isPointerInScrollNav = true;
         _scrollNavHideVersion++;
+        _scrollNavHideTimer?.Stop();
     }
 
     private void OnScrollNavPointerExited(object? sender, PointerEventArgs e)
@@ -1045,20 +1143,22 @@ public sealed partial class ChatView : UserControl
 
     private void ScheduleHideScrollButtons()
     {
-        var version = ++_scrollNavHideVersion;
-        _ = Task.Run(async () =>
+        _scrollNavHideVersion++;
+        if (_scrollNavHideTimer is null)
         {
-            await Task.Delay(1800);
-            await Dispatcher.UIThread.InvokeAsync(() =>
+            _scrollNavHideTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(1800), DispatcherPriority.Background, (_, _) =>
             {
-                if (!_isPointerInScrollNav && version == _scrollNavHideVersion)
+                _scrollNavHideTimer?.Stop();
+                if (VisualRoot is not null && !_isPointerInScrollNav)
                 {
                     _isScrollNavActive = false;
                     ApplyScrollButtonState(ScrollUpButton, false, -6);
                     ApplyScrollButtonState(ScrollDownButton, false, 6);
                 }
             });
-        });
+        }
+        _scrollNavHideTimer.Stop();
+        _scrollNavHideTimer.Start();
     }
 
     private void OnModelFlyoutOpened(object? sender, EventArgs e)
@@ -1077,9 +1177,15 @@ public sealed partial class ChatView : UserControl
         _isPointerInUsageArea = false;
         _isPointerInOrchestratorArea = false;
         _isPointerInEffortArea = false;
+        _orchestratorCloseTimer?.Stop();
+        _effortCloseTimer?.Stop();
+        _usageCloseTimer?.Stop();
         UsageHoverPopup.IsOpen = false;
         OrchestratorHoverPopup.IsOpen = false;
         EffortHoverPopup.IsOpen = false;
+        // Lepas referensi Button item lama agar dapat di-GC setelah ModelGroups di-rebuild
+        OrchestratorHoverPopup.PlacementTarget = ModelListScrollViewer;
+        EffortHoverPopup.PlacementTarget = ModelListScrollViewer;
     }
 
     private void OnModelSearchToggleClick(object? sender, RoutedEventArgs e)
@@ -1115,10 +1221,12 @@ public sealed partial class ChatView : UserControl
             if (item.IsOrchestratorGroup)
             {
                 _isPointerInEffortArea = false;
+                _effortCloseTimer?.Stop();
                 EffortHoverPopup.IsOpen = false;
 
                 _isPointerInOrchestratorArea = true;
                 _orchestratorHoverCloseVersion++;
+                _orchestratorCloseTimer?.Stop();
                 Vm.PrepareOrchestratorHover(item);
                 OrchestratorHoverPopup.PlacementTarget = (Control)sender;
                 OrchestratorHoverPopup.IsOpen = true;
@@ -1126,17 +1234,20 @@ public sealed partial class ChatView : UserControl
             }
 
             _isPointerInOrchestratorArea = false;
+            _orchestratorCloseTimer?.Stop();
             OrchestratorHoverPopup.IsOpen = false;
 
             if (!item.HasMultipleEfforts)
             {
                 _isPointerInEffortArea = false;
+                _effortCloseTimer?.Stop();
                 EffortHoverPopup.IsOpen = false;
                 return;
             }
 
             _isPointerInEffortArea = true;
             _effortHoverCloseVersion++;
+            _effortCloseTimer?.Stop();
             Vm.PrepareEffortHover(item);
             EffortHoverPopup.PlacementTarget = (Control)sender;
             EffortHoverPopup.IsOpen = true;
@@ -1159,6 +1270,7 @@ public sealed partial class ChatView : UserControl
     {
         _isPointerInOrchestratorArea = true;
         _orchestratorHoverCloseVersion++;
+        _orchestratorCloseTimer?.Stop();
     }
 
     private void OnOrchestratorPopupPointerExited(object? sender, PointerEventArgs e)
@@ -1186,16 +1298,19 @@ public sealed partial class ChatView : UserControl
         {
             _isPointerInOrchestratorArea = true;
             _orchestratorHoverCloseVersion++;
+            _orchestratorCloseTimer?.Stop();
 
             if (!subItem.HasMultipleEfforts)
             {
                 _isPointerInEffortArea = false;
+                _effortCloseTimer?.Stop();
                 EffortHoverPopup.IsOpen = false;
                 return;
             }
 
             _isPointerInEffortArea = true;
             _effortHoverCloseVersion++;
+            _effortCloseTimer?.Stop();
             Vm.PrepareEffortHover(subItem);
             EffortHoverPopup.PlacementTarget = (Control)sender;
             EffortHoverPopup.IsOpen = true;
@@ -1212,10 +1327,12 @@ public sealed partial class ChatView : UserControl
     {
         _isPointerInEffortArea = true;
         _effortHoverCloseVersion++;
+        _effortCloseTimer?.Stop();
         if (OrchestratorHoverPopup.IsOpen)
         {
             _isPointerInOrchestratorArea = true;
             _orchestratorHoverCloseVersion++;
+            _orchestratorCloseTimer?.Stop();
         }
     }
 
@@ -1245,30 +1362,32 @@ public sealed partial class ChatView : UserControl
     private void ScheduleCloseOrchestratorPopup()
     {
         _isPointerInOrchestratorArea = false;
-        var version = ++_orchestratorHoverCloseVersion;
-        _ = Task.Run(async () =>
+        _orchestratorHoverCloseVersion++;
+        if (_orchestratorCloseTimer is null)
         {
-            await Task.Delay(200);
-            await Dispatcher.UIThread.InvokeAsync(() =>
+            _orchestratorCloseTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(200), DispatcherPriority.Background, (_, _) =>
             {
-                if (!_isPointerInOrchestratorArea && !_isPointerInEffortArea && version == _orchestratorHoverCloseVersion)
+                _orchestratorCloseTimer?.Stop();
+                if (VisualRoot is not null && !_isPointerInOrchestratorArea && !_isPointerInEffortArea)
                 {
                     OrchestratorHoverPopup.IsOpen = false;
                 }
             });
-        });
+        }
+        _orchestratorCloseTimer.Stop();
+        _orchestratorCloseTimer.Start();
     }
 
     private void ScheduleCloseEffortPopup()
     {
         _isPointerInEffortArea = false;
-        var version = ++_effortHoverCloseVersion;
-        _ = Task.Run(async () =>
+        _effortHoverCloseVersion++;
+        if (_effortCloseTimer is null)
         {
-            await Task.Delay(180);
-            await Dispatcher.UIThread.InvokeAsync(() =>
+            _effortCloseTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(180), DispatcherPriority.Background, (_, _) =>
             {
-                if (!_isPointerInEffortArea && version == _effortHoverCloseVersion)
+                _effortCloseTimer?.Stop();
+                if (VisualRoot is not null && !_isPointerInEffortArea)
                 {
                     EffortHoverPopup.IsOpen = false;
                     if (!_isPointerInOrchestratorArea)
@@ -1277,7 +1396,9 @@ public sealed partial class ChatView : UserControl
                     }
                 }
             });
-        });
+        }
+        _effortCloseTimer.Stop();
+        _effortCloseTimer.Start();
     }
 
     private void OnOpenUsageFromModelFlyoutClick(object? sender, RoutedEventArgs e)
@@ -1316,6 +1437,7 @@ public sealed partial class ChatView : UserControl
         EffortHoverPopup.IsOpen = false;
         _isPointerInUsageArea = true;
         _usageHoverCloseVersion++;
+        _usageCloseTimer?.Stop();
         Vm?.OnHoverUsageTriggered();
         UsageHoverPopup.IsOpen = true;
     }
@@ -1329,6 +1451,7 @@ public sealed partial class ChatView : UserControl
     {
         _isPointerInUsageArea = true;
         _usageHoverCloseVersion++;
+        _usageCloseTimer?.Stop();
     }
 
     private void OnUsagePopupPointerExited(object? sender, PointerEventArgs e)
@@ -1339,18 +1462,20 @@ public sealed partial class ChatView : UserControl
     private void ScheduleCloseUsagePopup()
     {
         _isPointerInUsageArea = false;
-        var version = ++_usageHoverCloseVersion;
-        _ = Task.Run(async () =>
+        _usageHoverCloseVersion++;
+        if (_usageCloseTimer is null)
         {
-            await Task.Delay(180);
-            await Dispatcher.UIThread.InvokeAsync(() =>
+            _usageCloseTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(180), DispatcherPriority.Background, (_, _) =>
             {
-                if (!_isPointerInUsageArea && version == _usageHoverCloseVersion)
+                _usageCloseTimer?.Stop();
+                if (VisualRoot is not null && !_isPointerInUsageArea)
                 {
                     UsageHoverPopup.IsOpen = false;
                 }
             });
-        });
+        }
+        _usageCloseTimer.Stop();
+        _usageCloseTimer.Start();
     }
 
     private void OnImagePreviewBackdropPointerPressed(object? sender, PointerPressedEventArgs e)

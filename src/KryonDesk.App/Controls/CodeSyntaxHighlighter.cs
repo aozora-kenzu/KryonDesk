@@ -314,7 +314,7 @@ public static class CodeSyntaxHighlighter
             {
                 return ext.ToLowerInvariant() switch
                 {
-                    ".axaml" or ".xaml" or ".csproj" or ".slnx" => ".xml",
+                    ".axaml" or ".xaml" or ".csproj" or ".slnx" or ".manifest" or ".props" or ".targets" or ".config" => ".xml",
                     _ => ext.ToLowerInvariant()
                 };
             }

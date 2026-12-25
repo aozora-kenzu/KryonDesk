@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using KryonDesk.Core.Agent;
+using KryonDesk.Core.Agy;
 using KryonDesk.Core.Connectors;
 using KryonDesk.Core.Models;
 using KryonDesk.Core.Providers;
@@ -85,6 +86,8 @@ public sealed class CopilotAcpClient
             throw new InvalidOperationException("GitHub PAT is required to query Copilot CLI models.");
         }
 
+        _redactor.RegisterSecret(pat);
+
         var cwd = !string.IsNullOrWhiteSpace(workspaceDir) && Directory.Exists(workspaceDir)
             ? workspaceDir
             : _paths.AppDirectory;
@@ -139,6 +142,16 @@ public sealed class CopilotAcpClient
             Timestamp = DateTimeOffset.UtcNow
         };
 
+        // Copilot CLI selalu berjalan secara lokal sehingga tidak boleh dijalankan saat mode Host SSH aktif
+        if (ctx.HostMode == HostMode.Ssh && ctx.SshHost is not null)
+        {
+            const string sshMsg = "GitHub Copilot CLI runs locally and does not support SSH remote host mode. Switch Host to Local or choose an API provider (OpenAI/Anthropic/Gemini/OpenRouter) for SSH workspaces.";
+            assistantMsg.Content = $"> **SSH Not Supported for Copilot CLI:** {sshMsg}";
+            assistantMsg.IsError = true;
+            ctx.OnTextDelta?.Invoke(assistantMsg.Content);
+            return assistantMsg;
+        }
+
         var binary = await _binaryService.DetectAsync(ct);
         if (!binary.IsInstalled)
         {
@@ -156,6 +169,9 @@ public sealed class CopilotAcpClient
             return assistantMsg;
         }
 
+        // Daftarkan PAT aktif ke redactor sejak awal turn agar tidak pernah bocor ke UI, log, atau penyimpanan
+        _redactor.RegisterSecret(pat);
+
         var cwd = !string.IsNullOrWhiteSpace(ctx.WorkspaceRoot) && Directory.Exists(ctx.WorkspaceRoot)
             ? ctx.WorkspaceRoot
             : _paths.AppDirectory;
@@ -165,16 +181,15 @@ public sealed class CopilotAcpClient
             : ctx.ThinkingEffort;
 
         var isChatOnly = ctx.WorkspaceMode == WorkspaceMode.ChatOnly;
-        var mcpPayload = isChatOnly ? new JsonArray() : BuildMcpServersPayload(ctx.EnabledPlugins);
         await using var connectorApprovalPipe = AcpConnectorBridgeHelper.CreateTurnApprovalPipe(ctx);
-        if (connectorApprovalPipe is not null)
+        JsonObject? bridgeEntry = null;
+        if (!isChatOnly && connectorApprovalPipe is not null)
         {
-            var bridgeEntry = AcpConnectorBridgeHelper.BuildBridgeMcpServerEntry(connectorApprovalPipe.PipeName);
-            if (bridgeEntry is not null)
-            {
-                mcpPayload.Add(bridgeEntry);
-            }
+            bridgeEntry = AcpConnectorBridgeHelper.BuildBridgeMcpServerEntry(
+                connectorApprovalPipe.PipeName,
+                approvalAuthToken: connectorApprovalPipe.AuthToken);
         }
+        var mcpPayload = isChatOnly ? new JsonArray() : BuildMcpServersPayload(ctx.EnabledPlugins, bridgeEntry, _log);
         var contentBuilder = new StringBuilder();
         var reasoningBuilder = new StringBuilder();
         var stepMap = new Dictionary<string, AgentStepItem>(StringComparer.OrdinalIgnoreCase);
@@ -191,38 +206,53 @@ public sealed class CopilotAcpClient
 
         var hadToolSinceLastText = false;
         var subagentFilter = new AcpSubagentOutputFilter();
-        var titleFilter = ctx.RequestInlineSessionTitle
-            ? new SessionTitleTagFilter(title => ctx.OnSessionTitleDetected?.Invoke(title))
-            : null;
+        // Selalu aktifkan filter <session_title> di semua turn ACP agar tag tidak pernah bocor meski muncul ulang di turn lanjutan
+        var titleFilter = new SessionTitleTagFilter(
+            ctx.RequestInlineSessionTitle ? (title => ctx.OnSessionTitleDetected?.Invoke(title)) : null);
 
         void EmitCleanDelta(string cleanText)
         {
             if (string.IsNullOrEmpty(cleanText)) return;
+            var safeText = _redactor.Redact(cleanText);
             if (hadToolSinceLastText && contentBuilder.Length > 0 && !contentBuilder.ToString().EndsWith('\n'))
             {
                 contentBuilder.Append("\n\n");
             }
             hadToolSinceLastText = false;
-            contentBuilder.Append(cleanText);
-            ctx.OnTextDelta?.Invoke(cleanText);
+            contentBuilder.Append(safeText);
+            ctx.OnTextDelta?.Invoke(safeText);
         }
 
         session.OnTextDelta = delta =>
         {
             var clean = subagentFilter.ProcessDelta(delta);
-            if (titleFilter is not null)
-            {
-                clean = titleFilter.ProcessDelta(clean);
-            }
+            clean = titleFilter.ProcessDelta(clean);
             EmitCleanDelta(clean);
         };
         session.OnReasoningDelta = delta =>
         {
-            reasoningBuilder.Append(delta);
-            ctx.OnReasoningDelta?.Invoke(delta);
+            var safeDelta = _redactor.Redact(delta);
+            reasoningBuilder.Append(safeDelta);
+            ctx.OnReasoningDelta?.Invoke(safeDelta);
+        };
+        session.OnPlanUpdated = planSteps =>
+        {
+            var redactedSteps = planSteps
+                .Select(p => new PlanStepItem
+                {
+                    Title = _redactor.Redact(p.Title),
+                    Status = p.Status
+                })
+                .ToList();
+            assistantMsg.PlanSteps = redactedSteps;
+            ctx.OnPlanUpdated?.Invoke([.. redactedSteps]);
         };
         session.OnToolCallUpdate = (id, title, kind, status, rawInput, rawOutput, locationPath, locationLine) =>
         {
+            if (!hadToolSinceLastText)
+            {
+                EmitCleanDelta(titleFilter.FlushSegment());
+            }
             hadToolSinceLastText = true;
             stepRawMap.TryGetValue(id, out var prevRaw);
             var mergedInput = !string.IsNullOrWhiteSpace(rawInput) ? rawInput : prevRaw.RawInput;
@@ -240,7 +270,8 @@ public sealed class CopilotAcpClient
                 targetPath = AgentActivityFormatter.ExtractPathFromTitle(title);
             }
 
-            var cleanSummary = AgentActivityFormatter.CleanStepSummary(title, stepKind, mergedInput, targetPath);
+            var cleanSummary = _redactor.Redact(AgentActivityFormatter.CleanStepSummary(title, stepKind, mergedInput, targetPath));
+            var safeTargetPath = _redactor.Redact(targetPath);
             var (formattedDetails, lineRange) = AgentActivityFormatter.FormatToolDetails(mergedInput, mergedOutput, stepKind, targetPath, locationLine);
 
             if (!stepMap.TryGetValue(id, out var step))
@@ -250,7 +281,7 @@ public sealed class CopilotAcpClient
                     Id = id,
                     Kind = stepKind,
                     Summary = cleanSummary,
-                    TargetPath = targetPath,
+                    TargetPath = safeTargetPath,
                     LineRange = lineRange,
                     Status = MapToolStatus(status),
                     Details = _redactor.Redact(formattedDetails)
@@ -265,9 +296,9 @@ public sealed class CopilotAcpClient
                     step.Kind = stepKind;
                     step.Summary = cleanSummary;
                 }
-                if (!string.IsNullOrWhiteSpace(targetPath))
+                if (!string.IsNullOrWhiteSpace(safeTargetPath))
                 {
-                    step.TargetPath = targetPath;
+                    step.TargetPath = safeTargetPath;
                 }
                 step.Status = MapToolStatus(status);
                 if (!string.IsNullOrWhiteSpace(lineRange))
@@ -289,8 +320,14 @@ public sealed class CopilotAcpClient
             }
 
             var risk = PermissionPolicy.Classify("run_command", $"{toolTitle} {argsPreview}");
-            var needsAsk = PermissionPolicy.RequiresApproval(ctx.PermissionMode, risk)
-                           && !ctx.SessionApprovedTools.Contains(toolTitle);
+            // Blokir persetujuan sesi untuk perintah ShellSensitive agar selalu dikonfirmasi setiap kali dijalankan
+            var canUseSessionApproval = PermissionPolicy.CanUseSessionApproval(risk);
+            bool alreadyApproved;
+            lock (ctx.SessionApprovedTools)
+            {
+                alreadyApproved = canUseSessionApproval && ctx.SessionApprovedTools.Contains(toolTitle);
+            }
+            var needsAsk = PermissionPolicy.RequiresApproval(ctx.PermissionMode, risk) && !alreadyApproved;
 
             var decision = ToolApprovalDecision.Approve;
             if (needsAsk && ctx.OnApprovalRequested is null)
@@ -302,17 +339,24 @@ public sealed class CopilotAcpClient
             {
                 decision = await ctx.OnApprovalRequested!(new ToolApprovalRequest
                 {
-                    ToolName = toolTitle,
-                    ArgumentsPreview = argsPreview,
+                    ToolName = _redactor.Redact(toolTitle),
+                    ArgumentsPreview = _redactor.Redact(argsPreview),
                     RiskLevel = risk
                 }, token);
-                if (decision == ToolApprovalDecision.ApproveSession)
+                if (decision == ToolApprovalDecision.ApproveSession && canUseSessionApproval)
                 {
-                    ctx.SessionApprovedTools.Add(toolTitle);
+                    lock (ctx.SessionApprovedTools)
+                    {
+                        ctx.SessionApprovedTools.Add(toolTitle);
+                    }
                 }
             }
 
-            return SelectOptionId(optionsJson, decision);
+            var effectiveDecision = !canUseSessionApproval && decision == ToolApprovalDecision.ApproveSession
+                ? ToolApprovalDecision.Approve
+                : decision;
+
+            return SelectOptionId(optionsJson, effectiveDecision);
         };
 
         WorkspaceDiffTracker.WorkspaceSnapshot? diffSnapshot = null;
@@ -341,15 +385,8 @@ public sealed class CopilotAcpClient
         {
             await session.SendRequestAsync("session/prompt", promptParams, TimeSpan.FromMinutes(15), ct);
             var flushed = subagentFilter.Flush();
-            if (titleFilter is not null)
-            {
-                EmitCleanDelta(titleFilter.ProcessDelta(flushed));
-                EmitCleanDelta(titleFilter.Flush());
-            }
-            else
-            {
-                EmitCleanDelta(flushed);
-            }
+            EmitCleanDelta(titleFilter.ProcessDelta(flushed));
+            EmitCleanDelta(titleFilter.Flush());
         }
         finally
         {
@@ -369,8 +406,8 @@ public sealed class CopilotAcpClient
         }
 
         sw.Stop();
-        assistantMsg.Content = contentBuilder.ToString().Trim();
-        assistantMsg.ReasoningContent = reasoningBuilder.ToString().Trim();
+        assistantMsg.Content = _redactor.Redact(contentBuilder.ToString().Trim());
+        assistantMsg.ReasoningContent = _redactor.Redact(reasoningBuilder.ToString().Trim());
         assistantMsg.DurationSeconds = Math.Round(sw.Elapsed.TotalSeconds, 1);
         return assistantMsg;
     }
@@ -389,7 +426,7 @@ public sealed class CopilotAcpClient
                 ThinkingEffort.Low => "low",
                 ThinkingEffort.Medium => "medium",
                 ThinkingEffort.High => "high",
-                ThinkingEffort.ExtraHigh => "xhigh",
+                ThinkingEffort.ExtraHigh or ThinkingEffort.Max => "xhigh",
                 _ => null
             };
             if (effortArg is not null)
@@ -501,10 +538,10 @@ public sealed class CopilotAcpClient
                 var title = ReadStr(updateEl, "title");
                 var kind = ReadStr(updateEl, "kind");
                 var status = ReadStr(updateEl, "status");
-                var rawInput = updateEl.TryGetProperty("rawInput", out var raw)
+                var rawInput = updateEl.TryGetProperty("rawInput", out var raw) && raw.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined)
                     ? raw.GetRawText()
-                    : (updateEl.TryGetProperty("input", out var inp) ? inp.GetRawText() : string.Empty);
-                var rawOutput = updateEl.TryGetProperty("rawOutput", out var rawOut)
+                    : (updateEl.TryGetProperty("input", out var inp) && inp.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined) ? inp.GetRawText() : string.Empty);
+                var rawOutput = updateEl.TryGetProperty("rawOutput", out var rawOut) && rawOut.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined)
                     ? (rawOut.ValueKind == JsonValueKind.String ? rawOut.GetString() ?? string.Empty : rawOut.GetRawText())
                     : ExtractContentText(updateEl);
                 return ("tool", "", id, title, kind, status, rawInput, rawOutput);
@@ -529,8 +566,10 @@ public sealed class CopilotAcpClient
 
         var psi = new ProcessStartInfo(isBatch ? "cmd.exe" : exePath)
         {
+            WorkingDirectory = Directory.Exists(cwd) ? cwd : _paths.AppDirectory,
             UseShellExecute = false,
             CreateNoWindow = true,
+            WindowStyle = ProcessWindowStyle.Hidden,
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -541,11 +580,12 @@ public sealed class CopilotAcpClient
 
         if (isBatch)
         {
-            psi.ArgumentList.Add("/d");
-            psi.ArgumentList.Add("/c");
-            psi.ArgumentList.Add(exePath);
+            psi.Arguments = AgyAcpClient.BuildCmdBatchArguments(exePath, args);
         }
-        foreach (var a in args) psi.ArgumentList.Add(a);
+        else
+        {
+            foreach (var a in args) psi.ArgumentList.Add(a);
+        }
 
         // Hanya gunakan mode PAT (tanpa Device Flow login)
         psi.Environment["COPILOT_HOME"] = _paths.CopilotHomeDirectory;
@@ -736,11 +776,45 @@ public sealed class CopilotAcpClient
         return sb.ToString();
     }
 
-    internal static JsonArray BuildMcpServersPayload(List<McpPluginConfig> plugins)
+    internal static JsonArray BuildMcpServersPayload(
+        List<McpPluginConfig> plugins,
+        JsonObject? bridgeEntry = null,
+        AppLogService? log = null)
     {
         var arr = new JsonArray();
-        foreach (var p in plugins.Where(x => x.Enabled && x.Transport == McpTransport.Stdio && !string.IsNullOrWhiteSpace(x.Command)))
+
+        // Saat bridge aktif, seluruh custom MCP plugins (Stdio & HTTP) diarahkan melalui bridge dengan penegakan policy Off/Ask
+        if (bridgeEntry is not null)
         {
+            arr.Add(bridgeEntry);
+            var enabledCount = plugins.Count(x => x.Enabled);
+            if (enabledCount > 0)
+            {
+                log?.Info("CopilotACP", $"Routing {enabledCount} active custom MCP plugin(s) (Stdio & HTTP) through bridge '{AcpConnectorBridgeHelper.BridgeServerName}' with policy enforcement.");
+            }
+            return arr;
+        }
+
+        // Mode fallback tanpa bridge: hanya kirim Stdio yang tidak memiliki policy Off/Ask dan beri peringatan untuk plugin yang dilewati
+        foreach (var p in plugins.Where(x => x.Enabled))
+        {
+            if (p.Transport == McpTransport.Http)
+            {
+                log?.Warn("CopilotACP", $"Skipping HTTP MCP plugin '{p.Name}' because ACP connector bridge is unavailable.");
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(p.Command))
+            {
+                continue;
+            }
+
+            if (HasRestrictedToolPolicies(p))
+            {
+                log?.Warn("CopilotACP", $"Skipping direct Stdio MCP plugin '{p.Name}' because ACP bridge is unavailable and the plugin has Off/Ask tool policies.");
+                continue;
+            }
+
             var argsArr = new JsonArray();
             foreach (var a in SplitCommandLineArguments(p.Arguments))
             {
@@ -750,15 +824,23 @@ public sealed class CopilotAcpClient
             var envArr = new JsonArray();
             foreach (var kv in p.EnvironmentVariables)
             {
-                if (!string.IsNullOrWhiteSpace(kv.Key))
+                if (string.IsNullOrWhiteSpace(kv.Key)) continue;
+                var key = kv.Key.Trim();
+                if (key.Equals("GH_TOKEN", StringComparison.OrdinalIgnoreCase) ||
+                    key.Equals("COPILOT_GITHUB_TOKEN", StringComparison.OrdinalIgnoreCase))
                 {
-                    envArr.Add(new JsonObject
-                    {
-                        ["name"] = kv.Key.Trim(),
-                        ["value"] = kv.Value ?? string.Empty
-                    });
+                    continue;
                 }
+                envArr.Add(new JsonObject
+                {
+                    ["name"] = key,
+                    ["value"] = kv.Value ?? string.Empty
+                });
             }
+
+            // Kosongkan token GitHub di env proses MCP non-bridge agar PAT tidak bocor ke server MCP pihak ketiga
+            envArr.Add(new JsonObject { ["name"] = "GH_TOKEN", ["value"] = string.Empty });
+            envArr.Add(new JsonObject { ["name"] = "COPILOT_GITHUB_TOKEN", ["value"] = string.Empty });
 
             arr.Add(new JsonObject
             {
@@ -769,6 +851,28 @@ public sealed class CopilotAcpClient
             });
         }
         return arr;
+    }
+
+    internal static bool HasRestrictedToolPolicies(McpPluginConfig plugin)
+    {
+        if (plugin.ReadGroupDefault is ConnectorActionPermission.Off or ConnectorActionPermission.Ask)
+        {
+            return true;
+        }
+        if (plugin.WriteDeleteGroupDefault is ConnectorActionPermission.Off or ConnectorActionPermission.Ask)
+        {
+            return true;
+        }
+        if (plugin.ActionOverrides.Values.Any(v => v is ConnectorActionPermission.Off or ConnectorActionPermission.Ask))
+        {
+            return true;
+        }
+        if (plugin.DiscoveredTools.Any(t =>
+            ConnectorPolicyEvaluator.GetEffectivePermission(plugin, t) is ConnectorActionPermission.Off or ConnectorActionPermission.Ask))
+        {
+            return true;
+        }
+        return false;
     }
 
     internal static List<string> SplitCommandLineArguments(string? rawArgs)
@@ -836,11 +940,11 @@ public sealed class CopilotAcpClient
         return result;
     }
 
-    private static string? SelectOptionId(JsonElement optionsEl, ToolApprovalDecision decision)
+    internal static string? SelectOptionId(JsonElement optionsEl, ToolApprovalDecision decision)
     {
         if (optionsEl.ValueKind != JsonValueKind.Array || decision == ToolApprovalDecision.Deny)
         {
-            return FindOption(optionsEl, "reject_once", "reject", "deny");
+            return FindOption(optionsEl, "reject_once", "reject_always", "reject", "deny");
         }
         if (decision == ToolApprovalDecision.ApproveSession)
         {
@@ -849,17 +953,18 @@ public sealed class CopilotAcpClient
         return FindOption(optionsEl, "allow_once", "allow");
     }
 
-    private static string? FindOption(JsonElement optionsEl, params string[] preferredKinds)
+    internal static string? FindOption(JsonElement optionsEl, params string[] preferredKinds)
     {
         if (optionsEl.ValueKind != JsonValueKind.Array) return null;
         foreach (var k in preferredKinds)
         {
             foreach (var opt in optionsEl.EnumerateArray())
             {
-                var kind = ReadStr(opt, "kind");
+                var kind = ReadStr(opt, "kind").Trim();
                 var id = ReadStr(opt, "optionId");
                 if (string.IsNullOrWhiteSpace(id)) id = ReadStr(opt, "id");
-                if (!string.IsNullOrWhiteSpace(id) && kind.Contains(k, StringComparison.OrdinalIgnoreCase))
+                // Gunakan exact match agar fallback "allow" tidak mencocokkan "allow_always"
+                if (!string.IsNullOrWhiteSpace(id) && kind.Equals(k, StringComparison.OrdinalIgnoreCase))
                 {
                     return id;
                 }
@@ -951,9 +1056,14 @@ public sealed class CopilotAcpClient
         private readonly AppLogService _log;
         private readonly SemaphoreSlim _writeLock = new(1, 1);
         private readonly ConcurrentDictionary<long, TaskCompletionSource<JsonElement?>> _pending = new();
+        private readonly ConcurrentDictionary<int, Task> _inFlightHandlers = new();
         private readonly ConcurrentQueue<string> _recentStderr = new();
         private readonly CancellationTokenSource _cts = new();
+        private Task? _stdoutTask;
+        private Task? _stderrTask;
         private long _nextId;
+        private int _handlerSeq;
+        private volatile string? _readerExitError;
 
         public string SessionId { get; set; } = string.Empty;
         public List<string> AvailableModels { get; set; } = [];
@@ -961,6 +1071,7 @@ public sealed class CopilotAcpClient
         public Action<string>? OnTextDelta { get; set; }
         public Action<string>? OnReasoningDelta { get; set; }
         public Action<string, string, string, string, string, string, string, int?>? OnToolCallUpdate { get; set; }
+        public Action<List<PlanStepItem>>? OnPlanUpdated { get; set; }
         public Func<string, string, JsonElement, CancellationToken, Task<string?>>? PermissionHandler { get; set; }
 
         public AcpProcessSession(Process process, SecretRedactor redactor, AppLogService log)
@@ -972,15 +1083,52 @@ public sealed class CopilotAcpClient
 
         public void StartReaders()
         {
-            _ = Task.Run(ReadStdoutAsync);
-            _ = Task.Run(ReadStderrAsync);
+            _stdoutTask = Task.Run(ReadStdoutAsync);
+            _stderrTask = Task.Run(ReadStderrAsync);
+        }
+
+        private void TrackHandlerTask(Func<Task> work)
+        {
+            var seq = Interlocked.Increment(ref _handlerSeq);
+            Task? task = null;
+            task = Task.Run(async () =>
+            {
+                try
+                {
+                    await work();
+                }
+                catch (OperationCanceledException)
+                {
+                }
+                catch (Exception ex)
+                {
+                    _log.Warn("CopilotACP", $"Inbound request handler failed: {ex.Message}");
+                }
+                finally
+                {
+                    _inFlightHandlers.TryRemove(seq, out _);
+                }
+            });
+            _inFlightHandlers[seq] = task;
         }
 
         public async Task<JsonElement?> SendRequestAsync(string method, JsonObject paramsObj, TimeSpan timeout, CancellationToken ct)
         {
+            if (_readerExitError is { } earlyExit)
+            {
+                throw new InvalidOperationException(earlyExit);
+            }
+
             var id = Interlocked.Increment(ref _nextId);
             var tcs = new TaskCompletionSource<JsonElement?>(TaskCreationOptions.RunContinuationsAsynchronously);
             _pending[id] = tcs;
+
+            // Cek ulang _readerExitError sesudah registrasi _pending untuk menutup missed-wakeup race
+            if (_readerExitError is { } postRegExit)
+            {
+                _pending.TryRemove(id, out _);
+                throw new InvalidOperationException(postRegExit);
+            }
 
             var payload = new JsonObject
             {
@@ -990,13 +1138,15 @@ public sealed class CopilotAcpClient
                 ["params"] = paramsObj
             };
 
-            await WriteLineAsync(payload.ToJsonString(), ct);
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeoutCts.CancelAfter(timeout);
-            using var reg = timeoutCts.Token.Register(() => tcs.TrySetCanceled());
-
             try
             {
+                await WriteLineAsync(payload.ToJsonString(), ct);
+
+                using var timeoutCts = new CancellationTokenSource(timeout);
+                using var userReg = ct.Register(() => tcs.TrySetCanceled(ct));
+                using var timeoutReg = timeoutCts.Token.Register(() =>
+                    tcs.TrySetException(new TimeoutException($"Copilot ACP request '{method}' timed out after {timeout.TotalSeconds:0.#}s.")));
+
                 return await tcs.Task;
             }
             finally
@@ -1042,54 +1192,82 @@ public sealed class CopilotAcpClient
                 while (await _process.StandardOutput.ReadLineAsync(_cts.Token) is { } line)
                 {
                     if (string.IsNullOrWhiteSpace(line) || !line.TrimStart().StartsWith('{')) continue;
-                    using var doc = JsonDocument.Parse(line);
-                    var root = doc.RootElement;
-
-                    var hasMethod = root.TryGetProperty("method", out var mEl) && mEl.ValueKind == JsonValueKind.String;
-                    var hasInboundId = root.TryGetProperty("id", out var idEl) && idEl.ValueKind is JsonValueKind.Number or JsonValueKind.String;
-                    var hasNumericId = hasInboundId && idEl.ValueKind == JsonValueKind.Number;
-
-                    if (hasMethod && hasInboundId)
+                    JsonDocument doc;
+                    try
                     {
-                        var method = mEl.GetString() ?? string.Empty;
-                        if (method == "session/request_permission" && root.TryGetProperty("params", out var permParams))
-                        {
-                            _ = HandlePermissionAsync(idEl.Clone(), permParams.Clone());
-                        }
+                        doc = JsonDocument.Parse(line);
                     }
-                    else if (hasMethod)
+                    catch (JsonException jex)
                     {
-                        var method = mEl.GetString() ?? string.Empty;
-                        if (method == "session/update" && root.TryGetProperty("params", out var updParams))
-                        {
-                            var parsed = ParseSessionUpdate(updParams);
-                            if (AcpUpdateGuard.ShouldIgnoreSessionUpdate(updParams, SessionId, parsed.Kind))
-                            {
-                                continue;
-                            }
-                            if (parsed.Kind == "text" && !string.IsNullOrEmpty(parsed.Text)) OnTextDelta?.Invoke(parsed.Text);
-                            else if (parsed.Kind == "thought" && !string.IsNullOrEmpty(parsed.Text)) OnReasoningDelta?.Invoke(parsed.Text);
-                            else if (parsed.Kind == "tool")
-                            {
-                                var (locPath, locLine) = ParseToolCallLocation(updParams);
-                                OnToolCallUpdate?.Invoke(parsed.ToolId, parsed.ToolTitle, parsed.ToolKind, parsed.ToolStatus, parsed.ToolDetails, parsed.ToolOutput, locPath, locLine);
-                            }
-                        }
+                        _log.Warn("CopilotACP", $"Skipping malformed JSON line from copilot acp: {jex.Message}");
+                        continue;
                     }
-                    else if (hasNumericId && idEl.TryGetInt64(out var respId) && _pending.TryRemove(respId, out var tcs))
+
+                    using (doc)
                     {
-                        if (root.TryGetProperty("error", out var errEl) && errEl.ValueKind == JsonValueKind.Object)
+                        var root = doc.RootElement;
+
+                        var hasMethod = root.TryGetProperty("method", out var mEl) && mEl.ValueKind == JsonValueKind.String;
+                        var hasInboundId = root.TryGetProperty("id", out var idEl) && idEl.ValueKind is JsonValueKind.Number or JsonValueKind.String;
+                        var hasNumericId = hasInboundId && idEl.ValueKind == JsonValueKind.Number;
+
+                        if (hasMethod && hasInboundId)
                         {
-                            var errMsg = ReadStr(errEl, "message");
-                            tcs.TrySetException(new InvalidOperationException(string.IsNullOrWhiteSpace(errMsg) ? "Copilot ACP error." : errMsg));
+                            var method = mEl.GetString() ?? string.Empty;
+                            var clonedId = idEl.Clone();
+                            if (method == "session/request_permission" && root.TryGetProperty("params", out var permParams))
+                            {
+                                var clonedParams = permParams.Clone();
+                                TrackHandlerTask(() => HandlePermissionAsync(clonedId, clonedParams));
+                            }
+                            else
+                            {
+                                TrackHandlerTask(() => SendMethodNotFoundAsync(clonedId, method));
+                            }
                         }
-                        else if (root.TryGetProperty("result", out var resEl))
+                        else if (hasMethod)
                         {
-                            tcs.TrySetResult(resEl.Clone());
+                            var method = mEl.GetString() ?? string.Empty;
+                            if (method == "session/update" && root.TryGetProperty("params", out var updParams))
+                            {
+                                if (PlanChecklistHelper.TryParseAcpPlanUpdate(updParams, out var planSteps))
+                                {
+                                    if (!AcpUpdateGuard.ShouldIgnoreSessionUpdate(updParams, SessionId, "plan"))
+                                    {
+                                        OnPlanUpdated?.Invoke(planSteps);
+                                    }
+                                    continue;
+                                }
+
+                                var parsed = ParseSessionUpdate(updParams);
+                                if (AcpUpdateGuard.ShouldIgnoreSessionUpdate(updParams, SessionId, parsed.Kind))
+                                {
+                                    continue;
+                                }
+                                if (parsed.Kind == "text" && !string.IsNullOrEmpty(parsed.Text)) OnTextDelta?.Invoke(parsed.Text);
+                                else if (parsed.Kind == "thought" && !string.IsNullOrEmpty(parsed.Text)) OnReasoningDelta?.Invoke(parsed.Text);
+                                else if (parsed.Kind == "tool")
+                                {
+                                    var (locPath, locLine) = ParseToolCallLocation(updParams);
+                                    OnToolCallUpdate?.Invoke(parsed.ToolId, parsed.ToolTitle, parsed.ToolKind, parsed.ToolStatus, parsed.ToolDetails, parsed.ToolOutput, locPath, locLine);
+                                }
+                            }
                         }
-                        else
+                        else if (hasNumericId && idEl.TryGetInt64(out var respId) && _pending.TryRemove(respId, out var tcs))
                         {
-                            tcs.TrySetResult(null);
+                            if (root.TryGetProperty("error", out var errEl) && errEl.ValueKind == JsonValueKind.Object)
+                            {
+                                var errMsg = _redactor.Redact(ReadStr(errEl, "message"));
+                                tcs.TrySetException(new InvalidOperationException(string.IsNullOrWhiteSpace(errMsg) ? "Copilot ACP error." : errMsg));
+                            }
+                            else if (root.TryGetProperty("result", out var resEl))
+                            {
+                                tcs.TrySetResult(resEl.Clone());
+                            }
+                            else
+                            {
+                                tcs.TrySetResult(null);
+                            }
                         }
                     }
                 }
@@ -1101,9 +1279,13 @@ public sealed class CopilotAcpClient
             finally
             {
                 var stderrLines = _recentStderr.TakeLast(3).ToArray();
-                var exitMessage = stderrLines.Length > 0
+                var exitMessage = _redactor.Redact(stderrLines.Length > 0
                     ? $"Copilot CLI ACP process exited: {string.Join(" | ", stderrLines)}"
-                    : "Copilot CLI ACP process exited.";
+                    : "Copilot CLI ACP process exited.");
+
+                // Set _readerExitError sebelum drain _pending agar tidak terjadi missed-wakeup race
+                _readerExitError = exitMessage;
+                Thread.MemoryBarrier();
 
                 foreach (var kv in _pending)
                 {
@@ -1136,16 +1318,51 @@ public sealed class CopilotAcpClient
             catch { }
         }
 
+        private async Task SendMethodNotFoundAsync(JsonElement rawId, string method)
+        {
+            var errResp = new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = JsonNode.Parse(rawId.GetRawText()),
+                ["error"] = new JsonObject
+                {
+                    ["code"] = -32601,
+                    ["message"] = $"Method '{method}' is not implemented by KryonDesk client."
+                }
+            };
+            try
+            {
+                await WriteLineAsync(errResp.ToJsonString(), _cts.Token);
+            }
+            catch { }
+        }
+
         private async Task HandlePermissionAsync(JsonElement rawId, JsonElement paramsEl)
         {
-            var toolTitle = paramsEl.TryGetProperty("toolCall", out var tc) ? ReadStr(tc, "title") : "Tool action";
-            var argsPreview = paramsEl.TryGetProperty("toolCall", out var tc2) && tc2.TryGetProperty("rawInput", out var ri) ? ri.GetRawText() : string.Empty;
+            var hasToolCall = paramsEl.TryGetProperty("toolCall", out var tc) && tc.ValueKind == JsonValueKind.Object;
+            var toolTitle = hasToolCall ? ReadStr(tc, "title") : "Tool action";
+            if (string.IsNullOrWhiteSpace(toolTitle)) toolTitle = "Tool action";
+            var argsPreview = hasToolCall && tc.TryGetProperty("rawInput", out var ri) && ri.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined)
+                ? ri.GetRawText()
+                : string.Empty;
             var options = paramsEl.TryGetProperty("options", out var opts) ? opts : default;
 
             string? chosen = null;
-            if (PermissionHandler is not null)
+            try
             {
-                chosen = await PermissionHandler(toolTitle, argsPreview, options, _cts.Token);
+                if (PermissionHandler is not null)
+                {
+                    chosen = await PermissionHandler(toolTitle, argsPreview, options, _cts.Token);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                chosen = null;
+            }
+            catch (Exception ex)
+            {
+                _log.Warn("CopilotACP", $"Permission handler failed for '{toolTitle}': {ex.Message}");
+                chosen = null;
             }
 
             var outcome = string.IsNullOrWhiteSpace(chosen)
@@ -1158,7 +1375,11 @@ public sealed class CopilotAcpClient
                 ["id"] = JsonNode.Parse(rawId.GetRawText()),
                 ["result"] = new JsonObject { ["outcome"] = outcome }
             };
-            await WriteLineAsync(response.ToJsonString(), CancellationToken.None);
+            try
+            {
+                await WriteLineAsync(response.ToJsonString(), _cts.Token);
+            }
+            catch { }
         }
 
         public async ValueTask DisposeAsync()
@@ -1174,6 +1395,17 @@ public sealed class CopilotAcpClient
                 }
             }
             catch { }
+
+            var waitTasks = new List<Task>();
+            if (_stdoutTask is not null) waitTasks.Add(_stdoutTask);
+            if (_stderrTask is not null) waitTasks.Add(_stderrTask);
+            foreach (var t in _inFlightHandlers.Values) waitTasks.Add(t);
+            if (waitTasks.Count > 0)
+            {
+                try { await Task.WhenAll(waitTasks).WaitAsync(TimeSpan.FromSeconds(2)); }
+                catch { }
+            }
+
             _process.Dispose();
             _writeLock.Dispose();
             _cts.Dispose();

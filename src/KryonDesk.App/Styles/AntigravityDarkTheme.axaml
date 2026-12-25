@@ -81,6 +81,7 @@
 
   <Style Selector="SelectableTextBlock">
     <Setter Property="FontFamily" Value="{DynamicResource AppMonoFont}" />
+    <Setter Property="SelectionBrush" Value="#593b82f6" />
   </Style>
 
   <Style Selector="TextBox">
@@ -238,6 +239,50 @@
   <Style Selector="Button.SendBtn:pressed /template/ ContentPresenter">
     <Setter Property="Background" Value="#1d4ed8" />
     <Setter Property="BorderBrush" Value="#3b82f6" />
+  </Style>
+
+  <!-- Tombol Stop bundar merah agar rule hover global tidak menimpa warnanya -->
+  <Style Selector="Button.StopBtn">
+    <Setter Property="Background" Value="#dc2626" />
+    <Setter Property="BorderBrush" Value="#f87171" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Foreground" Value="#ffffff" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="CornerRadius" Value="999" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Button.StopBtn:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#ef4444" />
+    <Setter Property="BorderBrush" Value="#fca5a5" />
+  </Style>
+  <Style Selector="Button.StopBtn:pointerover">
+    <Setter Property="Foreground" Value="#ffffff" />
+  </Style>
+  <Style Selector="Button.StopBtn:pressed /template/ ContentPresenter">
+    <Setter Property="Background" Value="#b91c1c" />
+    <Setter Property="BorderBrush" Value="#f87171" />
+  </Style>
+  <Style Selector="Button.StopBtn:pressed">
+    <Setter Property="Foreground" Value="#ffffff" />
+  </Style>
+
+  <!-- Tombol tab aktif agar rule hover/pressed global tidak meredupkan warna tab -->
+  <Style Selector="Button.ActiveTabBtn">
+    <Setter Property="Background" Value="{StaticResource BgSelectedBrush}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+  </Style>
+  <Style Selector="Button.ActiveTabBtn:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#2c2c38" />
+  </Style>
+  <Style Selector="Button.ActiveTabBtn:pointerover">
+    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+  </Style>
+  <Style Selector="Button.ActiveTabBtn:pressed /template/ ContentPresenter">
+    <Setter Property="Background" Value="#22222b" />
+  </Style>
+  <Style Selector="Button.ActiveTabBtn:pressed">
+    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
   </Style>
 
   <!-- Tombol destruktif merah -->

@@ -51,6 +51,7 @@ public static class ImageAttachmentHelper
             "image/jpeg" => ".jpg",
             "image/webp" => ".webp",
             "image/gif" => ".gif",
+            "image/bmp" => ".bmp",
             _ => ".png"
         };
     }
@@ -70,37 +71,137 @@ public static class ImageAttachmentHelper
 
     public static string ResolveAttachmentPath(string rawPath, string? dataDirectory)
     {
-        if (string.IsNullOrWhiteSpace(rawPath))
+        if (string.IsNullOrWhiteSpace(rawPath) || string.IsNullOrWhiteSpace(dataDirectory))
         {
             return string.Empty;
         }
 
-        if (!string.IsNullOrWhiteSpace(dataDirectory))
+        string attachmentsRoot;
+        try
         {
-            var candidate = Path.IsPathRooted(rawPath)
-                ? rawPath
-                : Path.Combine(dataDirectory, rawPath.Replace('/', Path.DirectorySeparatorChar));
-
-            if (File.Exists(candidate))
-            {
-                return candidate;
-            }
-
-            // Fallback saat folder portable dipindahkan ke direktori baru
-            var fileName = Path.GetFileName(rawPath);
-            if (!string.IsNullOrWhiteSpace(fileName))
-            {
-                var movedCandidate = Path.Combine(dataDirectory, "attachments", fileName);
-                if (File.Exists(movedCandidate))
-                {
-                    return movedCandidate;
-                }
-            }
-
-            return candidate;
+            attachmentsRoot = Path.GetFullPath(Path.Combine(dataDirectory, "attachments"));
+        }
+        catch
+        {
+            return string.Empty;
         }
 
-        return rawPath;
+        var attachmentsPrefix = attachmentsRoot.EndsWith(Path.DirectorySeparatorChar)
+            ? attachmentsRoot
+            : attachmentsRoot + Path.DirectorySeparatorChar;
+
+        var normalizedRaw = rawPath.Trim().Replace('/', Path.DirectorySeparatorChar);
+        if (ContainsParentTraversalSegment(normalizedRaw))
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            if (Path.IsPathRooted(normalizedRaw))
+            {
+                var fullCandidate = Path.GetFullPath(normalizedRaw);
+                if (IsInsideAttachmentsDirectory(fullCandidate, attachmentsPrefix) && File.Exists(fullCandidate))
+                {
+                    return fullCandidate;
+                }
+
+                // Fallback aman saat folder portable dipindahkan: hanya cocokkan nama file murni di dalam data/attachments/
+                var moved = TryResolveByFileNameInsideAttachments(normalizedRaw, attachmentsRoot, attachmentsPrefix);
+                return moved ?? string.Empty;
+            }
+
+            var relativeCandidate = Path.GetFullPath(Path.Combine(dataDirectory, normalizedRaw));
+            if (IsInsideAttachmentsDirectory(relativeCandidate, attachmentsPrefix))
+            {
+                if (File.Exists(relativeCandidate))
+                {
+                    return relativeCandidate;
+                }
+
+                var moved = TryResolveByFileNameInsideAttachments(normalizedRaw, attachmentsRoot, attachmentsPrefix);
+                return moved ?? relativeCandidate;
+            }
+
+            // Izinkan nama file tunggal tanpa separator (mis. "img-123.png") bila memang berada di data/attachments/
+            var bareName = Path.GetFileName(normalizedRaw);
+            if (!string.IsNullOrWhiteSpace(bareName) &&
+                string.Equals(normalizedRaw, bareName, StringComparison.Ordinal))
+            {
+                var directInAttachments = Path.GetFullPath(Path.Combine(attachmentsRoot, bareName));
+                if (IsInsideAttachmentsDirectory(directInAttachments, attachmentsPrefix) && File.Exists(directInAttachments))
+                {
+                    return directInAttachments;
+                }
+            }
+        }
+        catch
+        {
+            return string.Empty;
+        }
+
+        return string.Empty;
+    }
+
+    private static bool ContainsParentTraversalSegment(string path)
+    {
+        var segments = path.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+        foreach (var seg in segments)
+        {
+            if (seg == "..")
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static string? TryResolveByFileNameInsideAttachments(
+        string rawPath,
+        string attachmentsRoot,
+        string attachmentsPrefix)
+    {
+        var fileName = Path.GetFileName(rawPath);
+        if (string.IsNullOrWhiteSpace(fileName) || fileName is "." or "..")
+        {
+            return null;
+        }
+
+        var movedCandidate = Path.GetFullPath(Path.Combine(attachmentsRoot, fileName));
+        return IsInsideAttachmentsDirectory(movedCandidate, attachmentsPrefix) && File.Exists(movedCandidate)
+            ? movedCandidate
+            : null;
+    }
+
+    private static bool IsInsideAttachmentsDirectory(string fullPath, string attachmentsPrefix)
+    {
+        if (!fullPath.StartsWith(attachmentsPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        // Pastikan symlink/reparse point di dalam folder attachments tidak menunjuk ke luar folder attachments
+        try
+        {
+            if (File.Exists(fullPath))
+            {
+                var info = new FileInfo(fullPath);
+                if (info.LinkTarget is not null)
+                {
+                    var target = info.ResolveLinkTarget(returnFinalTarget: true);
+                    if (target is null || !Path.GetFullPath(target.FullName).StartsWith(attachmentsPrefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+        catch
+        {
+            return false;
+        }
+
+        return true;
     }
 
     public static ContextAttachment SaveImageBytes(

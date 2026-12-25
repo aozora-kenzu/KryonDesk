@@ -195,10 +195,13 @@ public sealed class BugFixesVerificationTests
             Transport = McpTransport.Stdio,
             Command = "node",
             Arguments = "\"C:\\My Tools\\server.js\" --mode 'strict'",
+            ReadGroupDefault = ConnectorActionPermission.Allow,
+            WriteDeleteGroupDefault = ConnectorActionPermission.Allow,
             EnvironmentVariables = new Dictionary<string, string>
             {
                 ["API_TOKEN"] = "secret-val",
-                ["LOG_LEVEL"] = "debug"
+                ["LOG_LEVEL"] = "debug",
+                ["GH_TOKEN"] = "should-be-stripped"
             }
         };
 
@@ -209,9 +212,11 @@ public sealed class BugFixesVerificationTests
         Assert.Equal([@"C:\My Tools\server.js", "--mode", "strict"], argsArr);
 
         var envArr = entry["env"]!.AsArray().Select(n => n!.AsObject()).ToList();
-        Assert.Equal(2, envArr.Count);
         Assert.Contains(envArr, e => e["name"]!.GetValue<string>() == "API_TOKEN" && e["value"]!.GetValue<string>() == "secret-val");
         Assert.Contains(envArr, e => e["name"]!.GetValue<string>() == "LOG_LEVEL" && e["value"]!.GetValue<string>() == "debug");
+        // Token GitHub selalu dikosongkan untuk proses MCP non-bridge (BUG-T27)
+        Assert.Contains(envArr, e => e["name"]!.GetValue<string>() == "GH_TOKEN" && e["value"]!.GetValue<string>() == string.Empty);
+        Assert.Contains(envArr, e => e["name"]!.GetValue<string>() == "COPILOT_GITHUB_TOKEN" && e["value"]!.GetValue<string>() == string.Empty);
     }
 
     private static void TryDeleteDirectory(string path)

@@ -9,6 +9,8 @@ namespace KryonDesk.App.Controls;
 // Kontrol baris diff yang merender penyorotan per kata (DiffPlex) atau syntax highlighting baris konteks (TextMateSharp)
 public sealed class DiffLineTextControl : SelectableTextBlock
 {
+    protected override Type StyleKeyOverride => typeof(SelectableTextBlock);
+
     public static readonly StyledProperty<DiffLineViewModel?> LineProperty =
         AvaloniaProperty.Register<DiffLineTextControl, DiffLineViewModel?>(nameof(Line));
 
@@ -25,6 +27,8 @@ public sealed class DiffLineTextControl : SelectableTextBlock
 
     private void RebuildInlines()
     {
+        // Bersihkan seleksi sebelum mengganti Inlines agar highlight tidak terbawa saat container di-recycle
+        ClearSelection();
         Inlines?.Clear();
         var line = Line;
         if (line is null)

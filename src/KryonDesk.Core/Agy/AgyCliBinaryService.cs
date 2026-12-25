@@ -215,10 +215,15 @@ public sealed partial class AgyCliBinaryService
             _log.Info("AgyCLI", $"Installed Antigravity CLI {status.Version} at {modeLabel} (SHA-512 verified).");
             return (true, $"Installed Antigravity CLI {status.Version} (SHA-512 verified){pathRegisterWarning}.", status);
         }
+        catch (OperationCanceledException)
+        {
+            // Gunakan CancellationToken.None saat mengecek status akhir agar biner yang sudah terpasang tidak keliru dilaporkan hilang
+            return (false, "Antigravity CLI installation cancelled.", await DetectAsync(null, CancellationToken.None));
+        }
         catch (Exception ex)
         {
             _log.Error("AgyCLI", "Failed to install Antigravity CLI", ex);
-            return (false, $"Failed to install Antigravity CLI: {ex.Message}", await DetectAsync(null, ct));
+            return (false, $"Failed to install Antigravity CLI: {ex.Message}", await DetectAsync(null, ct.IsCancellationRequested ? CancellationToken.None : ct));
         }
         finally
         {
@@ -452,6 +457,11 @@ public sealed partial class AgyCliBinaryService
             ct,
             isolatedHomeDir: homeDir);
         CleanupUnifiedSessionMarker(geminiDir);
+        if (ct.IsCancellationRequested)
+        {
+            var cancelAuth = await CheckAuthStatusAsync(accountId, customExecutablePath, CancellationToken.None);
+            return (false, "Sign-in cancelled.", cancelAuth);
+        }
         var auth = await CheckAuthStatusAsync(accountId, customExecutablePath, ct);
 
         if (auth.IsAuthenticated)
@@ -500,7 +510,10 @@ public sealed partial class AgyCliBinaryService
 
         CleanupPortableSessionTokens(geminiDir);
 
-        var auth = await CheckAuthStatusAsync(accountId, customExecutablePath, ct);
+        var auth = await CheckAuthStatusAsync(
+            accountId,
+            customExecutablePath,
+            ct.IsCancellationRequested ? CancellationToken.None : ct);
         if (auth.CheckFailed)
         {
             return (false, $"Could not verify sign-out status ({auth.AccountLabel}).", auth);
@@ -607,6 +620,19 @@ public sealed partial class AgyCliBinaryService
 
         if (exitCode == 0)
         {
+            // Output kosong tidak boleh dianggap terautentikasi (mencegah false-positive)
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return new AgyAuthStatus
+                {
+                    IsAuthenticated = false,
+                    CheckFailed = false,
+                    AccountLabel = "Not signed in",
+                    RawOutput = raw,
+                    CheckedAt = DateTimeOffset.UtcNow
+                };
+            }
+
             var indicatesSignedOut =
                 raw.Contains("not signed in", StringComparison.OrdinalIgnoreCase) ||
                 raw.Contains("not logged in", StringComparison.OrdinalIgnoreCase) ||
@@ -614,7 +640,10 @@ public sealed partial class AgyCliBinaryService
                 raw.Contains("signed out", StringComparison.OrdinalIgnoreCase) ||
                 raw.Contains("unauthenticated", StringComparison.OrdinalIgnoreCase) ||
                 raw.Contains("not authenticated", StringComparison.OrdinalIgnoreCase) ||
-                raw.Contains("no active session", StringComparison.OrdinalIgnoreCase);
+                raw.Contains("no active session", StringComparison.OrdinalIgnoreCase) ||
+                raw.Contains("expired", StringComparison.OrdinalIgnoreCase) ||
+                raw.Contains("login required", StringComparison.OrdinalIgnoreCase) ||
+                raw.Contains("sign in", StringComparison.OrdinalIgnoreCase);
 
             if (indicatesSignedOut)
             {
@@ -628,9 +657,27 @@ public sealed partial class AgyCliBinaryService
                 };
             }
 
-            var account = emailMatch.Success
-                ? emailMatch.Value
-                : (!string.IsNullOrWhiteSpace(firstLine) ? firstLine : "Signed in (Google Account)");
+            // Wajibkan indikator positif (alamat email atau frasa terautentikasi eksplisit)
+            var hasPositiveIndicator =
+                emailMatch.Success ||
+                raw.Contains("signed in", StringComparison.OrdinalIgnoreCase) ||
+                raw.Contains("logged in", StringComparison.OrdinalIgnoreCase) ||
+                raw.Contains("authenticated", StringComparison.OrdinalIgnoreCase) ||
+                raw.Contains("active session", StringComparison.OrdinalIgnoreCase);
+
+            if (!hasPositiveIndicator)
+            {
+                return new AgyAuthStatus
+                {
+                    IsAuthenticated = false,
+                    CheckFailed = false,
+                    AccountLabel = string.IsNullOrWhiteSpace(firstLine) ? "Not signed in" : firstLine,
+                    RawOutput = raw,
+                    CheckedAt = DateTimeOffset.UtcNow
+                };
+            }
+
+            var account = emailMatch.Success ? emailMatch.Value : firstLine;
             return new AgyAuthStatus
             {
                 IsAuthenticated = true,
