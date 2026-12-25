@@ -562,7 +562,7 @@
 
         <!-- RIGHT DRAWER: DIFF REVIEW & LIVE LOGS -->
         <Border Grid.Column="4" Width="{Binding RightPanelWidth}"
-                MinWidth="300" MaxWidth="1100"
+                MinWidth="260" MaxWidth="1100"
                 IsVisible="{Binding IsRightPanelVisible}"
                 Background="#0c0c0f"
                 BorderBrush="#1d1d24"

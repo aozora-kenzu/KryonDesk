@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.5] - 2026-12-26
+Fix disabled provider restoration & narrow-window composer layout.
+
+### Fixed
+- **Disabled Provider Restoration & Model Pairing Guard (`ConversationProviderResolver`, `MainWindowViewModel`, `MainWindowViewModel.Swarm`):** Ensured `LoadConversationIntoView` strictly restores only `Enabled` providers, prevents cross-provider pairing when duplicate `ModelId` values exist, clears stale selections when no enabled providers remain, and validates the active `(Provider, Model)` pair before sending messages or launching Swarm workers.
+- **Responsive Composer & Narrow-Window Panel Clamping (`WorkspaceLayoutClamper`, `ChatView.axaml`, `MainWindow.axaml`, `MainWindow.axaml.cs`):** Added automatic side-panel width clamping (minimum Sidebar `200 DIP`, Right Panel `260 DIP`, protected center workspace `420 DIP`) on window resize and panel toggles, converted the top context pill row (`Host` / `Project` / `Git Branch`) to a wrapping `WrapPanel`, and switched the bottom Composer toolbar to a `Grid` layout (`*,Auto`) so the model selector shrinks via `CharacterEllipsis` without crowding or clipping action buttons or the **Send/Stop** button.
+
 ## [2.1.4] - 2026-12-26
 SFTP browser, Swarm worktrees, chat export, multi-currency, webhooks & backup.
 

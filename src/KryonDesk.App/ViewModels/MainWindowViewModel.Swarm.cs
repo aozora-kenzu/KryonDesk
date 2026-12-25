@@ -154,9 +154,11 @@ public sealed partial class MainWindowViewModel
     {
         if (IsSwarmRunning) return;
 
-        if (SelectedProvider is null || SelectedModel is null)
+        if (SelectedProvider is null || SelectedModel is null ||
+            !KryonDesk.Core.Providers.ConversationProviderResolver.IsValidActivePair(SelectedProvider, SelectedModel, _providers))
         {
-            ShowToast("Select an active provider and model before launching Swarm.", "warn");
+            RefreshAvailableModels();
+            ShowToast("Select an enabled provider and matching model before launching Swarm.", "warn");
             return;
         }
 

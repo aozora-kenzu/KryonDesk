@@ -103,6 +103,29 @@ public sealed partial class MainWindow : Window
         {
             AppAnimationPolicy.ForceSmoothAnimations = vm.ForceSmoothAnimations;
         }
+        else if (args.PropertyName is nameof(MainWindowViewModel.IsSidebarVisible) or nameof(MainWindowViewModel.IsRightPanelVisible))
+        {
+            ClampPanelsToCurrentWindowWidth();
+        }
+    }
+
+    private void ClampPanelsToCurrentWindowWidth()
+    {
+        if (Vm is null || Bounds.Width <= 0) return;
+        var (clampedSide, clampedRight) = WorkspaceLayoutClamper.ClampPanelWidths(
+            Bounds.Width,
+            Vm.IsSidebarVisible,
+            Vm.SidebarWidth,
+            Vm.IsRightPanelVisible,
+            Vm.RightPanelWidth);
+        if (Math.Abs(clampedSide - Vm.SidebarWidth) > 0.5)
+        {
+            Vm.SidebarWidth = clampedSide;
+        }
+        if (Math.Abs(clampedRight - Vm.RightPanelWidth) > 0.5)
+        {
+            Vm.RightPanelWidth = clampedRight;
+        }
     }
 
     private double GetCurrentScaling()
@@ -139,6 +162,7 @@ public sealed partial class MainWindow : Window
         if (change.Property == ClientSizeProperty || change.Property == BoundsProperty)
         {
             CaptureNormalBounds();
+            ClampPanelsToCurrentWindowWidth();
         }
     }
 
@@ -631,8 +655,8 @@ public sealed partial class MainWindow : Window
         if (!_isResizingRightPanel || Vm is null) return;
         // Arah drag kanan berlawanan dengan sidebar kiri (drag ke kiri = perlebar)
         var delta = e.GetPosition(this).X - _rightResizeStartX;
-        var maxAllowed = Math.Min(1100, Math.Max(340, Bounds.Width - 380));
-        Vm.RightPanelWidth = Math.Clamp(Math.Round(_rightResizeStartWidth - delta), 300, maxAllowed);
+        var maxAllowed = Math.Min(1100, Math.Max(260, Bounds.Width - 420));
+        Vm.RightPanelWidth = Math.Clamp(Math.Round(_rightResizeStartWidth - delta), 260, maxAllowed);
         e.Handled = true;
     }
 

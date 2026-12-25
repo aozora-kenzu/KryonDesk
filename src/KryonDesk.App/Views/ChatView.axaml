@@ -675,11 +675,11 @@
                          IsVisible="{Binding IsGenerating}"
                          Margin="2,-2,2,2" />
 
-            <!-- TOP CONTEXT PILLS ROW: Host | Project | Git Branch/Worktree -->
-            <StackPanel Orientation="Horizontal" Spacing="4">
+            <!-- TOP CONTEXT PILLS ROW: Host | Project | Git Branch/Worktree (membungkus rapi saat kanvas sempit) -->
+            <WrapPanel Orientation="Horizontal" Margin="0,0,-4,-4">
 
               <!-- 1. HOST SELECTOR (This computer / SSH Host) -->
-              <Button x:Name="HostSelectorButton" Classes="ComposerPill" IsEnabled="{Binding !IsGenerating}">
+              <Button x:Name="HostSelectorButton" Classes="ComposerPill" Margin="0,0,4,4" IsEnabled="{Binding !IsGenerating}">
                 <StackPanel Orientation="Horizontal" Spacing="5">
                   <controls:SvgIcon IconName="computer" Width="13" Height="13" Foreground="#9a9aa6" />
                   <TextBlock Text="{Binding HostPillText}" FontSize="12" />
@@ -725,7 +725,7 @@
               </Button>
 
               <!-- 2. PROJECT SELECTOR (No Project / Projects / New Project) -->
-              <Button x:Name="ProjectSelectorButton" Classes="ComposerPill" IsEnabled="{Binding !IsGenerating}">
+              <Button x:Name="ProjectSelectorButton" Classes="ComposerPill" Margin="0,0,4,4" IsEnabled="{Binding !IsGenerating}">
                 <StackPanel Orientation="Horizontal" Spacing="5">
                   <controls:SvgIcon IconName="folder" Width="13" Height="13" Foreground="#9a9aa6" />
                   <TextBlock Text="{Binding ProjectPillText}" FontSize="12" />
@@ -767,7 +767,7 @@
               </Button>
 
               <!-- 3. GIT BRANCH / WORKTREE SELECTOR (hanya muncul bila project dipilih) -->
-              <Button x:Name="BranchSelectorButton" Classes="ComposerPill" IsVisible="{Binding HasActiveProject}" IsEnabled="{Binding !IsGenerating}">
+              <Button x:Name="BranchSelectorButton" Classes="ComposerPill" Margin="0,0,4,4" IsVisible="{Binding HasActiveProject}" IsEnabled="{Binding !IsGenerating}">
                 <StackPanel Orientation="Horizontal" Spacing="5">
                   <controls:SvgIcon IconName="git-branch" Width="13" Height="13" Foreground="#9a9aa6" />
                   <TextBlock Text="{Binding ActiveBranchDisplay}" FontSize="12" />
@@ -810,7 +810,7 @@
                 </Button.Flyout>
               </Button>
 
-            </StackPanel>
+            </WrapPanel>
 
             <!-- ATTACHED CONTEXT CHIPS -->
             <ItemsControl ItemsSource="{Binding Attachments}" IsVisible="{Binding HasAttachments}" Margin="2,0">
@@ -874,14 +874,14 @@
                      Padding="6,8"
                      FontSize="13" />
 
-            <!-- BOTTOM COMPOSER TOOLBAR -->
-            <DockPanel LastChildFill="False">
+            <!-- BOTTOM COMPOSER TOOLBAR (Grid agar tombol aksi kanan & Send tidak pernah terpotong saat sempit) -->
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
 
-              <!-- Left: + Add Context | Model Selector -->
-              <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+              <!-- Left: + Add Context | Model Selector (menyusut halus dengan CharacterEllipsis) -->
+              <Grid Grid.Column="0" ColumnDefinitions="Auto,*" ColumnSpacing="4" VerticalAlignment="Center">
 
                 <!-- 4. + ADD CONTEXT POPOVER -->
-                <Button x:Name="AddContextButton" Classes="IconBtn" ToolTip.Tip="Add context">
+                <Button Grid.Column="0" x:Name="AddContextButton" Classes="IconBtn" ToolTip.Tip="Add context">
                   <controls:SvgIcon IconName="plus" Width="16" Height="16" Foreground="#9a9aa6" />
                   <Button.Flyout>
                     <Flyout Placement="TopEdgeAlignedLeft">
@@ -929,12 +929,12 @@
                 </Button>
 
                 <!-- 5. MODEL & PROVIDER SELECTOR POPOVER -->
-                <Button x:Name="ModelSelectorButton" Classes="ComposerPill">
-                  <StackPanel Orientation="Horizontal" Spacing="6">
-                    <controls:SvgIcon IconName="{Binding ActiveModelIconName}" Width="13" Height="13" Foreground="{Binding ActiveModelIconBrush}" PreserveExplicitColor="True" />
-                    <TextBlock Text="{Binding ActiveModelLabel}" FontSize="12" Foreground="#e5e7eb" MaxWidth="320" TextTrimming="CharacterEllipsis" />
-                    <controls:SvgIcon IconName="chevron-down" Width="11" Height="11" Foreground="#666672" />
-                  </StackPanel>
+                <Button Grid.Column="1" x:Name="ModelSelectorButton" Classes="ComposerPill" HorizontalAlignment="Left" VerticalAlignment="Center">
+                  <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                    <controls:SvgIcon Grid.Column="0" IconName="{Binding ActiveModelIconName}" Width="13" Height="13" Foreground="{Binding ActiveModelIconBrush}" PreserveExplicitColor="True" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="{Binding ActiveModelLabel}" FontSize="12" Foreground="#e5e7eb" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    <controls:SvgIcon Grid.Column="2" IconName="chevron-down" Width="11" Height="11" Foreground="#666672" VerticalAlignment="Center" />
+                  </Grid>
                   <Button.Flyout>
                     <Flyout Placement="TopEdgeAlignedLeft" Opened="OnModelFlyoutOpened" Closed="OnModelFlyoutClosed">
                       <StackPanel Width="390" Spacing="5">
@@ -1265,10 +1265,10 @@
                   </Button.Flyout>
                 </Button>
 
-              </StackPanel>
+              </Grid>
 
               <!-- Right: Mode (Agent / Chat-only) | Local Permissions | Context Ring | Send/Stop Button -->
-              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
 
                 <!-- MODE SELECTOR: Agent / Chat-only -->
                 <Button x:Name="WorkspaceModeButton" Classes="ComposerPill">
@@ -1376,7 +1376,7 @@
                 </Button>
 
               </StackPanel>
-            </DockPanel>
+            </Grid>
 
           </StackPanel>
         </Border>

@@ -1173,7 +1173,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         IsSidebarVisible = _settings.SidebarVisible;
         SidebarWidth = _settings.SidebarWidth >= 200 ? Math.Clamp(_settings.SidebarWidth, 200, 480) : 260;
         IsRightPanelVisible = _settings.RightPanelVisible;
-        RightPanelWidth = _settings.RightPanelWidth >= 300 ? Math.Clamp(_settings.RightPanelWidth, 300, 1100) : 420;
+        RightPanelWidth = _settings.RightPanelWidth >= 260 ? Math.Clamp(_settings.RightPanelWidth, 260, 1100) : 420;
         SelectedWorkspaceMode = _settings.DefaultWorkspaceMode;
         SelectedPermissionMode = _settings.DefaultPermissionMode;
         AgyExecutablePath = _settings.AgyExecutablePath ?? string.Empty;
@@ -1627,7 +1627,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public void SaveRightPanelWidth(double width)
     {
-        var clamped = Math.Clamp(Math.Round(width), 300, 1100);
+        var clamped = Math.Clamp(Math.Round(width), 260, 1100);
         RightPanelWidth = clamped;
         _settings.RightPanelWidth = clamped;
         _store.SaveSettings(_settings);
@@ -2080,17 +2080,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             SelectedWorkspaceMode = record.WorkspaceMode;
             SelectedPermissionMode = record.PermissionMode;
 
-            if (record.ProviderId is not null)
-            {
-                var p = _providers.FirstOrDefault(x => x.Id == record.ProviderId);
-                if (p is not null) SelectedProvider = p;
-            }
-            if (record.ModelId is not null)
-            {
-                var m = AvailableModels.FirstOrDefault(x => x.Id == record.ModelId && x.ProviderId == SelectedProvider?.Id)
-                        ?? AvailableModels.FirstOrDefault(x => x.Id == record.ModelId);
-                if (m is not null) SelectedModel = m;
-            }
+            var resolvedPair = ConversationProviderResolver.ResolveForConversation(
+                record.ProviderId,
+                record.ModelId,
+                _providers,
+                AvailableModels,
+                _settings.DefaultProviderId,
+                _settings.DefaultModelId,
+                IsProviderConfigured);
+            SelectedProvider = resolvedPair.Provider;
+            SelectedModel = resolvedPair.Model;
 
             SelectedThinkingEffort = SelectedModel is not null
                 ? ModelEffortDetector.ResolveEffort(SelectedModel, record.ThinkingEffort)
@@ -3313,6 +3312,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             ShowToast("Please configure an account or AI provider in Settings.", "warn");
             OpenSettings("Accounts");
+            return;
+        }
+
+        if (!ConversationProviderResolver.IsValidActivePair(SelectedProvider, SelectedModel, _providers))
+        {
+            RefreshAvailableModels();
+            ShowToast("Selected provider is disabled or mismatched with the selected model. Please pick an active model.", "warn");
             return;
         }
 
