@@ -153,6 +153,65 @@ public sealed class GitService
         return (true, wtPath, branch, $"Created worktree on branch '{branch}'.");
     }
 
+    public async Task<(bool Success, string Message)> RemoveWorktreeAsync(
+        string repoPath,
+        string worktreePath,
+        string? branchName = null,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(repoPath) || string.IsNullOrWhiteSpace(worktreePath))
+        {
+            return (false, "Repository path and worktree path are required.");
+        }
+
+        var trimmedRepo = Path.TrimEndingDirectorySeparator(Path.GetFullPath(repoPath));
+        var trimmedWt = Path.TrimEndingDirectorySeparator(Path.GetFullPath(worktreePath));
+
+        if (string.Equals(trimmedWt, trimmedRepo, StringComparison.OrdinalIgnoreCase))
+        {
+            return (false, "Refusing to remove the main repository directory.");
+        }
+
+        var repoParent = Directory.GetParent(trimmedRepo)?.FullName;
+        var wtParent = Directory.GetParent(trimmedWt)?.FullName;
+        if (string.IsNullOrWhiteSpace(repoParent) ||
+            string.IsNullOrWhiteSpace(wtParent) ||
+            !string.Equals(
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(wtParent)),
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(repoParent)),
+                StringComparison.OrdinalIgnoreCase))
+        {
+            return (false, "Worktree path is outside the repository parent directory.");
+        }
+
+        var (code, stdout, stderr) = await RunGitArgsAsync(
+            trimmedRepo,
+            ["worktree", "remove", "--force", "--", trimmedWt],
+            ct);
+
+        if (code != 0)
+        {
+            await RunGitArgsAsync(trimmedRepo, ["worktree", "prune"], ct);
+            if (Directory.Exists(trimmedWt))
+            {
+                return (false, string.IsNullOrWhiteSpace(stderr) ? stdout : stderr.Trim());
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(branchName))
+        {
+            var trimmedBranch = branchName.Trim();
+            var isDisposableBranch = trimmedBranch.StartsWith("swarm-", StringComparison.OrdinalIgnoreCase)
+                                     || trimmedBranch.StartsWith("kryon-", StringComparison.OrdinalIgnoreCase);
+            if (isDisposableBranch && IsValidWorktreeBranchName(trimmedBranch))
+            {
+                await RunGitArgsAsync(trimmedRepo, ["branch", "-D", trimmedBranch], ct);
+            }
+        }
+
+        return (true, $"Removed worktree '{Path.GetFileName(trimmedWt)}'.");
+    }
+
     public async Task<(bool Success, string Message)> GetDiffTextAsync(string repoPath, CancellationToken ct = default)
     {
         var (code, stdout, stderr) = await RunGitArgsAsync(repoPath, ["diff"], ct);

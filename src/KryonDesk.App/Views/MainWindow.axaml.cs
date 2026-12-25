@@ -56,6 +56,9 @@ public sealed partial class MainWindow : Window
         if (_subscribedVm is not null)
         {
             _subscribedVm.PropertyChanged += OnVmPropertyChanged;
+            _subscribedVm.ExportConversationRequested += OnExportConversationRequested;
+            _subscribedVm.ExportBackupRequested += OnExportBackupRequested;
+            _subscribedVm.RestoreBackupRequested += OnRestoreBackupRequested;
             AppAnimationPolicy.ForceSmoothAnimations = _subscribedVm.ForceSmoothAnimations;
         }
     }
@@ -65,6 +68,9 @@ public sealed partial class MainWindow : Window
         if (_subscribedVm is not null)
         {
             _subscribedVm.PropertyChanged -= OnVmPropertyChanged;
+            _subscribedVm.ExportConversationRequested -= OnExportConversationRequested;
+            _subscribedVm.ExportBackupRequested -= OnExportBackupRequested;
+            _subscribedVm.RestoreBackupRequested -= OnRestoreBackupRequested;
             _subscribedVm = null;
         }
     }
@@ -437,22 +443,31 @@ public sealed partial class MainWindow : Window
     }
 
     private async void OnExportMarkdownClick(object? sender, RoutedEventArgs e)
+        => await ExportConversationWithPickerAsync(null, "md");
+
+    private async void OnExportHtmlClick(object? sender, RoutedEventArgs e)
+        => await ExportConversationWithPickerAsync(null, "html");
+
+    private async void OnExportBackupRequested()
     {
         try
         {
             if (Vm is null) return;
             var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
             {
-                Title = "Export Conversation",
-                SuggestedFileName = "conversation.md",
-                DefaultExtension = "md"
+                Title = "Export Encrypted Portable Backup",
+                SuggestedFileName = $"kryondesk-backup-{DateTime.Now:yyyyMMdd}.kryonbackup",
+                DefaultExtension = "kryonbackup",
+                FileTypeChoices =
+                [
+                    new FilePickerFileType("KryonDesk Encrypted Backup") { Patterns = ["*.kryonbackup"] }
+                ]
             });
-            if (file is null) return;
-
-            await using var stream = await file.OpenWriteAsync();
-            await using var writer = new StreamWriter(stream);
-            await writer.WriteAsync(Vm.ExportConversationMarkdown());
-            Vm.ShowToast("Conversation exported to Markdown.", "success");
+            var path = file?.TryGetLocalPath();
+            if (!string.IsNullOrWhiteSpace(path))
+            {
+                Vm.ExportEncryptedBackupToFile(path);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -460,7 +475,77 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ReportUiError("export conversation to Markdown", ex);
+            ReportUiError("export encrypted backup", ex);
+        }
+    }
+
+    private async void OnRestoreBackupRequested()
+    {
+        try
+        {
+            if (Vm is null) return;
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Restore Encrypted Portable Backup",
+                AllowMultiple = false,
+                FileTypeFilter =
+                [
+                    new FilePickerFileType("KryonDesk Encrypted Backup") { Patterns = ["*.kryonbackup"] }
+                ]
+            });
+            var path = files.FirstOrDefault()?.TryGetLocalPath();
+            if (!string.IsNullOrWhiteSpace(path))
+            {
+                Vm.RestoreEncryptedBackupFromFile(path);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Dibatalkan oleh pengguna
+        }
+        catch (Exception ex)
+        {
+            ReportUiError("restore encrypted backup", ex);
+        }
+    }
+
+    private async void OnExportConversationRequested(ConversationRecord conversation, string format)
+        => await ExportConversationWithPickerAsync(conversation, format);
+
+    private async Task ExportConversationWithPickerAsync(ConversationRecord? conv, string format)
+    {
+        var isHtml = string.Equals(format, "html", StringComparison.OrdinalIgnoreCase);
+        var ext = isHtml ? "html" : "md";
+        try
+        {
+            if (Vm is null) return;
+            var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = isHtml ? "Export Conversation (HTML)" : "Export Conversation (Markdown)",
+                SuggestedFileName = Vm.GetExportSuggestedFileName(conv, ext),
+                DefaultExtension = ext,
+                FileTypeChoices = isHtml
+                    ? [new FilePickerFileType("HTML Document") { Patterns = ["*.html", "*.htm"] }]
+                    : [new FilePickerFileType("Markdown") { Patterns = ["*.md"] }]
+            });
+            if (file is null) return;
+
+            var content = isHtml
+                ? Vm.ExportConversationHtml(conv)
+                : Vm.ExportConversationMarkdown(conv);
+
+            await using var stream = await file.OpenWriteAsync();
+            await using var writer = new StreamWriter(stream, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            await writer.WriteAsync(content);
+            Vm.ShowToast(isHtml ? "Conversation exported to HTML." : "Conversation exported to Markdown.", "success");
+        }
+        catch (OperationCanceledException)
+        {
+            // Dibatalkan oleh pengguna
+        }
+        catch (Exception ex)
+        {
+            ReportUiError(isHtml ? "export conversation to HTML" : "export conversation to Markdown", ex);
         }
     }
 
@@ -487,6 +572,9 @@ public sealed partial class MainWindow : Window
 
     private void OnOpenTelegramClick(object? sender, RoutedEventArgs e)
         => OpenUrl("https://t.me/AozoraKZ");
+
+    private void OnOpenDonateClick(object? sender, RoutedEventArgs e)
+        => OpenUrl("https://sociabuzz.com/akz_team/tribe");
 
     private void OnSidebarResizePressed(object? sender, PointerPressedEventArgs e)
     {

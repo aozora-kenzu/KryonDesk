@@ -632,7 +632,7 @@ public sealed partial class ChatMessageViewModel : ObservableObject, IDisposable
         if (model.Usage is not null && model.Usage.TotalTokens > 0)
         {
             UsageText = $"{model.Usage.TotalTokens:N0} tok" +
-                        (model.Usage.EstimatedCostUsd > 0 ? $" · ${model.Usage.EstimatedCostUsd:0.0000}" : string.Empty);
+                        (model.Usage.EstimatedCostUsd > 0 ? $" · {Services.AppCurrencyManager.Format(model.Usage.EstimatedCostUsd)}" : string.Empty);
         }
 
         foreach (var s in model.Steps)
@@ -1302,6 +1302,12 @@ public sealed partial class OpenedFileTabViewModel : ObservableObject
     public string BreadcrumbText { get; }
     public string BadgeGlyph { get; }
     public IBrush BadgeColorBrush { get; }
+    public bool IsRemote { get; init; }
+    public string? SshHostId { get; init; }
+    public string? RemotePath { get; init; }
+    public string? RemoteHostLabel { get; init; }
+    public string TabKey => IsRemote ? $"ssh://{SshHostId}:{RemotePath}" : FullPath;
+    public string TooltipText => IsRemote ? $"SSH ({RemoteHostLabel}): {RemotePath}" : FullPath;
 
     [ObservableProperty] private string _content = string.Empty;
     [ObservableProperty] private string _statusNote = string.Empty;
@@ -1346,10 +1352,48 @@ public sealed partial class OpenedFileTabViewModel : ObservableObject
         string badgeColorHex)
     {
         FullPath = fullPath;
-        FileName = Path.GetFileName(fullPath);
+        var sepIdx = fullPath.LastIndexOfAny(['/', '\\']);
+        FileName = sepIdx >= 0 && sepIdx + 1 < fullPath.Length ? fullPath[(sepIdx + 1)..] : Path.GetFileName(fullPath);
         BreadcrumbText = breadcrumbText;
         BadgeGlyph = badgeGlyph;
         BadgeColorBrush = SolidColorBrush.Parse(badgeColorHex);
+    }
+}
+
+public sealed class FileBrowserEntryViewModel
+{
+    public string Name { get; }
+    public string FullPath { get; }
+    public bool IsDirectory { get; }
+    public bool IsRemote { get; }
+    public string SizeText { get; }
+    public string BadgeGlyph { get; }
+    public IBrush BadgeColorBrush { get; }
+    public bool HasFileBadge => !IsDirectory;
+
+    public FileBrowserEntryViewModel(
+        string name,
+        string fullPath,
+        bool isDirectory,
+        bool isRemote,
+        long sizeBytes)
+    {
+        Name = name;
+        FullPath = fullPath;
+        IsDirectory = isDirectory;
+        IsRemote = isRemote;
+        SizeText = isDirectory ? string.Empty : LocalFilePreviewHelper.FormatFileSize(sizeBytes);
+        if (isDirectory)
+        {
+            BadgeGlyph = string.Empty;
+            BadgeColorBrush = Brushes.Transparent;
+        }
+        else
+        {
+            var badge = KryonDesk.Core.Markdown.FileTypeBadgeHelper.Resolve(name);
+            BadgeGlyph = badge.Glyph;
+            BadgeColorBrush = SolidColorBrush.Parse(badge.ColorHex);
+        }
     }
 }
 
@@ -1943,4 +1987,35 @@ public sealed partial class ChatTurnNavDotViewModel : ObservableObject
     {
         Summary = summary;
     }
+}
+
+// Item rincian biaya & pemakaian token BYOK per project di Settings -> Token Usage
+public sealed class ProjectCostBreakdownViewModel
+{
+    public string ProjectName { get; init; } = string.Empty;
+    public string RequestsText { get; init; } = "0 req";
+    public string TokensText { get; init; } = "0 tok";
+    public string TotalCostText { get; init; } = "$0.0000";
+    public string MonthlyCostText { get; init; } = "$0.0000";
+    public double ShareRatio { get; init; }
+    public string SharePercentText { get; init; } = "0%";
+}
+
+// Opsi dropdown mata uang tampilan untuk estimasi biaya BYOK
+public sealed class CurrencyOptionViewModel
+{
+    public required KryonDesk.Core.Providers.CurrencyDefinition Definition { get; init; }
+    public string Code => Definition.Code;
+    public string DisplayName => $"{Definition.Code} ({Definition.Symbol.Trim()}) — {Definition.Name}";
+    public string Country => Definition.Country;
+    public override string ToString() => DisplayName;
+}
+
+// Baris ringkasan pemakaian per model dengan biaya terkonversi ke mata uang aktif
+public sealed class UsageEntryDisplayViewModel
+{
+    public string ModelId { get; init; } = string.Empty;
+    public string ProviderName { get; init; } = string.Empty;
+    public string MetaText { get; init; } = string.Empty;
+    public string CostText { get; init; } = "$0.0000";
 }

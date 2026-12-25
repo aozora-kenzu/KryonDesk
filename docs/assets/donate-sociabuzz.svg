@@ -1,0 +1,7 @@
+<svg width="268" height="48" viewBox="0 0 268 48" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Support KryonDesk on SociaBuzz">
+  <rect x="1" y="1" width="266" height="46" rx="12" fill="#141417" stroke="#7ACA41" stroke-width="1.5" />
+  <circle cx="28" cy="24" r="13" fill="#7ACA41" />
+  <path d="M32.1 19.8C31.3 18.9 29.9 18.3 28.2 18.3C25.5 18.3 23.7 19.7 23.7 21.7C23.7 23.8 25.5 24.5 28.1 25.1C30.2 25.6 30.9 26 30.9 27C30.9 28 29.8 28.7 28.2 28.7C26.7 28.7 25.3 28.1 24.3 27.2L22.8 28.8C24 30.1 25.9 30.8 28.1 30.8C31.1 30.8 33.2 29.3 33.2 26.8C33.2 24.5 31.6 23.7 28.7 23.1C26.8 22.7 26.1 22.3 26.1 21.5C26.1 20.8 26.9 20.2 28.2 20.2C29.4 20.2 30.3 20.6 31 21.3L32.1 19.8Z" fill="#FFFFFF" />
+  <text x="52" y="21.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="14" font-weight="700" fill="#F3F4F6">Support on SociaBuzz</text>
+  <text x="52" y="36" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="10.5" fill="#9A9AA6">Help fund KryonDesk &amp; signing cert</text>
+</svg>

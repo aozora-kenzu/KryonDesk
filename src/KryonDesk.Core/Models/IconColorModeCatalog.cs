@@ -28,7 +28,8 @@ public static class IconColorModeCatalog
         "antigravity",
         "claude",
         "gemini",
-        "github-copilot"
+        "github-copilot",
+        "sociabuzz"
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     private static readonly FrozenDictionary<string, string> SemanticHexColors =
@@ -51,6 +52,8 @@ public static class IconColorModeCatalog
             ["play"] = "#4ade80",
             ["download"] = "#34d399",
             ["thumbs-up"] = "#34d399",
+            ["github"] = "#e5e7eb",
+            ["telegram"] = "#38bdf8",
 
             // Destructive, Stop, Close & Warning
             ["trash"] = "#f87171",

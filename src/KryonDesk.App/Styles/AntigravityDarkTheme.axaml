@@ -398,11 +398,19 @@
     <Setter Property="Padding" Value="8,4" />
   </Style>
 
-  <!-- ToggleSwitch compact styling -->
+  <!-- ToggleSwitch compact styling selaras aksen primary Antigravity Dark OLED -->
   <Style Selector="ToggleSwitch">
     <Setter Property="FontFamily" Value="{DynamicResource AppMonoFont}" />
     <Setter Property="FontSize" Value="12.5" />
     <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+  </Style>
+  <Style Selector="ToggleSwitch:checked /template/ Border#SwitchKnobBounds">
+    <Setter Property="Background" Value="#2563eb" />
+    <Setter Property="BorderBrush" Value="#2563eb" />
+  </Style>
+  <Style Selector="ToggleSwitch:checked:pointerover /template/ Border#SwitchKnobBounds">
+    <Setter Property="Background" Value="#3b82f6" />
+    <Setter Property="BorderBrush" Value="#3b82f6" />
   </Style>
 
   <!-- Indikator titik berkedip saat AI sedang thinking/streaming -->

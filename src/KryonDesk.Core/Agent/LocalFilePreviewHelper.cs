@@ -101,18 +101,11 @@ public static class LocalFilePreviewHelper
             var hasUtf16BeBom = effectiveLen >= 2 && buffer[0] == 0xFE && buffer[1] == 0xFF;
             var hasUtf8Bom = effectiveLen >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF;
 
-            if (!hasUtf16LeBom && !hasUtf16BeBom)
+            if (!hasUtf16LeBom && !hasUtf16BeBom && IsBinaryBytes(buffer.AsSpan(0, effectiveLen)))
             {
-                var probeLen = Math.Min(effectiveLen, BinaryProbeLength);
-                for (var i = 0; i < probeLen; i++)
-                {
-                    if (buffer[i] == 0x00)
-                    {
-                        isBinary = true;
-                        statusNote = $"Binary file ({FormatFileSize(totalBytes)})";
-                        return true;
-                    }
-                }
+                isBinary = true;
+                statusNote = $"Binary file ({FormatFileSize(totalBytes)})";
+                return true;
             }
 
             if (hasUtf16LeBom)
@@ -132,11 +125,7 @@ public static class LocalFilePreviewHelper
                 content = Encoding.UTF8.GetString(buffer, 0, effectiveLen);
             }
 
-            var lineCount = CountLines(content);
-            statusNote = truncated
-                ? $"Showing first {FormatFileSize(effectiveLen)} of {FormatFileSize(totalBytes)} (truncated)"
-                : $"{lineCount:N0} line{(lineCount == 1 ? "" : "s")} · {FormatFileSize(totalBytes)}";
-
+            statusNote = FormatPreviewStatus(content, totalBytes, truncated);
             return true;
         }
         catch (Exception ex)
@@ -144,6 +133,60 @@ public static class LocalFilePreviewHelper
             statusNote = $"Unable to read file: {ex.Message}";
             return false;
         }
+    }
+
+    public static bool IsBinaryBytes(ReadOnlySpan<byte> bytes)
+    {
+        var probeLen = Math.Min(bytes.Length, BinaryProbeLength);
+        for (var i = 0; i < probeLen; i++)
+        {
+            if (bytes[i] == 0x00)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static string FormatPreviewStatus(string content, long fileBytes, bool truncated, string? sourceLabel = null)
+    {
+        var prefix = string.IsNullOrWhiteSpace(sourceLabel) ? string.Empty : $"{sourceLabel.Trim()} · ";
+        if (truncated)
+        {
+            return $"{prefix}Showing first {FormatFileSize(MaxPreviewBytes)} of {FormatFileSize(fileBytes)} (truncated)";
+        }
+
+        var lineCount = CountLines(content);
+        return $"{prefix}{lineCount:N0} line{(lineCount == 1 ? "" : "s")} · {FormatFileSize(fileBytes)}";
+    }
+
+    public static string FormatRemoteBreadcrumb(string remotePath, string? baseRoot, string hostLabel)
+    {
+        var cleanHost = string.IsNullOrWhiteSpace(hostLabel) ? "SSH" : hostLabel.Trim();
+        var cleanPath = (remotePath ?? string.Empty).Replace('\\', '/').Trim();
+        if (string.IsNullOrWhiteSpace(cleanPath))
+        {
+            return cleanHost;
+        }
+
+        if (!string.IsNullOrWhiteSpace(baseRoot))
+        {
+            var cleanBase = baseRoot.Replace('\\', '/').Trim().TrimEnd('/');
+            if (!string.IsNullOrEmpty(cleanBase) &&
+                cleanPath.StartsWith(cleanBase + "/", StringComparison.Ordinal))
+            {
+                cleanPath = cleanPath[(cleanBase.Length + 1)..];
+            }
+        }
+
+        var segments = cleanPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length == 0)
+        {
+            return cleanHost;
+        }
+
+        var tail = segments.Length <= 4 ? segments : segments.TakeLast(4);
+        return string.Join(" › ", tail.Prepend(cleanHost));
     }
 
     public static string FormatFileSize(long bytes)

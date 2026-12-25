@@ -32,6 +32,8 @@ public sealed class AgentRunContext
     public ThinkingEffort ThinkingEffort { get; set; } = ThinkingEffort.Standard;
     public WorkspaceMode WorkspaceMode { get; set; } = WorkspaceMode.Agent;
     public required List<ChatMessage> History { get; set; }
+    public string? ProjectId { get; set; }
+    public string? ProjectName { get; set; }
     public string WorkspaceRoot { get; set; } = string.Empty;
     public string DataDirectory { get; set; } = string.Empty;
     public HostMode HostMode { get; set; } = HostMode.Local;
@@ -550,7 +552,7 @@ public sealed class AgentOrchestrator
 
         if (totalUsage.TotalTokens > 0)
         {
-            _router.RecordUsage(ctx.Provider, ctx.ModelDescriptor, ctx.ModelId, totalUsage);
+            _router.RecordUsage(ctx.Provider, ctx.ModelDescriptor, ctx.ModelId, totalUsage, ctx.ProjectId, ctx.ProjectName);
             assistantMsg.Usage = totalUsage;
         }
 

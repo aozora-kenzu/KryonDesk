@@ -33,6 +33,14 @@ internal interface ISshSessionClient : IDisposable
         CancellationToken ct = default);
 }
 
+// Entri direktori/file remote SFTP terstruktur untuk Side Panel File Browser
+public sealed record RemoteDirectoryEntry(
+    string Name,
+    string FullPath,
+    bool IsDirectory,
+    long SizeBytes,
+    DateTime LastWriteTimeUtc);
+
 // Pool koneksi SSH & SFTP persisten berbasis SSH.NET (mengurangi handshake berulang tiap tool call)
 public sealed class SshSessionPool : ISshSessionClient
 {
@@ -317,6 +325,206 @@ public sealed class SshSessionPool : ISshSessionClient
                 entry.ResetSftp();
             }
             return (true, [], ex.Message);
+        }
+        finally
+        {
+            ReleaseGateSafely(entry);
+        }
+    }
+
+    // Menggabungkan nama anak ke path direktori POSIX secara aman (tolak slash atau traversal '..')
+    public static string CombineRemotePosixPath(string baseDir, string childName)
+    {
+        if (string.IsNullOrWhiteSpace(childName) ||
+            childName is "." or ".." ||
+            childName.Contains('/') ||
+            childName.Contains('\\'))
+        {
+            throw new ArgumentException($"Invalid remote entry name: '{childName}'", nameof(childName));
+        }
+
+        var cleanBase = (baseDir ?? "/").Replace('\\', '/').Trim();
+        if (string.IsNullOrEmpty(cleanBase) || cleanBase == "/")
+        {
+            return "/" + childName;
+        }
+
+        return cleanBase.TrimEnd('/') + "/" + childName;
+    }
+
+    // Menghitung folder induk di dalam batas DefaultRemotePath; mengembalikan null jika sudah berada di root
+    public static string? GetRemoteParentPath(string? baseRoot, string? currentPath)
+    {
+        var normalizedBase = string.IsNullOrWhiteSpace(baseRoot) || baseRoot.Trim() == "~"
+            ? "/"
+            : baseRoot.Replace('\\', '/').Trim().TrimEnd('/');
+        if (string.IsNullOrEmpty(normalizedBase)) normalizedBase = "/";
+
+        var normalizedCurrent = (currentPath ?? string.Empty).Replace('\\', '/').Trim().TrimEnd('/');
+        if (string.IsNullOrEmpty(normalizedCurrent)) normalizedCurrent = "/";
+
+        if (normalizedCurrent.Equals(normalizedBase, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var lastSlash = normalizedCurrent.LastIndexOf('/');
+        var parent = lastSlash <= 0 ? "/" : normalizedCurrent[..lastSlash];
+
+        if (normalizedBase != "/" &&
+            !parent.Equals(normalizedBase, StringComparison.Ordinal) &&
+            !parent.StartsWith(normalizedBase + "/", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return parent;
+    }
+
+    public async Task<(bool Handled, string ResolvedPath, List<RemoteDirectoryEntry> Entries, string Error)> TryListDirectoryEntriesAsync(
+        SshHostConfig host,
+        string remotePath,
+        CancellationToken ct = default)
+    {
+        if (!TryResolveRemotePathWithinBase(host.DefaultRemotePath, remotePath, allowBaseRoot: true, out var target, out var pathErr))
+        {
+            return (true, string.Empty, [], pathErr);
+        }
+
+        var sftpPrep = await AcquireSftpAsync(host, ct);
+        if (sftpPrep is null) return (false, string.Empty, [], "SSH host is not configured or identity key is missing.");
+
+        var (entry, sftp) = sftpPrep.Value;
+        try
+        {
+            var resolvedTarget = target;
+            if (target == "." || target.StartsWith("./", StringComparison.Ordinal))
+            {
+                var cwd = await Task.Run(() => sftp.WorkingDirectory, ct);
+                resolvedTarget = target == "." ? cwd : cwd.TrimEnd('/') + "/" + target[2..];
+            }
+
+            var items = await Task.Run(() =>
+                sftp.ListDirectory(target)
+                    .Where(e => e.Name is not ("." or ".."))
+                    .OrderByDescending(e => e.IsDirectory)
+                    .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
+                    .Select(e => new RemoteDirectoryEntry(
+                        e.Name,
+                        CombineRemotePosixPath(resolvedTarget, e.Name),
+                        e.IsDirectory,
+                        e.Length,
+                        e.LastWriteTimeUtc))
+                    .ToList(), ct);
+            return (true, resolvedTarget, items, string.Empty);
+        }
+        catch (OperationCanceledException)
+        {
+            entry.ResetSftp();
+            throw;
+        }
+        catch (Exception ex)
+        {
+            if (IsSftpConnectionError(ex))
+            {
+                entry.ResetSftp();
+            }
+            return (true, string.Empty, [], ex.Message);
+        }
+        finally
+        {
+            ReleaseGateSafely(entry);
+        }
+    }
+
+    public async Task<(bool Handled, bool Exists, string Content, string StatusNote, bool IsBinary, string Error)> TryReadFilePreviewAsync(
+        SshHostConfig host,
+        string remotePath,
+        CancellationToken ct = default)
+    {
+        if (!TryResolveRemotePathWithinBase(host.DefaultRemotePath, remotePath, allowBaseRoot: false, out var target, out var pathErr))
+        {
+            return (true, false, string.Empty, string.Empty, false, pathErr);
+        }
+
+        var sftpPrep = await AcquireSftpAsync(host, ct);
+        if (sftpPrep is null) return (false, false, string.Empty, string.Empty, false, "SSH host is not configured or identity key is missing.");
+
+        var (entry, sftp) = sftpPrep.Value;
+        try
+        {
+            var exists = await Task.Run(() => sftp.Exists(target), ct);
+            if (!exists)
+            {
+                return (true, false, string.Empty, "Remote file not found.", false, "Remote file not found.");
+            }
+
+            var attrs = await Task.Run(() => sftp.GetAttributes(target), ct);
+            if (attrs.IsDirectory)
+            {
+                return (true, true, string.Empty, string.Empty, false, $"Remote path is a directory, not a file: {remotePath}");
+            }
+
+            var limit = LocalFilePreviewHelper.MaxPreviewBytes;
+            var hostLabel = string.IsNullOrWhiteSpace(host.Name) ? host.Host : host.Name;
+            var rawBytes = await Task.Run(() =>
+            {
+                using var stream = sftp.OpenRead(target);
+                using var ms = new MemoryStream();
+                var chunk = new byte[16 * 1024];
+                var remaining = limit + 1;
+                while (remaining > 0)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var read = stream.Read(chunk, 0, Math.Min(chunk.Length, remaining));
+                    if (read == 0) break;
+                    ms.Write(chunk, 0, read);
+                    remaining -= read;
+                }
+                return ms.ToArray();
+            }, ct);
+
+            var truncated = rawBytes.Length > limit || attrs.Size > limit;
+            var effectiveLen = truncated ? Math.Min(rawBytes.Length, limit) : rawBytes.Length;
+
+            var hasUtf16LeBom = effectiveLen >= 2 && rawBytes[0] == 0xFF && rawBytes[1] == 0xFE;
+            var hasUtf16BeBom = effectiveLen >= 2 && rawBytes[0] == 0xFE && rawBytes[1] == 0xFF;
+            var hasUtf8Bom = effectiveLen >= 3 && rawBytes[0] == 0xEF && rawBytes[1] == 0xBB && rawBytes[2] == 0xBF;
+
+            if (!hasUtf16LeBom && !hasUtf16BeBom && LocalFilePreviewHelper.IsBinaryBytes(rawBytes.AsSpan(0, effectiveLen)))
+            {
+                return (true, true, string.Empty, $"SSH ({hostLabel}) · Binary file ({LocalFilePreviewHelper.FormatFileSize(attrs.Size)})", true, string.Empty);
+            }
+
+            string text;
+            if (hasUtf16LeBom)
+                text = Encoding.Unicode.GetString(rawBytes, 2, Math.Max(0, effectiveLen - 2));
+            else if (hasUtf16BeBom)
+                text = Encoding.BigEndianUnicode.GetString(rawBytes, 2, Math.Max(0, effectiveLen - 2));
+            else if (hasUtf8Bom)
+                text = Encoding.UTF8.GetString(rawBytes, 3, Math.Max(0, effectiveLen - 3));
+            else
+                text = Encoding.UTF8.GetString(rawBytes, 0, effectiveLen);
+
+            var status = LocalFilePreviewHelper.FormatPreviewStatus(text, attrs.Size, truncated, $"SSH ({hostLabel})");
+            return (true, true, text, status, false, string.Empty);
+        }
+        catch (SftpPathNotFoundException)
+        {
+            return (true, false, string.Empty, "Remote file not found.", false, "Remote file not found.");
+        }
+        catch (OperationCanceledException)
+        {
+            entry.ResetSftp();
+            throw;
+        }
+        catch (Exception ex)
+        {
+            if (IsSftpConnectionError(ex))
+            {
+                entry.ResetSftp();
+            }
+            return (true, true, string.Empty, string.Empty, false, ex.Message);
         }
         finally
         {

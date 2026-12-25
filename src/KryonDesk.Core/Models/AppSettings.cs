@@ -88,6 +88,14 @@ public sealed class AppSettings
     public int NotificationVolume { get; set; } = 80;
     public string CustomNotificationSoundFileName { get; set; } = string.Empty;
 
+    // Anggaran bulanan BYOK (0 = nonaktif), ambang batas peringatan (%), dan mata uang tampilan estimasi biaya
+    public double MonthlyByokBudgetUsd { get; set; }
+    public int BudgetAlertThresholdPercent { get; set; } = 80;
+    public string DisplayCurrencyCode { get; set; } = Providers.CurrencyCatalog.DefaultCurrencyCode;
+    [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
+    public Dictionary<string, double> CurrencyRatesPerUsd { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public DateTimeOffset? CurrencyRatesUpdatedAt { get; set; }
+
     // Konfigurasi runtime global Antigravity CLI (agy.exe dipakai bersama oleh seluruh profil akun)
     public string AgyExecutablePath { get; set; } = string.Empty;
     public bool AgyUseSandbox { get; set; }

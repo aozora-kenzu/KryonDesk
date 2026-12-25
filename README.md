@@ -2,7 +2,7 @@
   <img src="src/KryonDesk.App/Assets/appicon.png" width="96" alt="KryonDesk Icon" />
 </p>
 
-<h1 align="center">KryonDesk v2 (v2.1.3)</h1>
+<h1 align="center">KryonDesk v2 (v2.1.4)</h1>
 
 <p align="center">
   Portable Windows desktop multi-provider AI agentic workspace built with .NET 10, Avalonia UI 12, and CommunityToolkit.Mvvm.
@@ -53,7 +53,8 @@
 - **Live Font, Chat Size & Colorful Icon Switching, Sound Presets & Hybrid Auto-Titles:** Switch between 5 bundled monospace coding fonts (**Ioskeley Mono**, **Cascadia Code**, **Fira Code**, **JetBrains Mono**, and **Monaspace Neon Frozen** with baked-in coding ligatures), a separate **Chat View Font Size** slider (`10–22 px`), and **Icon Color Style** (**`Default (Monochrome)`** vs **`Colorful by Function`** for clearer visual distinction) live without restarting; customize Windows notifications via **20 built-in WAV chimes**, Windows System Default, or portable `Custom .wav` (`data/sounds/`) with a `0–100%` volume slider; and automatically summarize new chat sessions using a zero-quota inline `<session_title>` stream tag for CLI providers, a lightweight background AI call for BYOK providers, and a smart local fallback with manual rename protection.
 - **Side Panel File Viewer, Built-in Terminal, Git Workbench & Live Diagram Preview:** Resizable 5-tab right Side Panel (**`Files`** | **`Diff`** | **`Git`** | **`Terminal`** | **`Logs`**) featuring a multi-tab **File Viewer** with path breadcrumbs, async TextMateSharp highlighting, automatic `#L10-L20` line-range highlighting/selection/centering, and floating **`Quote Ctrl+L`** to cite code into chat; live PowerShell streaming (`pwsh.exe` / `powershell.exe`) with `SecretRedactor` masking and **Send to Chat**; interactive Git staging/unstaging, diff preview, Stash/Pop, recent commits, and **AI Draft** Conventional Commit generation; plus zero-WebView native Avalonia **`Preview` / `Code`** vector rendering for `mermaid` (`flowchart`, `sequenceDiagram`, `pie`) and sanitized `svg` blocks directly inside chat.
 - **Antigravity-Style Chat Rendering, Auto-Follow Plan Card, Turn Dots & Floating Composer:** Inline file-type glyph badges (`C#`, `Y`, `>_`, `M↓`, `<>`, `{}`), clickable local `file:///` links opening in the Side Panel File Viewer, rounded inline code pills with full drag-select/`Ctrl+C` support, auto-follow & auto-collapse Task Steps checklist card (`X/Y steps >`, 2×2 sliding blocks animation, `update_steps`/`update_plan` & ACP `plan`), left-edge **Chat Turn Navigation Dots** with hover preview cards & click-to-jump, and dynamic open-folder sidebar icons alongside Host (`This computer` / SSH), Project selector, Git branch & isolated worktree creator, `+ Add Context`, clipboard screenshot paste (`Ctrl+V`), drag-and-drop & picker image attachments with lightbox preview, searchable collapsible Model Tree, **Orchestrator** hover submenu, automatic `Thinking effort` (`Low` → `Max`), universal `/rewind` & `/undo` (or double-`Esc`), velocity-smoothed 60 FPS streaming pacer, **Reverse Infinite Scroll + Sliding Window**, and accurate **Tiktoken (`o200k_base`)** context ring.
-- **Hardened Security, Resilience & Portability:** API keys, Copilot PATs, and Connector secrets encrypted with Windows DPAPI (`CurrentUser`), isolated per-account Antigravity OAuth sessions, automatic secret redaction in live/file/terminal logs, **Polly** HTTP auto-retry (`408/429/5xx` + `Retry-After`), persistent **SSH.NET** SFTP/SSH sessions with `known_hosts` verification and strict POSIX path containment, strict workspace containment blocking symlinks, NTFS directory junctions, and escaping NTFS hard links, bounded streaming file reads, fail-closed tool approval for background automations, Zero-Registry custom dark floating toasts, single-instance named Mutex guard, `ForceSmoothAnimations` override, and GitHub Releases auto-updater with `.sha256` verification, post-launch startup checks, and automatic `.bak` rollback/cleanup.
+- **Hardened Security, Resilience & Portability:** API keys, Copilot PATs, Connector secrets, and Automation webhooks/Telegram tokens encrypted with Windows DPAPI (`CurrentUser`), isolated per-account Antigravity OAuth sessions, automatic secret redaction in live/file/terminal logs, **Polly** HTTP auto-retry (`408/429/5xx` + `Retry-After`), persistent **SSH.NET** SFTP/SSH sessions with `known_hosts` verification and strict POSIX path containment, strict workspace containment blocking symlinks, NTFS directory junctions, and escaping NTFS hard links, bounded streaming file reads, fail-closed tool approval for background automations, **Encrypted Portable Backup & Restore (`.kryonbackup`, AES-256-GCM + PBKDF2-SHA256)** with cross-PC DPAPI secret re-encryption, Zero-Registry custom dark floating toasts, single-instance named Mutex guard, `ForceSmoothAnimations` override, and GitHub Releases auto-updater with `.sha256` verification, post-launch startup checks, and automatic `.bak` rollback/cleanup.
+- **Multi-Agent Swarm, Remote SFTP Browser, Export, Multi-Currency & Automation Webhooks:** Run up to 6 concurrent AI workers in isolated Git worktrees (**`Swarm`** view & `/swarm`), browse & preview remote SSH/SFTP and local workspace files inside the **`Files`** side panel, export conversations to Markdown or standalone OLED HTML (`/export`), track per-project BYOK costs and monthly budget alerts across **14 currencies** (including **`IDR` / Rupiah** with live rate refresh), and send **Automation** run results to **Telegram**, **Discord**, or custom **HTTPS Webhooks** with persisted execution history.
 
 ## Supported Capabilities
 
@@ -65,7 +66,7 @@
 - **GitHub Copilot CLI** portable ACP runtime (`data/bin/copilot.exe`) with SHA-256 verification, `Install` / `Update` / `Add PATH` controls, multi-account Fine-Grained PATs (DPAPI-encrypted), **Auto** mode (Copilot Free compatible), and automatic plan/quota detection (`Copilot Free`, `Pro`, `Pro+`, `Business`, `Enterprise`)
 - **Built-in Native Connectors** (**GitHub**, **Cloudflare**, **Gmail**, **Google Drive**, **Google Docs**, **Google Sheets**, and **Microsoft OneDrive** *(Coming Soon)*) + **Custom MCP Servers** (Stdio with async stderr draining + HTTP JSON-RPC 2.0) with DPAPI secret storage, OAuth2 PKCE loopback (with shared Google Workspace credentials), and per-action `Allow` / `Ask` / `Off` policies enforced across all 7 providers via `--mcp-bridge`
 - Local or SSH built-in tools (`read_file`, `write_file`, `edit_file`, `list_directory`, `search_files`, `run_command`, `git_status`, `git_diff`) constrained to the active workspace root (blocking symlinks, directory junctions, and escaping NTFS hard links)
-- `@` workspace file & active `@Connector` mentions, `/` slash commands (`/compact`, `/remember`, `/memory`, `/rules`, `/workbench`, `/terminal`, `/rewind`, `/undo`, `/clear`, `/diff`, `/git`, `/usage`, `/settings`, `/review`, `/help`, plus `/<portable-skill>`), and double-`Esc` rewind picker
+- `@` workspace file & active `@Connector` mentions, `/` slash commands (`/compact`, `/remember`, `/memory`, `/rules`, `/workbench`, `/terminal`, `/swarm`, `/export`, `/rewind`, `/undo`, `/clear`, `/diff`, `/git`, `/usage`, `/settings`, `/review`, `/help`, plus `/<portable-skill>`), and double-`Esc` rewind picker
 - **Portable Skills, Project Rules, Context Compaction & Persistent Memory:** Auto-injects workspace rules (`AGENTS.md`, `.kryonrules`, `.cursorrules`, with parent `AGENTS.md` fallback) and persistent project memory (`data/memory/<project>.md` via `/remember` & `/memory`) across all 7 providers, supports reusable Markdown skills (`data/skills/*.md` & `.kryondesk/skills/*.md` via `/<skill>` & `/rules`), and compacts long threads with `/compact [N]`.
 - Native CommonMark & GFM Markdown rendering powered by **Markdig** with recursive in-place streaming updates, GitHub-style HTML comment hiding outside code blocks, inline file-type glyph badges, clickable local `file:///` links (opening in the Side Panel File Viewer), clickable external web links (`http`/`https`/`mailto`), rounded inline code pills with full text selection, live plan/task checklists (`update_plan` & ACP `plan`), **`AvaloniaEdit 12`** read-only code blocks (line numbers, padded gutter/viewport, `O(1)` incremental streaming append, smart `640px` height cap), background **TextMateSharp** syntax highlighting (60+ languages), live-switchable monospace fonts (including **Monaspace Neon Frozen** ligatures), and **Live Mermaid & SVG Vector Preview** (`Preview` / `Code` toggle + SVG copy)
 - Multimodal vision & screenshot paste (`Ctrl+V` / `Shift+Insert`, drag-and-drop, PNG/JPG/WebP/GIF/BMP with auto BMP-to-PNG conversion) stored portably in `data/attachments/` and sent via OpenAI `image_url`, Anthropic `image`, Gemini `inlineData`, Antigravity ACP `image`, and Copilot ACP `image` content blocks
@@ -74,7 +75,7 @@
 
 ## Portable Setup & Directory Layout
 
-Download `KryonDesk.exe` (or extract `KryonDesk-v2.1.3-win-x64-portable.zip`) into any writable folder and run it directly:
+Download `KryonDesk.exe` (or extract `KryonDesk-v2.1.4-win-x64-portable.zip`) into any writable folder and run it directly:
 
 ```text
 KryonDesk/
@@ -94,6 +95,7 @@ KryonDesk/
     |-- accounts/
     |   `-- agy/<id>/.gemini/ (isolated per-account Antigravity CLI OAuth token storage)
     |-- attachments/         (portable pasted screenshots & attached images)
+    |-- backups/             (automatic pre-restore safety snapshots)
     |-- bin/                 (optional portable agy.exe & copilot.exe binaries)
     |-- copilot-home/        (isolated portable Copilot CLI home)
     |-- conversations/
@@ -129,7 +131,8 @@ KryonDesk/
 |-- tests/
 |   `-- KryonDesk.Core.Tests/ (xUnit test suite)
 |-- docs/
-|   `-- screenshots/          (README hero & feature screenshots)
+|   |-- assets/              (README SVG banners)
+|   `-- screenshots/         (README hero & feature screenshots)
 |-- scripts/                  (publish.ps1, generate-icon.ps1)
 |-- .github/workflows/        (ci.yml, release.yml)
 `-- build.bat
@@ -141,6 +144,16 @@ KryonDesk/
 - **Trademarks:** All product names, logos, and brands (including Google Antigravity, Google Gemini, Gmail, Google Drive, Google Docs, Google Sheets, GitHub, GitHub Copilot, Microsoft OneDrive, Cloudflare, OpenAI, Anthropic, Claude, OpenRouter, and Zed) belong to their respective owners and are referenced solely for identification and compatibility purposes.
 - **BYOK, Multi-Account & Terms Compliance:** Users connect using their own accounts, OAuth sessions, Personal Access Tokens (PATs), API keys, or subscriptions, and remain solely responsible for adhering to each provider's Terms of Service, usage limits, and billing. Multi-account switching in **Settings → Accounts** is strictly manual—KryonDesk does **not** perform automatic account rotation or quota-limit bypass.
 - **Security, Local Privacy & No Warranty:** KryonDesk runs locally without developer telemetry; API keys in `data/providers.json`, Copilot PATs in `data/accounts.json`, and Connector tokens/OAuth credentials in `data/connectors.json` are protected via Windows DPAPI (`CurrentUser`), while Antigravity CLI profiles are isolated per account under `data/accounts/agy/<id>/.gemini/`. Prompts and workspace context are sent directly to your chosen provider endpoints. This software is provided "as is" under the MIT License without warranty.
+
+## Support KryonDesk
+
+If KryonDesk helps your daily workflow, consider supporting its development (including future Windows code-signing certificate costs):
+
+<p align="center">
+  <a href="https://sociabuzz.com/akz_team/tribe" target="_blank" rel="noopener noreferrer">
+    <img src="docs/assets/donate-sociabuzz.svg" alt="Support KryonDesk on SociaBuzz" width="268" height="48" />
+  </a>
+</p>
 
 ## Support & Links
 

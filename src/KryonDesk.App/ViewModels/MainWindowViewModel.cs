@@ -32,6 +32,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private readonly WindowStateService _windowStateService;
     private readonly CopilotCliBinaryService? _copilotBinary;
     private readonly CopilotQuotaService? _copilotQuota;
+    private readonly SshSessionPool _sshPool;
     private DateTimeOffset _lastQuotaRefresh = DateTimeOffset.MinValue;
 
     private AppSettings _settings;
@@ -73,6 +74,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     public WindowStateService WindowStateService => _windowStateService;
     public AppSettings CurrentSettings => _settings;
     public Action<string, string, DesktopNotificationKind, bool>? DesktopNotificationRequested { get; set; }
+    public event Action<ConversationRecord, string>? ExportConversationRequested;
+    public event Action? ExportBackupRequested;
+    public event Action? RestoreBackupRequested;
     public event Action<bool>? ScrollToBottomRequested;
     public event Action? TurnCompletedTrimRequested;
     public string AppVersion => GitHubUpdateService.CurrentVersion;
@@ -215,9 +219,59 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] private long _totalUsageRequests;
     [ObservableProperty] private long _totalUsageTokens;
     [ObservableProperty] private string _totalUsageCostText = "$0.0000";
+    [ObservableProperty] private string _usageCostHeaderText = "Est. Cost (USD)";
+    [ObservableProperty] private string _monthlyBudgetInputLabel = "Monthly Limit (USD, 0 = off)";
+    [ObservableProperty] private string _currencyRateStatusText = string.Empty;
+    [ObservableProperty] private bool _isRefreshingCurrencyRates;
+    [ObservableProperty] private CurrencyOptionViewModel? _selectedCurrencyOption;
+    private bool _suppressCurrencyPersist;
+    public ObservableCollection<CurrencyOptionViewModel> AvailableCurrencies { get; } =
+        new(CurrencyCatalog.BuiltInCurrencies.Select(c => new CurrencyOptionViewModel { Definition = c }));
+    public ObservableCollection<UsageEntryDisplayViewModel> DisplayUsageEntries { get; } = [];
+    partial void OnSelectedCurrencyOptionChanged(CurrencyOptionViewModel? value)
+    {
+        if (_suppressCurrencyPersist || value is null) return;
+        _settings.DisplayCurrencyCode = value.Code;
+        Services.AppCurrencyManager.Apply(_settings.DisplayCurrencyCode, _settings.CurrencyRatesPerUsd);
+        MonthlyByokBudgetText = CurrencyCatalog.FormatEditableBudgetInput(
+            _settings.MonthlyByokBudgetUsd,
+            _settings.DisplayCurrencyCode,
+            _settings.CurrencyRatesPerUsd);
+        _lastNotifiedBudgetAlertKey = string.Empty;
+        _store.SaveSettings(_settings);
+        foreach (var msg in Messages)
+        {
+            if (msg.Model.Usage is { TotalTokens: > 0 } u)
+            {
+                msg.UsageText = $"{u.TotalTokens:N0} tok" +
+                                (u.EstimatedCostUsd > 0 ? $" · {Services.AppCurrencyManager.Format(u.EstimatedCostUsd)}" : string.Empty);
+            }
+        }
+        RefreshUsageSummary();
+    }
+    [ObservableProperty] private string _monthlyByokBudgetText = string.Empty;
+    [ObservableProperty] private int _budgetAlertThresholdPercent = 80;
+    [ObservableProperty] private string _currentMonthByokCostText = "$0.0000";
+    [ObservableProperty] private bool _hasMonthlyBudgetConfigured;
+    [ObservableProperty] private string _budgetStatusText = "Disabled";
+    [ObservableProperty] private string _budgetDetailText = string.Empty;
+    [ObservableProperty] private double _budgetProgressValue;
+    [ObservableProperty] private string _budgetBarBrush = "#34d399";
+    [ObservableProperty] private string _budgetBadgeForeground = "#9a9aa6";
+    [ObservableProperty] private string _budgetBadgeBackground = "#1f1f28";
+    [ObservableProperty] private bool _isBudgetAlertActive;
+    [ObservableProperty] private string _budgetAlertBannerText = string.Empty;
+    [ObservableProperty] private string _backupPassphrase = string.Empty;
+    [ObservableProperty] private string _backupPassphraseConfirm = string.Empty;
+    [ObservableProperty] private string _backupStatusMessage = string.Empty;
+    public bool HasBackupStatusMessage => !string.IsNullOrWhiteSpace(BackupStatusMessage);
+    partial void OnBackupStatusMessageChanged(string value) => OnPropertyChanged(nameof(HasBackupStatusMessage));
+    private string _lastNotifiedBudgetAlertKey = string.Empty;
     public ObservableCollection<UsageEntry> UsageEntries { get; } = [];
+    public ObservableCollection<ProjectCostBreakdownViewModel> ProjectCostBreakdowns { get; } = [];
+    public bool HasProjectCostBreakdowns => ProjectCostBreakdowns.Count > 0;
     public bool HasByokUsageProviders => HoverUsageItems.Count > 0;
-    public bool HasByokUsageSummary => HoverUsageItems.Count > 0 || UsageEntries.Count > 0;
+    public bool HasByokUsageSummary => HoverUsageItems.Count > 0 || UsageEntries.Count > 0 || ProjectCostBreakdowns.Count > 0;
 
     // SSH editor form
     [ObservableProperty] private string _newSshName = string.Empty;
@@ -228,11 +282,35 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _newSshRemotePath = "~";
 
     // Automation editor form
+    private static readonly HttpClient AutomationWebhookHttp = new() { Timeout = TimeSpan.FromSeconds(20) };
+    public IReadOnlyList<AutomationNotificationKind> AvailableAutomationNotificationKinds { get; } =
+    [
+        AutomationNotificationKind.None,
+        AutomationNotificationKind.Telegram,
+        AutomationNotificationKind.Discord,
+        AutomationNotificationKind.CustomWebhook
+    ];
     [ObservableProperty] private string _autoName = string.Empty;
     [ObservableProperty] private int _autoIntervalMinutes = 60;
     [ObservableProperty] private string _autoCronExpression = string.Empty;
     [ObservableProperty] private string _autoPrompt = string.Empty;
+    [ObservableProperty] private AutomationNotificationKind _autoNotificationKind = AutomationNotificationKind.None;
+    [ObservableProperty] private string _autoWebhookUrl = string.Empty;
+    [ObservableProperty] private string _autoTelegramBotToken = string.Empty;
+    [ObservableProperty] private string _autoTelegramChatId = string.Empty;
+    [ObservableProperty] private bool _autoNotifyOnFailureOnly;
     [ObservableProperty] private AutomationTask? _selectedAutomation;
+
+    public bool IsAutoNotificationEnabled => AutoNotificationKind != AutomationNotificationKind.None;
+    public bool IsAutoTelegramSelected => AutoNotificationKind == AutomationNotificationKind.Telegram;
+    public bool IsAutoWebhookUrlSelected => AutoNotificationKind is AutomationNotificationKind.Discord or AutomationNotificationKind.CustomWebhook;
+
+    partial void OnAutoNotificationKindChanged(AutomationNotificationKind value)
+    {
+        OnPropertyChanged(nameof(IsAutoNotificationEnabled));
+        OnPropertyChanged(nameof(IsAutoTelegramSelected));
+        OnPropertyChanged(nameof(IsAutoWebhookUrlSelected));
+    }
 
     // Plugin (MCP) editor form
     [ObservableProperty] private string _pluginName = string.Empty;
@@ -270,6 +348,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     public bool IsChatView => ActiveView == "Chat";
     public bool IsAutomationsView => ActiveView == "Automations";
     public bool IsPluginsView => ActiveView == "Plugins";
+    public bool IsSwarmView => ActiveView == "Swarm";
     public bool HasProjects => ProjectGroups.Count > 0;
     public bool HasLocalProjects => LocalProjectGroups.Count > 0;
     public bool HasSshProjects => SshProjectGroups.Count > 0;
@@ -477,7 +556,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         AgyCliBinaryService? agyBinary = null,
         AgyUsageService? agyUsage = null,
         ConnectorManagerService? connectorManager = null,
-        InteractiveTerminalService? terminal = null)
+        InteractiveTerminalService? terminal = null,
+        SshSessionPool? sshPool = null)
     {
         _store = store;
         _log = log;
@@ -493,6 +573,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _agyUsage = agyUsage;
         _connectorManager = connectorManager;
         _terminal = terminal ?? new InteractiveTerminalService(new SecretRedactor());
+        _sshPool = sshPool ?? new SshSessionPool();
 
         _settings = _store.LoadSettings();
         _providers = _store.LoadProviders();
@@ -512,6 +593,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         RebuildSidebarCollections();
         ReloadAuxCollections();
         InitializeConnectors();
+        InitializeSwarmDefaults();
         RefreshUsageSummary();
 
         foreach (var entry in _log.GetRecentEntries())
@@ -573,6 +655,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsChatView));
         OnPropertyChanged(nameof(IsAutomationsView));
         OnPropertyChanged(nameof(IsPluginsView));
+        OnPropertyChanged(nameof(IsSwarmView));
     }
 
     partial void OnRightPanelTabChanged(string value)
@@ -592,6 +675,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(TerminalTabBackground));
         OnPropertyChanged(nameof(LogsTabBackground));
         OnPropertyChanged(nameof(FilesTabBackground));
+        if (value == "Files" && FileBrowserEntries.Count == 0 && !IsFileBrowserLoading)
+        {
+            FireAndForget(LoadFileBrowserRootAsync(), nameof(LoadFileBrowserRootAsync));
+        }
 
         if (value == "Git")
         {
@@ -650,6 +737,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             IsActiveProjectGitRepo = false;
             ActiveBranchDisplay = "Local Checkout";
         }
+        OnFileBrowserContextChanged();
     }
 
     partial void OnSelectedHostModeChanged(HostMode value)
@@ -662,6 +750,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             PersistActiveConversationMetadataIfSaved();
         }
         OnPropertyChanged(nameof(HostPillText));
+        OnFileBrowserContextChanged();
     }
 
     partial void OnSelectedSshHostChanged(SshHostConfig? value)
@@ -674,6 +763,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             PersistActiveConversationMetadataIfSaved();
         }
         OnPropertyChanged(nameof(HostPillText));
+        OnFileBrowserContextChanged();
     }
 
     partial void OnSelectedProviderChanged(ProviderConfig? value)
@@ -1062,6 +1152,24 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
         MaxAgentSteps = _settings.MaxAgentSteps;
         SystemPromptOverride = _settings.SystemPromptOverride;
+        _suppressCurrencyPersist = true;
+        try
+        {
+            var normalizedCurrency = CurrencyCatalog.NormalizeCode(_settings.DisplayCurrencyCode);
+            Services.AppCurrencyManager.Apply(normalizedCurrency, _settings.CurrencyRatesPerUsd);
+            SelectedCurrencyOption = AvailableCurrencies.FirstOrDefault(c =>
+                c.Code.Equals(normalizedCurrency, StringComparison.OrdinalIgnoreCase))
+                ?? AvailableCurrencies.FirstOrDefault();
+            MonthlyByokBudgetText = CurrencyCatalog.FormatEditableBudgetInput(
+                _settings.MonthlyByokBudgetUsd,
+                normalizedCurrency,
+                _settings.CurrencyRatesPerUsd);
+        }
+        finally
+        {
+            _suppressCurrencyPersist = false;
+        }
+        BudgetAlertThresholdPercent = Math.Clamp(_settings.BudgetAlertThresholdPercent, 10, 100);
         IsSidebarVisible = _settings.SidebarVisible;
         SidebarWidth = _settings.SidebarWidth >= 200 ? Math.Clamp(_settings.SidebarWidth, 200, 480) : 260;
         IsRightPanelVisible = _settings.RightPanelVisible;
@@ -2977,7 +3085,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 ("/git", "Attach active Git diff", "git-branch"),
                 ("/workbench", "Open Interactive Git Workbench panel", "git-commit"),
                 ("/terminal", "Open Built-in Terminal panel", "terminal"),
+                ("/swarm", "Open Multi-Agent Swarm (parallel worktrees)", "git-fork"),
                 ("/usage", "View token usage & live quotas", "cpu"),
+                ("/export", "Export active conversation (/export md | /export html)", "download"),
                 ("/settings", "Open Accounts & API settings", "settings"),
                 ("/review", "Ask AI to review code & find bugs", "search"),
                 ("/help", "Show available slash commands & portable skills", "info")
@@ -3382,6 +3492,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 ThinkingEffort = SelectedThinkingEffort,
                 WorkspaceMode = SelectedWorkspaceMode,
                 History = [.. targetConversation.Messages],
+                ProjectId = targetConversation.ProjectId ?? SelectedProject?.Id,
+                ProjectName = SelectedProject?.Name,
                 WorkspaceRoot = workspaceRoot,
                 DataDirectory = _store.Paths.DataDirectory,
                 HostMode = SelectedHostMode,
@@ -3475,7 +3587,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 if (completed.Usage is not null && completed.Usage.TotalTokens > 0)
                 {
                     assistantVm.UsageText = $"{completed.Usage.TotalTokens:N0} tok" +
-                                            (completed.Usage.EstimatedCostUsd > 0 ? $" · ${completed.Usage.EstimatedCostUsd:0.0000}" : string.Empty);
+                                            (completed.Usage.EstimatedCostUsd > 0 ? $" · {Services.AppCurrencyManager.Format(completed.Usage.EstimatedCostUsd)}" : string.Empty);
                 }
                 assistantVm.RefreshComputed();
                 if (ReferenceEquals(_activeConversation, targetConversation)) ScrollToBottomRequested?.Invoke(false);
@@ -3856,9 +3968,22 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 RightPanelTab = "Terminal";
                 IsRightPanelVisible = true;
                 return true;
+            case "/swarm":
+                ActiveView = "Swarm";
+                return true;
             case "/usage":
                 OpenSettings("Usage");
                 return true;
+            case "/export":
+            {
+                var fmt = parts.Length >= 2 &&
+                          (parts[1].Equals("html", StringComparison.OrdinalIgnoreCase) ||
+                           parts[1].Equals("htm", StringComparison.OrdinalIgnoreCase))
+                    ? "html"
+                    : "md";
+                ExportConversationRequested?.Invoke(_activeConversation, fmt);
+                return true;
+            }
             case "/settings":
                 OpenSettings("Accounts");
                 return true;
@@ -3866,7 +3991,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 PromptText = "Review the current project changes and code for bugs, security risks, and maintainability issues.";
                 return false;
             case "/help":
-                ShowToast("Commands: /compact /remember /memory /rules /rewind /undo /clear /diff /git /usage /settings /review /help", "info");
+                ShowToast("Commands: /compact /remember /memory /rules /rewind /undo /clear /diff /git /swarm /export /usage /settings /review /help", "info");
                 return true;
             default:
             {
@@ -4007,19 +4132,41 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         ShowToast("Conversation forked.", "success");
     }
 
-    public string ExportConversationMarkdown()
+    public string ExportConversationMarkdown(ConversationRecord? conv = null)
     {
-        var sb = new StringBuilder();
-        sb.AppendLine($"# {_activeConversation.Title}");
-        sb.AppendLine();
-        foreach (var m in _activeConversation.Messages)
-        {
-            sb.AppendLine($"## {(m.Role == "user" ? "User" : $"Assistant ({m.ModelDisplay})")}");
-            sb.AppendLine();
-            sb.AppendLine(m.Content);
-            sb.AppendLine();
-        }
-        return sb.ToString();
+        var target = conv ?? _activeConversation;
+        var projectName = ResolveProjectName(target.ProjectId);
+        return ConversationExportService.ExportToMarkdown(target, projectName);
+    }
+
+    public string ExportConversationHtml(ConversationRecord? conv = null)
+    {
+        var target = conv ?? _activeConversation;
+        var projectName = ResolveProjectName(target.ProjectId);
+        return ConversationExportService.ExportToHtml(target, projectName);
+    }
+
+    public string GetExportSuggestedFileName(ConversationRecord? conv, string extension)
+        => ConversationExportService.BuildSuggestedFileName(conv ?? _activeConversation, extension);
+
+    private string? ResolveProjectName(string? projectId)
+    {
+        if (string.IsNullOrWhiteSpace(projectId)) return null;
+        return _projects.FirstOrDefault(p => p.Id.Equals(projectId, StringComparison.OrdinalIgnoreCase))?.Name;
+    }
+
+    [RelayCommand]
+    private void RequestExportConversationMarkdown(ConversationListItemViewModel? item = null)
+    {
+        var target = item?.Record ?? _activeConversation;
+        ExportConversationRequested?.Invoke(target, "md");
+    }
+
+    [RelayCommand]
+    private void RequestExportConversationHtml(ConversationListItemViewModel? item = null)
+    {
+        var target = item?.Record ?? _activeConversation;
+        ExportConversationRequested?.Invoke(target, "html");
     }
 
     private static int EstimateAttachmentModelsTokens(IEnumerable<ContextAttachment> attachments)
@@ -4297,6 +4444,101 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    private void RequestExportBackup()
+    {
+        if (string.IsNullOrEmpty(BackupPassphrase) || BackupPassphrase.Length < KryonDesk.Core.Security.EncryptedBackupService.MinPassphraseLength)
+        {
+            ShowToast($"Backup passphrase must be at least {KryonDesk.Core.Security.EncryptedBackupService.MinPassphraseLength} characters.", "warn");
+            return;
+        }
+        if (!string.Equals(BackupPassphrase, BackupPassphraseConfirm, StringComparison.Ordinal))
+        {
+            ShowToast("Backup passphrase confirmation does not match.", "warn");
+            return;
+        }
+        ExportBackupRequested?.Invoke();
+    }
+
+    [RelayCommand]
+    private void RequestRestoreBackup()
+    {
+        if (string.IsNullOrEmpty(BackupPassphrase) || BackupPassphrase.Length < KryonDesk.Core.Security.EncryptedBackupService.MinPassphraseLength)
+        {
+            ShowToast($"Enter the backup passphrase (min {KryonDesk.Core.Security.EncryptedBackupService.MinPassphraseLength} characters) before restoring.", "warn");
+            return;
+        }
+        RestoreBackupRequested?.Invoke();
+    }
+
+    public void ExportEncryptedBackupToFile(string outputPath)
+    {
+        try
+        {
+            var result = KryonDesk.Core.Security.EncryptedBackupService.CreateBackup(_store.Paths, outputPath, BackupPassphrase);
+            BackupPassphrase = string.Empty;
+            BackupPassphraseConfirm = string.Empty;
+            var sizeKb = Math.Max(1, result.ArchiveBytes / 1024);
+            BackupStatusMessage = $"Backup created: {result.FileCount} files ({sizeKb:N0} KB, {result.PortableSecretsCount} encrypted secrets).";
+            ShowToast("Encrypted portable backup created.", "success");
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Backup", "Failed to create encrypted backup", ex);
+            BackupStatusMessage = $"Export failed: {ex.Message}";
+            ShowToast($"Backup export failed: {ex.Message}", "error");
+        }
+    }
+
+    public void RestoreEncryptedBackupFromFile(string backupPath)
+    {
+        var passphrase = BackupPassphrase;
+        AskConfirm(
+            "Restore Encrypted Backup",
+            "Overwrite portable settings, encrypted keys, automations, and conversations from this backup? A safety copy of current JSON configs will be saved to data/backups/.",
+            () =>
+            {
+                try
+                {
+                    var result = KryonDesk.Core.Security.EncryptedBackupService.RestoreBackup(_store.Paths, backupPath, passphrase);
+                    BackupPassphrase = string.Empty;
+                    BackupPassphraseConfirm = string.Empty;
+                    ReloadWorkspaceAfterRestore();
+                    BackupStatusMessage = $"Restored {result.RestoredFileCount} files ({result.ReEncryptedSecretsCount} secrets re-encrypted with local DPAPI).";
+                    ShowToast("Encrypted backup restored successfully.", "success");
+                }
+                catch (Exception ex)
+                {
+                    _log.Error("Backup", "Failed to restore encrypted backup", ex);
+                    BackupStatusMessage = $"Restore failed: {ex.Message}";
+                    ShowToast($"Backup restore failed: {ex.Message}", "error");
+                }
+            });
+    }
+
+    private void ReloadWorkspaceAfterRestore()
+    {
+        _settings = _store.LoadSettings();
+        _providers = _store.LoadProviders();
+        _accounts = _store.LoadAccounts(_providers);
+        _projects = _store.LoadProjects();
+        _sshHosts = _store.LoadSshHosts();
+        _conversations = _store.LoadConversations();
+        _automations = _store.LoadAutomations();
+        _plugins = _store.LoadPlugins();
+
+        ApplySettingsToVm();
+        RebuildAccountCollections();
+        RebuildProviderCollections();
+        _activeConversation = _conversations.OrderByDescending(c => c.UpdatedAt).FirstOrDefault()
+                              ?? CreateFreshConversation(project: null);
+        RebuildSidebarCollections();
+        ReloadAuxCollections();
+        InitializeConnectors();
+        RefreshUsageSummary();
+        LoadConversationIntoView(_activeConversation);
+    }
+
+    [RelayCommand]
     private void PreviewNotificationSound()
     {
         _settings.NotificationSoundId = NotificationSoundCatalog.NormalizeId(SelectedNotificationSoundOption?.Id);
@@ -4386,15 +4628,100 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             .OrderByDescending(x => x.LastUsedAt)
             .ToList();
 
+        var activeCurrency = CurrencyCatalog.Resolve(_settings.DisplayCurrencyCode);
+        var activeRates = _settings.CurrencyRatesPerUsd;
+        Services.AppCurrencyManager.Apply(activeCurrency.Code, activeRates);
+        UsageCostHeaderText = $"Est. Cost ({activeCurrency.Code})";
+        MonthlyBudgetInputLabel = $"Monthly Limit ({activeCurrency.Code}, 0 = off)";
+        var currentRate = CurrencyCatalog.GetRatePerUsd(activeCurrency.Code, activeRates);
+        var rateSource = activeCurrency.Code.Equals("USD", StringComparison.OrdinalIgnoreCase)
+            ? "Base currency"
+            : _settings.CurrencyRatesUpdatedAt.HasValue
+                ? $"1 USD = {currentRate:N2} {activeCurrency.Code} · updated {_settings.CurrencyRatesUpdatedAt.Value.ToLocalTime():MMM d, HH:mm}"
+                : $"1 USD ≈ {currentRate:N2} {activeCurrency.Code} (built-in estimate)";
+        CurrencyRateStatusText = rateSource;
+
         UsageEntries.Clear();
+        DisplayUsageEntries.Clear();
         foreach (var e in byokEntries)
         {
             UsageEntries.Add(e);
+            DisplayUsageEntries.Add(new UsageEntryDisplayViewModel
+            {
+                ModelId = e.ModelId,
+                ProviderName = e.ProviderName,
+                MetaText = $"{e.Requests:N0} req · {e.TotalTokens:N0} tok",
+                CostText = CurrencyCatalog.FormatCost(e.EstimatedCostUsd, activeCurrency.Code, activeRates)
+            });
         }
 
         TotalUsageRequests = byokEntries.Sum(e => (long)e.Requests);
         TotalUsageTokens = byokEntries.Sum(e => e.TotalTokens);
-        TotalUsageCostText = $"${byokEntries.Sum(e => e.EstimatedCostUsd):0.0000}";
+        TotalUsageCostText = CurrencyCatalog.FormatCost(byokEntries.Sum(e => e.EstimatedCostUsd), activeCurrency.Code, activeRates);
+
+        var analytics = ByokBudgetAnalyticsHelper.ComputeAnalytics(
+            usage,
+            _conversations,
+            _projects,
+            _providers,
+            _settings.MonthlyByokBudgetUsd,
+            _settings.BudgetAlertThresholdPercent,
+            currencyCode: activeCurrency.Code,
+            exchangeRates: activeRates);
+
+        ProjectCostBreakdowns.Clear();
+        var totalAllProjectsCost = analytics.Projects.Sum(p => p.TotalCostUsd);
+        foreach (var proj in analytics.Projects)
+        {
+            var sharePct = totalAllProjectsCost > 0
+                ? (proj.TotalCostUsd / totalAllProjectsCost) * 100.0
+                : 0.0;
+            ProjectCostBreakdowns.Add(new ProjectCostBreakdownViewModel
+            {
+                ProjectName = proj.ProjectName,
+                RequestsText = $"{proj.Requests:N0} req",
+                TokensText = $"{proj.TotalTokens:N0} tok",
+                TotalCostText = CurrencyCatalog.FormatCost(proj.TotalCostUsd, activeCurrency.Code, activeRates),
+                MonthlyCostText = $"This month: {CurrencyCatalog.FormatCost(proj.CurrentMonthCostUsd, activeCurrency.Code, activeRates)}",
+                ShareRatio = proj.ShareRatio * 100.0,
+                SharePercentText = totalAllProjectsCost > 0 ? $"{sharePct:0.0}%" : "-"
+            });
+        }
+        OnPropertyChanged(nameof(HasProjectCostBreakdowns));
+
+        var budget = analytics.Budget;
+        CurrentMonthByokCostText = CurrencyCatalog.FormatCost(budget.CurrentMonthCostUsd, activeCurrency.Code, activeRates);
+        HasMonthlyBudgetConfigured = budget.Status != ByokBudgetStatus.Disabled;
+        BudgetStatusText = budget.HeadlineText;
+        BudgetDetailText = budget.DetailText;
+        BudgetProgressValue = budget.ProgressRatio * 100.0;
+
+        (BudgetBarBrush, BudgetBadgeForeground, BudgetBadgeBackground) = budget.Status switch
+        {
+            ByokBudgetStatus.Exceeded => ("#f87171", "#f87171", "#3b171b"),
+            ByokBudgetStatus.Warning => ("#fbbf24", "#fbbf24", "#352912"),
+            ByokBudgetStatus.Normal => ("#34d399", "#34d399", "#132c22"),
+            _ => ("#3b82f6", "#9a9aa6", "#1f1f28")
+        };
+
+        IsBudgetAlertActive = budget.Status is ByokBudgetStatus.Warning or ByokBudgetStatus.Exceeded;
+        BudgetAlertBannerText = budget.DetailText;
+
+        if (IsBudgetAlertActive)
+        {
+            var alertKey = $"{budget.CurrentMonthKey}:{budget.Status}:{budget.MonthlyBudgetUsd:0.##}:{budget.AlertThresholdPercent}";
+            if (!string.Equals(_lastNotifiedBudgetAlertKey, alertKey, StringComparison.Ordinal))
+            {
+                _lastNotifiedBudgetAlertKey = alertKey;
+                var toastKind = budget.Status == ByokBudgetStatus.Exceeded ? "error" : "warn";
+                ShowToast(budget.DetailText, toastKind);
+                DesktopNotificationRequested?.Invoke(
+                    budget.Status == ByokBudgetStatus.Exceeded ? "KryonDesk — Monthly Budget Exceeded" : "KryonDesk — Budget Alert",
+                    budget.DetailText,
+                    DesktopNotificationKind.ApprovalRequired,
+                    false);
+            }
+        }
 
         HoverUsageItems.Clear();
         var maxTokens = Math.Max(1L, byokEntries.GroupBy(e => e.ProviderId).Select(g => g.Sum(x => x.TotalTokens)).DefaultIfEmpty(0).Max());
@@ -4409,13 +4736,91 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 ProviderName = provider.Name,
                 RequestsText = $"{reqs:N0} req",
                 TokensText = $"{toks:N0} tok",
-                CostText = $"${cost:0.0000}",
+                CostText = CurrencyCatalog.FormatCost(cost, activeCurrency.Code, activeRates),
                 UsageRatio = toks <= 0 ? 0 : Math.Clamp((double)toks / maxTokens, 0.04, 1.0)
             });
         }
 
         OnPropertyChanged(nameof(HasByokUsageProviders));
         OnPropertyChanged(nameof(HasByokUsageSummary));
+    }
+
+    [RelayCommand]
+    private async Task RefreshCurrencyRatesAsync()
+    {
+        if (IsRefreshingCurrencyRates) return;
+        IsRefreshingCurrencyRates = true;
+        try
+        {
+            var rates = await CurrencyCatalog.FetchLiveRatesAsync(AutomationWebhookHttp);
+            _settings.CurrencyRatesPerUsd = rates;
+            _settings.CurrencyRatesUpdatedAt = DateTimeOffset.UtcNow;
+            Services.AppCurrencyManager.Apply(_settings.DisplayCurrencyCode, _settings.CurrencyRatesPerUsd);
+            MonthlyByokBudgetText = CurrencyCatalog.FormatEditableBudgetInput(
+                _settings.MonthlyByokBudgetUsd,
+                _settings.DisplayCurrencyCode,
+                _settings.CurrencyRatesPerUsd);
+            _store.SaveSettings(_settings);
+            foreach (var msg in Messages)
+            {
+                if (msg.Model.Usage is { TotalTokens: > 0 } u)
+                {
+                    msg.UsageText = $"{u.TotalTokens:N0} tok" +
+                                    (u.EstimatedCostUsd > 0 ? $" · {Services.AppCurrencyManager.Format(u.EstimatedCostUsd)}" : string.Empty);
+                }
+            }
+            RefreshUsageSummary();
+            ShowToast("Updated live exchange rates (USD reference).", "success");
+        }
+        catch (Exception ex)
+        {
+            _log.Warn("Currency", $"Failed to fetch live currency rates: {ex.Message}");
+            ShowToast($"Could not refresh exchange rates: {ex.Message}", "warn");
+        }
+        finally
+        {
+            IsRefreshingCurrencyRates = false;
+        }
+    }
+
+    [RelayCommand]
+    private void SaveByokBudget()
+    {
+        var activeCode = CurrencyCatalog.NormalizeCode(_settings.DisplayCurrencyCode);
+        var activeRates = _settings.CurrencyRatesPerUsd;
+        var def = CurrencyCatalog.Resolve(activeCode);
+        var raw = (MonthlyByokBudgetText ?? string.Empty).Trim()
+            .Replace(def.Symbol.Trim(), string.Empty, StringComparison.OrdinalIgnoreCase)
+            .Replace("$", string.Empty, StringComparison.Ordinal)
+            .Replace(",", string.Empty, StringComparison.Ordinal)
+            .Trim();
+
+        double parsedLocalBudget = 0;
+        if (!string.IsNullOrWhiteSpace(raw) &&
+            (!double.TryParse(raw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out parsedLocalBudget) ||
+             parsedLocalBudget < 0 ||
+             double.IsNaN(parsedLocalBudget) ||
+             double.IsInfinity(parsedLocalBudget)))
+        {
+            ShowToast($"Enter a valid non-negative {activeCode} budget (or 0 to disable).", "warn");
+            return;
+        }
+
+        var usdBudget = parsedLocalBudget > 0
+            ? CurrencyCatalog.ConvertToUsd(parsedLocalBudget, activeCode, activeRates)
+            : 0.0;
+
+        var clampedThreshold = Math.Clamp(BudgetAlertThresholdPercent, 10, 100);
+        BudgetAlertThresholdPercent = clampedThreshold;
+        _settings.MonthlyByokBudgetUsd = usdBudget;
+        _settings.BudgetAlertThresholdPercent = clampedThreshold;
+        MonthlyByokBudgetText = CurrencyCatalog.FormatEditableBudgetInput(usdBudget, activeCode, activeRates);
+        _lastNotifiedBudgetAlertKey = string.Empty;
+        _store.SaveSettings(_settings);
+        RefreshUsageSummary();
+        ShowToast(usdBudget > 0
+            ? $"Monthly BYOK budget set to {CurrencyCatalog.FormatCost(usdBudget, activeCode, activeRates, compactBudget: true)} (alert at {clampedThreshold}%)."
+            : "Monthly BYOK budget alert disabled.", "success");
     }
 
     [RelayCommand]
@@ -4520,6 +4925,19 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
+        if (AutoNotificationKind == AutomationNotificationKind.Telegram &&
+            !KryonDesk.Core.Automations.ExternalWebhookNotifier.ValidateTelegramConfig(AutoTelegramBotToken, AutoTelegramChatId, out var tgErr))
+        {
+            ShowToast(tgErr, "warn");
+            return;
+        }
+        if (AutoNotificationKind is AutomationNotificationKind.Discord or AutomationNotificationKind.CustomWebhook &&
+            !KryonDesk.Core.Automations.ExternalWebhookNotifier.ValidateHttpsWebhookUrl(AutoWebhookUrl, out _, out var urlErr))
+        {
+            ShowToast(urlErr, "warn");
+            return;
+        }
+
         var task = new AutomationTask
         {
             Name = AutoName.Trim(),
@@ -4533,15 +4951,94 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             ProviderId = SelectedProvider?.Id,
             ModelId = SelectedModel?.Id,
             PermissionMode = SelectedPermissionMode,
+            NotificationKind = AutoNotificationKind,
+            WebhookUrl = AutoNotificationKind is AutomationNotificationKind.Discord or AutomationNotificationKind.CustomWebhook
+                ? AutoWebhookUrl.Trim()
+                : string.Empty,
+            TelegramBotToken = AutoNotificationKind == AutomationNotificationKind.Telegram
+                ? AutoTelegramBotToken.Trim()
+                : string.Empty,
+            TelegramChatId = AutoNotificationKind == AutomationNotificationKind.Telegram
+                ? AutoTelegramChatId.Trim()
+                : string.Empty,
+            NotifyOnFailureOnly = AutoNotifyOnFailureOnly,
             Enabled = true
         };
         _automations.Add(task);
         _store.SaveAutomations(_automations);
-        AutoName = AutoPrompt = AutoCronExpression = string.Empty;
+        AutoName = AutoPrompt = AutoCronExpression = AutoWebhookUrl = AutoTelegramBotToken = AutoTelegramChatId = string.Empty;
+        AutoNotificationKind = AutomationNotificationKind.None;
+        AutoNotifyOnFailureOnly = false;
         AutoIntervalMinutes = 60;
         ReloadAuxCollections();
         SelectedAutomation = task;
         ShowToast($"Created automation '{task.Name}'.", "success");
+    }
+
+    [RelayCommand]
+    private async Task TestDraftAutomationNotificationAsync()
+    {
+        if (AutoNotificationKind == AutomationNotificationKind.None)
+        {
+            ShowToast("Select a notification channel first.", "warn");
+            return;
+        }
+
+        var draft = new AutomationTask
+        {
+            Name = string.IsNullOrWhiteSpace(AutoName) ? "Test Automation" : AutoName.Trim(),
+            NotificationKind = AutoNotificationKind,
+            WebhookUrl = AutoWebhookUrl.Trim(),
+            TelegramBotToken = AutoTelegramBotToken.Trim(),
+            TelegramChatId = AutoTelegramChatId.Trim(),
+            NotifyOnFailureOnly = false
+        };
+        var sampleLog = new AutomationRunLog
+        {
+            StartedAt = DateTimeOffset.UtcNow.AddSeconds(-1.2),
+            FinishedAt = DateTimeOffset.UtcNow,
+            Succeeded = true,
+            Summary = "Test notification from KryonDesk Automations."
+        };
+        var (sent, status) = await KryonDesk.Core.Automations.ExternalWebhookNotifier.SendAsync(AutomationWebhookHttp, draft, sampleLog);
+        ShowToast(status, sent ? "success" : "warn");
+    }
+
+    [RelayCommand]
+    private async Task TestTaskNotificationAsync(AutomationTask task)
+    {
+        if (task.NotificationKind == AutomationNotificationKind.None)
+        {
+            ShowToast("No external notification configured on this task.", "info");
+            return;
+        }
+        var sampleLog = new AutomationRunLog
+        {
+            StartedAt = DateTimeOffset.UtcNow.AddSeconds(-1.0),
+            FinishedAt = DateTimeOffset.UtcNow,
+            Succeeded = true,
+            Summary = "Test notification triggered manually from KryonDesk."
+        };
+        var clone = new AutomationTask
+        {
+            Name = task.Name,
+            NotificationKind = task.NotificationKind,
+            WebhookUrl = task.WebhookUrl,
+            TelegramBotToken = task.TelegramBotToken,
+            TelegramChatId = task.TelegramChatId,
+            NotifyOnFailureOnly = false
+        };
+        var (sent, status) = await KryonDesk.Core.Automations.ExternalWebhookNotifier.SendAsync(AutomationWebhookHttp, clone, sampleLog);
+        ShowToast($"{task.Name}: {status}", sent ? "success" : "warn");
+    }
+
+    [RelayCommand]
+    private void ClearAutomationHistory(AutomationTask task)
+    {
+        task.RunLogs.Clear();
+        _store.SaveAutomations(_automations);
+        ReloadAuxCollections();
+        ShowToast($"Cleared run history for '{task.Name}'.", "info");
     }
 
     [RelayCommand]
@@ -4575,6 +5072,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             return (
                 Provider: provider,
                 ModelId: modelId,
+                ProjectId: proj?.Id,
+                ProjectName: proj?.Name,
                 WorkspaceRoot: proj?.LocalPath ?? string.Empty,
                 EnabledPlugins: (List<McpPluginConfig>)[.. _plugins.Where(p => p.Enabled)],
                 EnabledConnectors: GetActiveConnectorsSnapshot()
@@ -4601,6 +5100,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             {
                 Provider = snapshot.Provider,
                 ModelId = snapshot.ModelId,
+                ProjectId = snapshot.ProjectId,
+                ProjectName = snapshot.ProjectName,
                 History = [new ChatMessage { Role = "user", Content = task.Prompt }],
                 WorkspaceRoot = snapshot.WorkspaceRoot,
                 PermissionMode = task.PermissionMode,
@@ -4621,6 +5122,15 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         finally
         {
             logEntry.FinishedAt = DateTimeOffset.UtcNow;
+            if (task.NotificationKind != AutomationNotificationKind.None)
+            {
+                var (_, deliveryStatus) = await KryonDesk.Core.Automations.ExternalWebhookNotifier.SendAsync(
+                    AutomationWebhookHttp,
+                    task,
+                    logEntry,
+                    ct);
+                logEntry.NotificationStatus = deliveryStatus;
+            }
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
                 task.LastStatus = status;
@@ -4629,6 +5139,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 if (task.RunLogs.Count > 20) task.RunLogs.RemoveAt(task.RunLogs.Count - 1);
                 _store.SaveAutomations(_automations);
                 ReloadAuxCollections();
+                RefreshUsageSummary();
                 ShowToast($"Automation '{task.Name}': {task.LastStatus}", logEntry.Succeeded ? "success" : "error");
             });
             DesktopNotificationRequested?.Invoke(

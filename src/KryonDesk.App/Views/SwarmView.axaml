@@ -1,0 +1,138 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="using:KryonDesk.App.Controls"
+             xmlns:vm="using:KryonDesk.App.ViewModels"
+             x:Class="KryonDesk.App.Views.SwarmView">
+
+  <Grid Background="#000000" Margin="28,22">
+    <Grid RowDefinitions="Auto,Auto,*" MaxWidth="1060" HorizontalAlignment="Stretch">
+
+      <!-- Header -->
+      <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="16" Margin="0,0,0,14">
+        <StackPanel Grid.Column="0" Spacing="4">
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <controls:SvgIcon IconName="git-fork" Width="20" Height="20" Foreground="#a78bfa" />
+            <TextBlock Text="Multi-Agent Swarm" FontSize="20" FontWeight="SemiBold" Foreground="#f3f4f6" />
+          </StackPanel>
+          <TextBlock Text="{Binding SwarmStatusSummary}" FontSize="12" Foreground="#9a9aa6" TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <Button Classes="OutlineBtn" Padding="10,6" Command="{Binding AddSwarmWorkerCommand}" IsEnabled="{Binding !IsSwarmRunning}">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <controls:SvgIcon IconName="plus" Width="13" Height="13" Foreground="#d4d4d8" />
+              <TextBlock Text="Add Worker" FontSize="12" />
+            </StackPanel>
+          </Button>
+          <Button Classes="OutlineBtn" Padding="10,6" Command="{Binding CleanupSwarmWorktreesCommand}" IsVisible="{Binding HasSwarmWorktrees}">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <controls:SvgIcon IconName="trash" Width="13" Height="13" Foreground="#fbbf24" />
+              <TextBlock Text="Cleanup Worktrees" FontSize="12" />
+            </StackPanel>
+          </Button>
+          <Button Classes="PrimaryBtn" Padding="14,6" Command="{Binding RunSwarmCommand}" IsVisible="{Binding !IsSwarmRunning}">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <controls:SvgIcon IconName="play" Width="13" Height="13" Foreground="#ffffff" />
+              <TextBlock Text="Run Swarm" FontSize="12" />
+            </StackPanel>
+          </Button>
+          <Button Classes="DangerBtn" Padding="14,6" Command="{Binding StopSwarmCommand}" IsVisible="{Binding IsSwarmRunning}">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <controls:SvgIcon IconName="stop" Width="13" Height="13" Foreground="#f87171" />
+              <TextBlock Text="Stop Swarm" FontSize="12" />
+            </StackPanel>
+          </Button>
+        </StackPanel>
+      </Grid>
+
+      <!-- Options Bar -->
+      <Border Grid.Row="1" Background="#121216" BorderBrush="#24242a" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,0,14">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+          <TextBlock Grid.Column="0" Text="Each worker runs concurrently on the active provider/model. Isolated Git worktrees keep your main branch untouched until you apply changes."
+                     FontSize="11.5" Foreground="#9a9aa6" VerticalAlignment="Center" TextWrapping="Wrap" />
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+            <TextBlock Text="Isolated Git worktrees" FontSize="11.5" Foreground="#d4d4d8" VerticalAlignment="Center" />
+            <ToggleSwitch IsChecked="{Binding SwarmUseIsolatedWorktrees, Mode=TwoWay}"
+                          IsEnabled="{Binding !IsSwarmRunning}"
+                          OnContent="On" OffContent="Off"
+                          VerticalAlignment="Center" />
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <!-- Worker Cards -->
+      <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+        <ItemsControl ItemsSource="{Binding SwarmWorkers}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate DataType="vm:SwarmWorkerCardViewModel">
+              <Border Background="#121216" BorderBrush="#24242a" BorderThickness="1" CornerRadius="12" Padding="16" Margin="0,0,0,12">
+                <StackPanel Spacing="10">
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                    <TextBox Grid.Column="0" Text="{Binding RoleName, Mode=TwoWay}" PlaceholderText="Worker role (e.g. Backend API)" FontWeight="SemiBold" FontSize="13" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                      <Border Background="{Binding StatusBadgeBackground}" CornerRadius="6" Padding="9,4" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding StatusText}" FontSize="11" FontWeight="SemiBold" Foreground="{Binding StatusBadgeForeground}" VerticalAlignment="Center" />
+                      </Border>
+                      <Button Classes="IconBtn" ToolTip.Tip="Remove worker"
+                              Command="{Binding $parent[UserControl].DataContext.RemoveSwarmWorkerCommand}"
+                              CommandParameter="{Binding}">
+                        <controls:SvgIcon IconName="trash" Width="13" Height="13" Foreground="#f87171" />
+                      </Button>
+                    </StackPanel>
+                  </Grid>
+
+                  <TextBox Text="{Binding Prompt, Mode=TwoWay}"
+                           AcceptsReturn="True"
+                           TextWrapping="Wrap"
+                           MinHeight="72"
+                           MaxHeight="160"
+                           PlaceholderText="Describe this worker's independent task..." />
+
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                    <Grid Grid.Column="0" ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                      <Border Grid.Column="0" IsVisible="{Binding HasBranch}" Background="#1a1a22" BorderBrush="#2f2f38" BorderThickness="1" CornerRadius="5" Padding="6,2" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding BranchName}" FontSize="10.5" Foreground="#a78bfa" VerticalAlignment="Center" />
+                      </Border>
+                      <TextBlock Grid.Column="1" Text="{Binding ActivityText}" FontSize="11" Foreground="#9a9aa6" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    </Grid>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding StatsText}" FontSize="11" Foreground="#71717a" />
+                      <TextBlock Text="{Binding DurationText}" IsVisible="{Binding HasDuration}" FontSize="11" Foreground="#60a5fa" />
+                    </StackPanel>
+                  </Grid>
+
+                  <Border IsVisible="{Binding HasResponse}" Background="#0e0e10" BorderBrush="#24242a" BorderThickness="1" CornerRadius="8" Padding="10" MaxHeight="160">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                      <SelectableTextBlock Text="{Binding ResponseText}" FontSize="11.5" Foreground="#d4d4d8" TextWrapping="Wrap" />
+                    </ScrollViewer>
+                  </Border>
+
+                  <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding HasDiffs}">
+                    <Button Classes="OutlineBtn" Padding="10,5"
+                            Command="{Binding $parent[UserControl].DataContext.InspectSwarmWorkerDiffsCommand}"
+                            CommandParameter="{Binding}">
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <controls:SvgIcon IconName="file-edit" Width="12" Height="12" Foreground="#60a5fa" />
+                        <TextBlock Text="Inspect Diffs" FontSize="11.5" />
+                      </StackPanel>
+                    </Button>
+                    <Button Classes="PrimaryBtn" Padding="10,5"
+                            IsEnabled="{Binding CanApplyChanges}"
+                            Command="{Binding $parent[UserControl].DataContext.ApplySwarmWorkerChangesCommand}"
+                            CommandParameter="{Binding}">
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <controls:SvgIcon IconName="check" Width="12" Height="12" Foreground="#ffffff" />
+                        <TextBlock Text="Apply to Workspace" FontSize="11.5" />
+                      </StackPanel>
+                    </Button>
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+
+    </Grid>
+  </Grid>
+</UserControl>

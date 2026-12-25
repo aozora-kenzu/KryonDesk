@@ -5,18 +5,18 @@
              x:Class="KryonDesk.App.Views.AutomationsView">
 
   <Grid Background="#000000" Margin="28,22">
-    <Grid RowDefinitions="Auto,*" MaxWidth="980" HorizontalAlignment="Stretch">
+    <Grid RowDefinitions="Auto,*" MaxWidth="1060" HorizontalAlignment="Stretch">
 
       <StackPanel Grid.Row="0" Spacing="4" Margin="0,0,0,18">
         <StackPanel Orientation="Horizontal" Spacing="10">
           <controls:SvgIcon IconName="clock" Width="20" Height="20" Foreground="#60a5fa" />
           <TextBlock Text="Automations" FontSize="20" FontWeight="SemiBold" Foreground="#f3f4f6" />
         </StackPanel>
-        <TextBlock Text="Schedule recurring AI prompts across your local projects using your configured API providers."
+        <TextBlock Text="Schedule recurring AI prompts with persisted execution history and Telegram, Discord, or custom HTTPS webhook alerts."
                    FontSize="12" Foreground="#9a9aa6" />
       </StackPanel>
 
-      <Grid Grid.Row="1" ColumnDefinitions="340,*" ColumnSpacing="18">
+      <Grid Grid.Row="1" ColumnDefinitions="360,*" ColumnSpacing="18">
 
         <!-- Form Create Automation -->
         <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto">
@@ -41,9 +41,44 @@
 
               <StackPanel Spacing="4">
                 <TextBlock Text="Prompt" FontSize="11.5" Foreground="#9a9aa6" />
-                <TextBox Text="{Binding AutoPrompt, Mode=TwoWay}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="110"
+                <TextBox Text="{Binding AutoPrompt, Mode=TwoWay}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="96"
                          PlaceholderText="Describe the task KryonDesk should execute..." />
               </StackPanel>
+
+              <Border Background="#0e0e10" BorderBrush="#24242a" BorderThickness="1" CornerRadius="8" Padding="11">
+                <StackPanel Spacing="9">
+                  <TextBlock Text="External Notification (Encrypted DPAPI)" FontSize="11.5" FontWeight="Medium" Foreground="#a78bfa" />
+                  <ComboBox ItemsSource="{Binding AvailableAutomationNotificationKinds}"
+                            SelectedItem="{Binding AutoNotificationKind, Mode=TwoWay}"
+                            HorizontalAlignment="Stretch" />
+
+                  <StackPanel Spacing="6" IsVisible="{Binding IsAutoTelegramSelected}">
+                    <StackPanel Spacing="3">
+                      <TextBlock Text="Bot Token" FontSize="11" Foreground="#9a9aa6" />
+                      <TextBox Text="{Binding AutoTelegramBotToken, Mode=TwoWay}" PasswordChar="•" PlaceholderText="123456:ABC-DEF..." />
+                    </StackPanel>
+                    <StackPanel Spacing="3">
+                      <TextBlock Text="Chat ID" FontSize="11" Foreground="#9a9aa6" />
+                      <TextBox Text="{Binding AutoTelegramChatId, Mode=TwoWay}" PlaceholderText="-1001234567890" />
+                    </StackPanel>
+                  </StackPanel>
+
+                  <StackPanel Spacing="3" IsVisible="{Binding IsAutoWebhookUrlSelected}">
+                    <TextBlock Text="HTTPS Webhook URL" FontSize="11" Foreground="#9a9aa6" />
+                    <TextBox Text="{Binding AutoWebhookUrl, Mode=TwoWay}" PasswordChar="•" PlaceholderText="https://..." />
+                  </StackPanel>
+
+                  <ToggleSwitch IsVisible="{Binding IsAutoNotificationEnabled}"
+                                IsChecked="{Binding AutoNotifyOnFailureOnly, Mode=TwoWay}"
+                                Content="Notify only on failure" FontSize="11.5" />
+
+                  <Button Classes="OutlineBtn" IsVisible="{Binding IsAutoNotificationEnabled}"
+                          HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                          Command="{Binding TestDraftAutomationNotificationCommand}">
+                    <TextBlock Text="Test Notification" FontSize="11.5" />
+                  </Button>
+                </StackPanel>
+              </Border>
 
               <Button Classes="PrimaryBtn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                       Command="{Binding AddAutomationCommand}">
@@ -63,9 +98,24 @@
               <ItemsControl.ItemTemplate>
                 <DataTemplate DataType="models:AutomationTask">
                   <Border Background="#121216" BorderBrush="#24242a" BorderThickness="1" CornerRadius="12" Padding="15" Margin="0,0,0,10">
-                    <StackPanel Spacing="8">
-                      <DockPanel>
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6">
+                    <StackPanel Spacing="9">
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                        <StackPanel Grid.Column="0" Spacing="3">
+                          <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold" Foreground="#f3f4f6" TextTrimming="CharacterEllipsis" />
+                            <Border IsVisible="{Binding HasNotificationConfigured}" Background="#241c38" BorderBrush="#4c3575" BorderThickness="1" CornerRadius="5" Padding="6,1" VerticalAlignment="Center">
+                              <TextBlock Text="{Binding NotificationBadgeText}" FontSize="10" Foreground="#c4b5fd" />
+                            </Border>
+                          </StackPanel>
+                          <TextBlock Text="{Binding ScheduleExpression}" FontSize="11" Foreground="#60a5fa" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Top">
+                          <Button Classes="OutlineBtn" Padding="8,4" IsVisible="{Binding HasNotificationConfigured}"
+                                  Command="{Binding $parent[UserControl].DataContext.TestTaskNotificationCommand}"
+                                  CommandParameter="{Binding}">
+                            <TextBlock Text="Test" FontSize="11.5" />
+                          </Button>
                           <Button Classes="OutlineBtn" Padding="9,4"
                                   Command="{Binding $parent[UserControl].DataContext.RunAutomationNowCommand}"
                                   CommandParameter="{Binding}">
@@ -85,18 +135,43 @@
                             <controls:SvgIcon IconName="trash" Width="14" Height="14" Foreground="#f87171" />
                           </Button>
                         </StackPanel>
-
-                        <StackPanel Spacing="2">
-                          <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold" Foreground="#f3f4f6" />
-                          <TextBlock Text="{Binding ScheduleExpression}" FontSize="11" Foreground="#60a5fa" />
-                        </StackPanel>
-                      </DockPanel>
+                      </Grid>
 
                       <TextBlock Text="{Binding Prompt}" FontSize="12" Foreground="#d4d4d8" TextWrapping="Wrap" MaxLines="3" />
 
-                      <StackPanel Orientation="Horizontal" Spacing="12">
-                        <TextBlock Text="{Binding LastStatus, StringFormat='Status: {0}'}" FontSize="11" Foreground="#9a9aa6" />
-                      </StackPanel>
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                        <TextBlock Grid.Column="0" Text="{Binding LastStatus, StringFormat='Status: {0}'}" FontSize="11" Foreground="#9a9aa6" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="1" Text="{Binding LastRunDisplay, StringFormat='Last: {0}'}" FontSize="10.5" Foreground="#666672" />
+                      </Grid>
+
+                      <Expander Header="{Binding RunHistoryHeader}" IsVisible="{Binding HasRunLogs}" Background="#0e0e10" BorderBrush="#24242a" BorderThickness="1" CornerRadius="8">
+                        <StackPanel Spacing="6" Margin="4,6,4,2">
+                          <DockPanel LastChildFill="False">
+                            <Button DockPanel.Dock="Right" Classes="OutlineBtn" Padding="8,2"
+                                    Command="{Binding $parent[UserControl].DataContext.ClearAutomationHistoryCommand}"
+                                    CommandParameter="{Binding}">
+                              <TextBlock Text="Clear History" FontSize="10.5" />
+                            </Button>
+                          </DockPanel>
+                          <ItemsControl ItemsSource="{Binding RunLogs}">
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate DataType="models:AutomationRunLog">
+                                <Border Background="#141417" BorderBrush="#24242a" BorderThickness="1" CornerRadius="6" Padding="9,6" Margin="0,0,0,4">
+                                  <StackPanel Spacing="3">
+                                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+                                      <TextBlock Grid.Column="0" Text="{Binding StatusBadgeText}" FontSize="10.5" FontWeight="Bold" Foreground="{Binding StatusForeground}" />
+                                      <TextBlock Grid.Column="1" Text="{Binding TimestampText}" FontSize="10.5" Foreground="#9a9aa6" TextTrimming="CharacterEllipsis" />
+                                      <TextBlock Grid.Column="2" Text="{Binding NotificationStatus}" IsVisible="{Binding HasNotificationStatus}" FontSize="10" Foreground="#a78bfa" />
+                                      <TextBlock Grid.Column="3" Text="{Binding DurationText}" FontSize="10.5" Foreground="#60a5fa" />
+                                    </Grid>
+                                    <TextBlock Text="{Binding Summary}" FontSize="11" Foreground="#d4d4d8" TextWrapping="Wrap" MaxLines="3" />
+                                  </StackPanel>
+                                </Border>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                        </StackPanel>
+                      </Expander>
                     </StackPanel>
                   </Border>
                 </DataTemplate>

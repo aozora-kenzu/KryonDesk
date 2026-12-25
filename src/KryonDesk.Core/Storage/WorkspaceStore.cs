@@ -245,10 +245,61 @@ public sealed class WorkspaceStore : IDisposable
         => JsonFileStore.SaveAtomic(_paths.SshHostsFile, hosts);
 
     public List<AutomationTask> LoadAutomations()
-        => JsonFileStore.LoadOrDefault(_paths.AutomationsFile, () => new List<AutomationTask>());
+    {
+        var tasks = JsonFileStore.LoadOrDefault(_paths.AutomationsFile, () => new List<AutomationTask>());
+        // Daftarkan secret dari disk sebelum dekripsi agar log tetap terredaksi
+        RegisterAllSecrets(null, null, null, null, tasks);
+
+        foreach (var task in tasks)
+        {
+            if (!string.IsNullOrEmpty(task.WebhookUrl))
+            {
+                task.WebhookUrl = DpapiSecretStore.Decrypt(task.WebhookUrl);
+            }
+            if (!string.IsNullOrEmpty(task.TelegramBotToken))
+            {
+                task.TelegramBotToken = DpapiSecretStore.Decrypt(task.TelegramBotToken);
+            }
+        }
+        return tasks;
+    }
 
     public void SaveAutomations(List<AutomationTask> tasks)
-        => JsonFileStore.SaveAtomic(_paths.AutomationsFile, tasks);
+    {
+        // Enkripsi WebhookUrl & TelegramBotToken pada salinan objek agar instance caller tetap memegang nilai terdekripsi
+        var snapshot = tasks.Select(CloneAutomationWithEncryptedSecrets).ToList();
+        lock (_secretsSyncLock)
+        {
+            JsonFileStore.SaveAtomic(_paths.AutomationsFile, snapshot);
+            RegisterAllSecretsLocked(null, null, null, null, snapshot);
+        }
+    }
+
+    private static AutomationTask CloneAutomationWithEncryptedSecrets(AutomationTask source)
+    {
+        return new AutomationTask
+        {
+            Id = source.Id,
+            Name = source.Name,
+            ScheduleExpression = source.ScheduleExpression,
+            CronExpression = source.CronExpression,
+            IntervalMinutes = source.IntervalMinutes,
+            ProjectId = source.ProjectId,
+            ProviderId = source.ProviderId,
+            ModelId = source.ModelId,
+            Prompt = source.Prompt,
+            PermissionMode = source.PermissionMode,
+            Enabled = source.Enabled,
+            LastRunAt = source.LastRunAt,
+            LastStatus = source.LastStatus,
+            NotificationKind = source.NotificationKind,
+            WebhookUrl = string.IsNullOrEmpty(source.WebhookUrl) ? string.Empty : DpapiSecretStore.Encrypt(source.WebhookUrl),
+            TelegramBotToken = string.IsNullOrEmpty(source.TelegramBotToken) ? string.Empty : DpapiSecretStore.Encrypt(source.TelegramBotToken),
+            TelegramChatId = source.TelegramChatId,
+            NotifyOnFailureOnly = source.NotifyOnFailureOnly,
+            RunLogs = [.. source.RunLogs]
+        };
+    }
 
     public List<McpPluginConfig> LoadPlugins()
     {
@@ -383,11 +434,12 @@ public sealed class WorkspaceStore : IDisposable
         IEnumerable<ProviderConfig>? providers,
         CliAccountsStoreData? accounts,
         IEnumerable<ConnectorConfig>? connectors = null,
-        IEnumerable<McpPluginConfig>? plugins = null)
+        IEnumerable<McpPluginConfig>? plugins = null,
+        IEnumerable<AutomationTask>? automations = null)
     {
         lock (_secretsSyncLock)
         {
-            RegisterAllSecretsLocked(providers, accounts, connectors, plugins);
+            RegisterAllSecretsLocked(providers, accounts, connectors, plugins, automations);
         }
     }
 
@@ -395,7 +447,8 @@ public sealed class WorkspaceStore : IDisposable
         IEnumerable<ProviderConfig>? providers,
         CliAccountsStoreData? accounts,
         IEnumerable<ConnectorConfig>? connectors,
-        IEnumerable<McpPluginConfig>? plugins = null)
+        IEnumerable<McpPluginConfig>? plugins = null,
+        IEnumerable<AutomationTask>? automations = null)
     {
         var effectiveProviders = providers ?? (File.Exists(_paths.ProvidersFile)
             ? JsonFileStore.LoadOrDefault(_paths.ProvidersFile, () => new List<ProviderConfig>())
@@ -408,6 +461,9 @@ public sealed class WorkspaceStore : IDisposable
             : []);
         var effectivePlugins = plugins ?? (File.Exists(_paths.PluginsFile)
             ? JsonFileStore.LoadOrDefault(_paths.PluginsFile, () => new List<McpPluginConfig>())
+            : []);
+        var effectiveAutomations = automations ?? (File.Exists(_paths.AutomationsFile)
+            ? JsonFileStore.LoadOrDefault(_paths.AutomationsFile, () => new List<AutomationTask>())
             : []);
 
         var collected = new List<string>();
@@ -458,6 +514,25 @@ public sealed class WorkspaceStore : IDisposable
                     {
                         collected.Add(plain);
                     }
+                }
+            }
+        }
+        foreach (var auto in effectiveAutomations)
+        {
+            if (!string.IsNullOrWhiteSpace(auto.WebhookUrl))
+            {
+                var plain = DpapiSecretStore.Decrypt(auto.WebhookUrl);
+                if (!string.IsNullOrWhiteSpace(plain))
+                {
+                    collected.Add(plain);
+                }
+            }
+            if (!string.IsNullOrWhiteSpace(auto.TelegramBotToken))
+            {
+                var plain = DpapiSecretStore.Decrypt(auto.TelegramBotToken);
+                if (!string.IsNullOrWhiteSpace(plain))
+                {
+                    collected.Add(plain);
                 }
             }
         }

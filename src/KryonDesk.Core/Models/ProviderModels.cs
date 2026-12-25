@@ -98,9 +98,27 @@ public sealed class UsageEntry
     public long TotalTokens => InputTokens + OutputTokens + ReasoningTokens;
 }
 
+// Ringkasan akumulasi pemakaian token per project dan bulan (format yyyy-MM)
+public sealed class ProjectUsageEntry
+{
+    public string ProjectId { get; set; } = string.Empty;
+    public string ProjectName { get; set; } = string.Empty;
+    public string MonthKey { get; set; } = string.Empty;
+    public int Requests { get; set; }
+    public long InputTokens { get; set; }
+    public long OutputTokens { get; set; }
+    public long ReasoningTokens { get; set; }
+    public double EstimatedCostUsd { get; set; }
+    public DateTimeOffset LastUsedAt { get; set; } = DateTimeOffset.UtcNow;
+
+    [JsonIgnore]
+    public long TotalTokens => InputTokens + OutputTokens + ReasoningTokens;
+}
+
 public sealed class UsageSummary
 {
     public List<UsageEntry> Entries { get; set; } = [];
+    public List<ProjectUsageEntry> ProjectEntries { get; set; } = [];
     public long TotalRequests => Entries.Sum(e => (long)e.Requests);
     public long TotalTokens => Entries.Sum(e => e.TotalTokens);
     public double TotalEstimatedCostUsd => Entries.Sum(e => e.EstimatedCostUsd);

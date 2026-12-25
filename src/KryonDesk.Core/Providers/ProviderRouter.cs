@@ -232,7 +232,13 @@ public sealed class ProviderRouter
         return Math.Round(inCost + outCost, 6);
     }
 
-    public void RecordUsage(ProviderConfig provider, ModelDescriptor? model, string modelId, TokenUsage usage)
+    public void RecordUsage(
+        ProviderConfig provider,
+        ModelDescriptor? model,
+        string modelId,
+        TokenUsage usage,
+        string? projectId = null,
+        string? projectName = null)
     {
         // Provider berbasis akun/kuota (Antigravity CLI & GitHub Copilot) memiliki panel kuota live tersendiri, tidak dicatat sebagai BYOK token/cost
         if (provider.IsAccountBased || usage.TotalTokens == 0)
@@ -241,6 +247,15 @@ public sealed class ProviderRouter
         }
 
         usage.EstimatedCostUsd = EstimateCost(model, usage);
+        var nowUtc = DateTimeOffset.UtcNow;
+        var monthKey = ByokBudgetAnalyticsHelper.GetMonthKey(nowUtc);
+        var normalizedProjectId = string.IsNullOrWhiteSpace(projectId)
+            ? ByokBudgetAnalyticsHelper.UnassignedProjectId
+            : projectId.Trim();
+        var normalizedProjectName = string.IsNullOrWhiteSpace(projectName)
+            ? ByokBudgetAnalyticsHelper.UnassignedProjectName
+            : projectName.Trim();
+
         // Sinkronisasi read-modify-write usage.json agar eksekusi paralel tidak saling menimpa
         lock (_usageLock)
         {
@@ -265,7 +280,33 @@ public sealed class ProviderRouter
             existing.OutputTokens += usage.OutputTokens;
             existing.ReasoningTokens += usage.ReasoningTokens;
             existing.EstimatedCostUsd += usage.EstimatedCostUsd;
-            existing.LastUsedAt = DateTimeOffset.UtcNow;
+            existing.LastUsedAt = nowUtc;
+
+            var existingProject = summary.ProjectEntries.FirstOrDefault(e =>
+                e.ProjectId.Equals(normalizedProjectId, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(e.MonthKey, monthKey, StringComparison.Ordinal));
+
+            if (existingProject is null)
+            {
+                existingProject = new ProjectUsageEntry
+                {
+                    ProjectId = normalizedProjectId,
+                    ProjectName = normalizedProjectName,
+                    MonthKey = monthKey
+                };
+                summary.ProjectEntries.Add(existingProject);
+            }
+            else if (!string.IsNullOrWhiteSpace(projectName))
+            {
+                existingProject.ProjectName = normalizedProjectName;
+            }
+
+            existingProject.Requests++;
+            existingProject.InputTokens += usage.InputTokens;
+            existingProject.OutputTokens += usage.OutputTokens;
+            existingProject.ReasoningTokens += usage.ReasoningTokens;
+            existingProject.EstimatedCostUsd += usage.EstimatedCostUsd;
+            existingProject.LastUsedAt = nowUtc;
 
             _store.SaveUsage(summary);
         }

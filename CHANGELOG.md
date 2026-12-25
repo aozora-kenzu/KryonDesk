@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.4] - 2026-12-26
+SFTP browser, Swarm worktrees, chat export, multi-currency, webhooks & backup.
+
+### Added
+- **Remote SFTP & Local Workspace File Browser (`SshSessionPool`, `LocalFilePreviewHelper`, `MainWindowViewModel.FileViewer`, `MainWindow.axaml`):** Added a collapsible file explorer inside the Side Panel **`Files`** tab supporting both local project folders and remote `Clouds/SSH` hosts via SFTP with strict POSIX path containment, bounded 1.5 MB previews, binary detection, refresh, and code selection quoting.
+- **Conversation Export (`ConversationExportService`, `MainWindow.axaml`, `MainWindow.axaml.cs`):** Added Markdown (`.md`) and standalone Antigravity Dark OLED HTML (`.html`) export with metadata, thought process, task checklist, activity steps, changed files summary, HTML/XSS sanitization, and print styling—accessible from the Titlebar `⋮` menu, sidebar conversation context menu, and `/export [md|html]`.
+- **BYOK Cost Analytics, Monthly Budget Alert & 14-Currency Support (`ByokBudgetAnalyticsHelper`, `CurrencyCatalog`, `AppCurrencyManager`, `ProviderRouter`, `MainWindow.axaml`):** Added per-project BYOK token/cost breakdowns, configurable monthly budget & threshold alerts (banner + toast + desktop notification), and a live **Display Currency** selector supporting **14 major currencies** (including **`IDR` / Indonesian Rupiah**) with on-demand USD exchange-rate refresh via `open.er-api.com`.
+- **Multi-Agent Swarm / Parallel Git Worktrees (`SwarmModels`, `ParallelSwarmService`, `GitService`, `MainWindowViewModel.Swarm`, `SwarmView.axaml`):** Added a dedicated **`Swarm`** sidebar view and `/swarm` command to run up to 6 concurrent AI workers in isolated `swarm-*` Git worktrees, inspect worker diffs in the Side Panel, safely apply selected worker changes to the main workspace, and clean up temporary worktrees in one click.
+- **Advanced Automations: Run History & Encrypted Webhooks (`AutomationModels`, `ExternalWebhookNotifier`, `WorkspaceStore`, `AutomationsView.axaml`):** Added persistent per-task **Run History** expanders (`OK`/`FAIL`, duration, delivery status, summary, `Clear History`) and external notifications for **Telegram Bot**, **Discord Webhook**, and **Custom HTTPS Webhook** (with `Notify only on failure` and `Test` buttons); `WebhookUrl` and `TelegramBotToken` are encrypted via Windows DPAPI and auto-redacted by `SecretRedactor`.
+- **Encrypted Portable Backup & Restore (`EncryptedBackupService`, `MainWindow.axaml`, `MainWindow.axaml.cs`):** Added passphrase-based **`.kryonbackup`** export/restore using **AES-256-GCM + PBKDF2-SHA256 (600,000 iterations)**, cross-PC DPAPI secret re-encryption, Zip-Slip protection, and automatic pre-restore config snapshots in `data/backups/`.
+- **Support & Donation Links (`sociabuzz.svg`, `github.svg`, `telegram.svg`, `.github/FUNDING.yml`, `docs/assets/donate-sociabuzz.svg`, `MainWindow.axaml`):** Added SociaBuzz donation links (`Donate` row above `Settings` in sidebar, Modal **About** with embedded **SociaBuzz**, **GitHub**, and **Telegram** SVG icons, Titlebar `K ▾` menu, GitHub **Sponsor** button via `.github/FUNDING.yml`, and custom README donation banner).
+
+### Fixed
+- **Swarm Options Bar, Status Pills & Theme ToggleSwitch (`SwarmView.axaml`, `AntigravityDarkTheme.axaml`):** Fixed truncated description text and stacked switch label in Swarm's Options Bar with wrapping text and inline layout, vertically centered `Ready` / branch badge pills, and aligned `ToggleSwitch` checked accent with `#2563eb` / `#3b82f6`.
+- **Redundant Tooltips Removed (`MainWindow.axaml`, `AutomationsView.axaml`):** Removed `ToolTip.Tip` from text-bearing buttons (`Donate`, `Test`), keeping tooltips strictly on icon-only controls and truncated paths.
+
 ## [2.1.3] - 2026-12-25
 Fix text truncation and overlap in Git Workbench, Files, Search & flyouts.
 

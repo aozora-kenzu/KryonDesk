@@ -60,7 +60,7 @@ public sealed class App : Application
             var git = new GitService();
             var updater = new GitHubUpdateService(_httpClient, paths, log);
 
-            var mainVm = new MainWindowViewModel(store, log, router, orchestrator, git, mcp, updater, windowStateService, copilotBinary, copilotQuota, agyBinary, agyUsage, connectorManager, terminal);
+            var mainVm = new MainWindowViewModel(store, log, router, orchestrator, git, mcp, updater, windowStateService, copilotBinary, copilotQuota, agyBinary, agyUsage, connectorManager, terminal, sshPool);
             var mainWindow = new MainWindow { DataContext = mainVm };
             desktop.MainWindow = mainWindow;
 
