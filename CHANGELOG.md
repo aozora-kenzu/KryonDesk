@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.3] - 2026-12-25
+Fix text truncation and overlap in Git Workbench, Files, Search & flyouts.
+
+### Fixed
+- **Text Truncation & Right-Side Overlap Across Lists and Headers (`MainWindow.axaml`, `ChatView.axaml`):** Replaced horizontal `StackPanel` + `DockPanel` layouts (which gave unbounded measure width and disabled `CharacterEllipsis`) with strict `Grid` column layouts (`Auto,*,Auto` / `*,Auto,Auto` / `Auto,*`), `HorizontalScrollBarVisibility="Disabled"`, and full-text hover tooltips across 8 locations: Git Workbench **Recent Commits**, **Staged Changes**, and **Changes** rows; Side Panel **`Files`** breadcrumb bar; **Quick Search (`Ctrl+K`)** result rows; Composer **Project** and **Git Branch** flyout lists; and the **Image Lightbox Preview** header.
+
+### Changed
+- **Repository Cleanup:** Removed legacy per-version root changelog files (`CHANGELOG_v1.0.0.md`–`CHANGELOG_v1.0.3.md`), keeping all historical release notes consolidated in `CHANGELOG.md`.
+
 ## [2.1.2] - 2026-12-25
 Turn nav dots, auto-follow plan card, chat font size, 20 sounds & pill fixes.
 

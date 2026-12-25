@@ -632,7 +632,7 @@
               </DockPanel>
 
               <!-- Staged / Unstaged / Commits Scroll -->
-              <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+              <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Spacing="12">
                   <!-- Staged Changes -->
                   <StackPanel Spacing="4">
@@ -647,8 +647,10 @@
                       <ItemsControl.ItemTemplate>
                         <DataTemplate DataType="git:GitFileChange">
                           <Border Background="#111116" BorderBrush="#1f2924" BorderThickness="1" CornerRadius="6" Padding="6,4" Margin="0,2">
-                            <DockPanel LastChildFill="True">
-                              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                              <TextBlock Grid.Column="0" Text="{Binding DisplayStatus}" FontSize="10.5" FontWeight="Bold" Foreground="#34d399" Width="14" VerticalAlignment="Center" />
+                              <TextBlock Grid.Column="1" Text="{Binding RelativePath}" FontSize="11" Foreground="#e5e7eb" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding RelativePath}" />
+                              <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
                                 <Button Classes="IconBtn" Padding="3" ToolTip.Tip="View diff"
                                         Command="{Binding $parent[Window].DataContext.PreviewGitFileDiffCommand}" CommandParameter="{Binding}">
                                   <controls:SvgIcon IconName="eye" Width="12" Height="12" Foreground="#9a9aa6" />
@@ -658,11 +660,7 @@
                                   <controls:SvgIcon IconName="minus" Width="12" Height="12" Foreground="#fbbf24" />
                                 </Button>
                               </StackPanel>
-                              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding DisplayStatus}" FontSize="10.5" FontWeight="Bold" Foreground="#34d399" Width="14" />
-                                <TextBlock Text="{Binding RelativePath}" FontSize="11" Foreground="#e5e7eb" TextTrimming="CharacterEllipsis" />
-                              </StackPanel>
-                            </DockPanel>
+                            </Grid>
                           </Border>
                         </DataTemplate>
                       </ItemsControl.ItemTemplate>
@@ -682,8 +680,10 @@
                       <ItemsControl.ItemTemplate>
                         <DataTemplate DataType="git:GitFileChange">
                           <Border Background="#111116" BorderBrush="#24242c" BorderThickness="1" CornerRadius="6" Padding="6,4" Margin="0,2">
-                            <DockPanel LastChildFill="True">
-                              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                              <TextBlock Grid.Column="0" Text="{Binding DisplayStatus}" FontSize="10.5" FontWeight="Bold" Foreground="#fbbf24" Width="14" VerticalAlignment="Center" />
+                              <TextBlock Grid.Column="1" Text="{Binding RelativePath}" FontSize="11" Foreground="#d4d4d8" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding RelativePath}" />
+                              <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
                                 <Button Classes="IconBtn" Padding="3" ToolTip.Tip="View diff"
                                         Command="{Binding $parent[Window].DataContext.PreviewGitFileDiffCommand}" CommandParameter="{Binding}">
                                   <controls:SvgIcon IconName="eye" Width="12" Height="12" Foreground="#9a9aa6" />
@@ -693,11 +693,7 @@
                                   <controls:SvgIcon IconName="plus" Width="12" Height="12" Foreground="#34d399" />
                                 </Button>
                               </StackPanel>
-                              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding DisplayStatus}" FontSize="10.5" FontWeight="Bold" Foreground="#fbbf24" Width="14" />
-                                <TextBlock Text="{Binding RelativePath}" FontSize="11" Foreground="#d4d4d8" TextTrimming="CharacterEllipsis" />
-                              </StackPanel>
-                            </DockPanel>
+                            </Grid>
                           </Border>
                         </DataTemplate>
                       </ItemsControl.ItemTemplate>
@@ -710,16 +706,12 @@
                     <ItemsControl ItemsSource="{Binding GitRecentCommits}">
                       <ItemsControl.ItemTemplate>
                         <DataTemplate DataType="git:GitCommitSummary">
-                          <Border BorderBrush="#1a1a22" BorderThickness="0,1,0,0" Padding="2,5">
-                            <StackPanel Spacing="2">
-                              <DockPanel>
-                                <TextBlock DockPanel.Dock="Right" Text="{Binding RelativeDate}" FontSize="10" Foreground="#666672" Margin="6,0,0,0" />
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                  <TextBlock Text="{Binding ShortHash}" FontSize="10.5" Foreground="#60a5fa" />
-                                  <TextBlock Text="{Binding Subject}" FontSize="11" Foreground="#d4d4d8" TextTrimming="CharacterEllipsis" />
-                                </StackPanel>
-                              </DockPanel>
-                            </StackPanel>
+                          <Border BorderBrush="#1a1a22" BorderThickness="0,1,0,0" Padding="2,5" ToolTip.Tip="{Binding Subject}">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                              <TextBlock Grid.Column="0" Text="{Binding ShortHash}" FontSize="10.5" Foreground="#60a5fa" VerticalAlignment="Center" />
+                              <TextBlock Grid.Column="1" Text="{Binding Subject}" FontSize="11" Foreground="#d4d4d8" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                              <TextBlock Grid.Column="2" Text="{Binding RelativeDate}" FontSize="10" Foreground="#666672" VerticalAlignment="Center" />
+                            </Grid>
                           </Border>
                         </DataTemplate>
                       </ItemsControl.ItemTemplate>
@@ -898,8 +890,27 @@
                       BorderBrush="#1d1d24"
                       BorderThickness="0,0,0,1"
                       Padding="10,5">
-                <DockPanel LastChildFill="True">
-                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="2" Margin="8,0,0,0">
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                  <TextBlock Grid.Column="0"
+                             Text="{Binding SelectedOpenedFile.BreadcrumbText}"
+                             FontSize="11"
+                             Foreground="#9a9aa6"
+                             TextTrimming="CharacterEllipsis"
+                             ToolTip.Tip="{Binding SelectedOpenedFile.FullPath}"
+                             VerticalAlignment="Center" />
+                  <Border Grid.Column="1"
+                          IsVisible="{Binding SelectedOpenedFile.HasLineRangeBadge}"
+                          Background="#182032"
+                          BorderBrush="#2a3a58"
+                          BorderThickness="1"
+                          CornerRadius="4"
+                          Padding="5,1"
+                          VerticalAlignment="Center">
+                    <TextBlock Text="{Binding SelectedOpenedFile.LineRangeBadge}"
+                               FontSize="10"
+                               Foreground="#60a5fa" />
+                  </Border>
+                  <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" Margin="4,0,0,0">
                     <Button Classes="IconBtn" Padding="4" MinWidth="24" MinHeight="24"
                             ToolTip.Tip="Toggle word wrap"
                             Command="{Binding ToggleFileViewerWordWrapCommand}">
@@ -916,25 +927,7 @@
                       <controls:SvgIcon IconName="external-link" Width="12" Height="12" Foreground="#9a9aa6" />
                     </Button>
                   </StackPanel>
-                  <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding SelectedOpenedFile.BreadcrumbText}"
-                               FontSize="11"
-                               Foreground="#9a9aa6"
-                               TextTrimming="CharacterEllipsis"
-                               VerticalAlignment="Center" />
-                    <Border IsVisible="{Binding SelectedOpenedFile.HasLineRangeBadge}"
-                            Background="#182032"
-                            BorderBrush="#2a3a58"
-                            BorderThickness="1"
-                            CornerRadius="4"
-                            Padding="5,1"
-                            VerticalAlignment="Center">
-                      <TextBlock Text="{Binding SelectedOpenedFile.LineRangeBadge}"
-                                 FontSize="10"
-                                 Foreground="#60a5fa" />
-                    </Border>
-                  </StackPanel>
-                </DockPanel>
+                </Grid>
               </Border>
 
               <!-- Editor / Binary Notice -->
@@ -1885,20 +1878,18 @@
             </Button>
             <TextBox x:Name="QuickSearchBox" Text="{Binding SearchQuery, Mode=TwoWay}" PlaceholderText="Search conversations..." />
           </DockPanel>
-          <ScrollViewer MaxHeight="340" VerticalScrollBarVisibility="Auto">
+          <ScrollViewer MaxHeight="340" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <ItemsControl ItemsSource="{Binding SearchResults}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate DataType="vm:ConversationListItemViewModel">
                   <Button Classes="ListRow" Padding="10,8"
                           Command="{Binding $parent[Window].DataContext.OpenConversationCommand}"
                           CommandParameter="{Binding}">
-                    <DockPanel LastChildFill="True">
-                      <TextBlock DockPanel.Dock="Right" Text="{Binding RelativeTime}" FontSize="11" Foreground="#666672" Margin="8,0,0,0" VerticalAlignment="Center" />
-                      <StackPanel Orientation="Horizontal" Spacing="8">
-                        <controls:SvgIcon IconName="chat" Width="14" Height="14" Foreground="#60a5fa" />
-                        <TextBlock Text="{Binding Title}" FontSize="12.5" Foreground="#f3f4f6" TextTrimming="CharacterEllipsis" />
-                      </StackPanel>
-                    </DockPanel>
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" ToolTip.Tip="{Binding Title}">
+                      <controls:SvgIcon Grid.Column="0" IconName="chat" Width="14" Height="14" Foreground="#60a5fa" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="12.5" Foreground="#f3f4f6" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="2" Text="{Binding RelativeTime}" FontSize="11" Foreground="#666672" VerticalAlignment="Center" />
+                    </Grid>
                   </Button>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>

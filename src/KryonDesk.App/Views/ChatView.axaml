@@ -734,15 +734,15 @@
                 <Button.Flyout>
                   <Flyout Placement="TopEdgeAlignedLeft">
                     <StackPanel Width="240" Spacing="3">
-                      <ScrollViewer MaxHeight="280" VerticalScrollBarVisibility="Auto">
+                      <ScrollViewer MaxHeight="280" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <ItemsControl ItemsSource="{Binding ProjectsList}">
                           <ItemsControl.ItemTemplate>
                             <DataTemplate DataType="models:ProjectItem">
                               <Button Classes="ListRow" Padding="10,7" Click="OnSelectProjectClick" Tag="{Binding}">
-                                <StackPanel Orientation="Horizontal" Spacing="9">
-                                  <controls:SvgIcon IconName="folder" Width="14" Height="14" Foreground="#d4d4d8" />
-                                  <TextBlock Text="{Binding Name}" FontSize="12" Foreground="#f3f4f6" TextTrimming="CharacterEllipsis" />
-                                </StackPanel>
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">
+                                  <controls:SvgIcon Grid.Column="0" IconName="folder" Width="14" Height="14" Foreground="#d4d4d8" VerticalAlignment="Center" />
+                                  <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="12" Foreground="#f3f4f6" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" VerticalAlignment="Center" />
+                                </Grid>
                               </Button>
                             </DataTemplate>
                           </ItemsControl.ItemTemplate>
@@ -780,15 +780,15 @@
                         <controls:SvgIcon IconName="folder" Width="13" Height="13" Foreground="#9a9aa6" />
                         <TextBlock Text="{Binding ProjectPillText}" FontSize="11.5" Foreground="#9a9aa6" />
                       </StackPanel>
-                      <ScrollViewer MaxHeight="240" VerticalScrollBarVisibility="Auto" IsVisible="{Binding IsActiveProjectGitRepo}">
+                      <ScrollViewer MaxHeight="240" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding IsActiveProjectGitRepo}">
                         <ItemsControl ItemsSource="{Binding GitBranches}">
                           <ItemsControl.ItemTemplate>
                             <DataTemplate>
                               <Button Classes="ListRow" Padding="10,7" Click="OnCheckoutBranchClick" Tag="{Binding}">
-                                <StackPanel Orientation="Horizontal" Spacing="9">
-                                  <controls:SvgIcon IconName="git-branch" Width="13" Height="13" Foreground="#34d399" />
-                                  <TextBlock Text="{Binding}" FontSize="12" Foreground="#f3f4f6" TextTrimming="CharacterEllipsis" />
-                                </StackPanel>
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">
+                                  <controls:SvgIcon Grid.Column="0" IconName="git-branch" Width="13" Height="13" Foreground="#34d399" VerticalAlignment="Center" />
+                                  <TextBlock Grid.Column="1" Text="{Binding}" FontSize="12" Foreground="#f3f4f6" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding}" VerticalAlignment="Center" />
+                                </Grid>
                               </Button>
                             </DataTemplate>
                           </ItemsControl.ItemTemplate>
@@ -1392,16 +1392,14 @@
               HorizontalAlignment="Center" VerticalAlignment="Center"
               Background="#121216" BorderBrush="#2f2f38" BorderThickness="1" CornerRadius="14" Padding="14">
         <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
-          <DockPanel Grid.Row="0" LastChildFill="True">
-            <Button DockPanel.Dock="Right" Classes="IconBtn" ToolTip.Tip="Close preview (Esc)"
+          <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+            <controls:SvgIcon Grid.Column="0" IconName="image" Width="15" Height="15" Foreground="#60a5fa" VerticalAlignment="Center" />
+            <TextBlock Grid.Column="1" Text="{Binding PreviewImageTitle}" FontSize="13" FontWeight="SemiBold" Foreground="#f3f4f6" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+            <Button Grid.Column="2" Classes="IconBtn" ToolTip.Tip="Close preview (Esc)"
                     Command="{Binding CloseImagePreviewCommand}">
               <controls:SvgIcon IconName="close" Width="15" Height="15" Foreground="#e5e7eb" />
             </Button>
-            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-              <controls:SvgIcon IconName="image" Width="15" Height="15" Foreground="#60a5fa" />
-              <TextBlock Text="{Binding PreviewImageTitle}" FontSize="13" FontWeight="SemiBold" Foreground="#f3f4f6" TextTrimming="CharacterEllipsis" />
-            </StackPanel>
-          </DockPanel>
+          </Grid>
           <Border Grid.Row="1" Background="#0a0a0e" BorderBrush="#24242c" BorderThickness="1" CornerRadius="10" ClipToBounds="True">
             <Image Source="{Binding PreviewImageBitmap}" MaxWidth="920" MaxHeight="620" Stretch="Uniform" />
           </Border>
