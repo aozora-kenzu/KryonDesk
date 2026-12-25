@@ -153,7 +153,7 @@ public sealed class SecurityAndStorageTests
     [Fact]
     public void GitHubUpdateService_CurrentVersion_MatchesAssemblyVersionAndStripsMetadata()
     {
-        Assert.Equal("2.1.1", GitHubUpdateService.CurrentVersion);
+        Assert.Equal("2.1.2", GitHubUpdateService.CurrentVersion);
         Assert.Equal("1.0.5", GitHubUpdateService.ExtractCleanVersion("v1.0.5+abc1234"));
     }
 
@@ -193,10 +193,30 @@ public sealed class SecurityAndStorageTests
 
             var reloaded = store.LoadSettings();
             Assert.Equal("Cascadia Code", reloaded.FontFamily);
+            Assert.Equal(KryonDesk.Core.Models.AppFontCatalog.DefaultChatFontSize, reloaded.ChatFontSize);
+
+            settings.ChatFontSize = 16.5;
+            store.SaveSettings(settings);
+            Assert.Equal(16.5, store.LoadSettings().ChatFontSize);
         }
         finally
         {
             if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
         }
+    }
+
+    [Theory]
+    [InlineData(0, 13.0)]
+    [InlineData(-5, 13.0)]
+    [InlineData(double.NaN, 13.0)]
+    [InlineData(double.PositiveInfinity, 13.0)]
+    [InlineData(8.0, 10.0)]
+    [InlineData(10.0, 10.0)]
+    [InlineData(14.0, 14.0)]
+    [InlineData(16.3, 16.5)]
+    [InlineData(30.0, 22.0)]
+    public void AppFontCatalog_NormalizeChatFontSize_ClampsAndFallsBack(double input, double expected)
+    {
+        Assert.Equal(expected, KryonDesk.Core.Models.AppFontCatalog.NormalizeChatFontSize(input));
     }
 }

@@ -88,6 +88,56 @@ public sealed class NotificationSoundAndBugVerifyTests
     }
 
     [Fact]
+    public void AllEmbeddedWavFiles_AreRegisteredInNotificationSoundCatalogAndValidWav()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        DirectoryInfo? repoRoot = null;
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "KryonDesk.slnx")))
+            {
+                repoRoot = dir;
+                break;
+            }
+            dir = dir.Parent;
+        }
+
+        Assert.NotNull(repoRoot);
+        var soundsDir = Path.Combine(repoRoot!.FullName, "src", "KryonDesk.App", "Assets", "Sounds");
+        Assert.True(Directory.Exists(soundsDir), $"Sounds directory not found: {soundsDir}");
+
+        var registeredFiles = NotificationSoundCatalog.BuiltInSounds
+            .Where(s => !string.IsNullOrWhiteSpace(s.AssetFileName))
+            .Select(s => s.AssetFileName!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var wavFiles = Directory.EnumerateFiles(soundsDir, "*.wav")
+            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        Assert.NotEmpty(wavFiles);
+
+        var unregistered = new List<string>();
+        var invalidHeaders = new List<string>();
+        foreach (var wavPath in wavFiles)
+        {
+            var fileName = Path.GetFileName(wavPath);
+            if (!registeredFiles.Contains(fileName))
+            {
+                unregistered.Add(fileName);
+            }
+
+            var bytes = File.ReadAllBytes(wavPath);
+            if (!WavAudioProcessor.IsValidWavHeader(bytes))
+            {
+                invalidHeaders.Add(fileName);
+            }
+        }
+
+        Assert.True(unregistered.Count == 0, $"Unregistered WAV assets: {string.Join(", ", unregistered)}");
+        Assert.True(invalidHeaders.Count == 0, $"Invalid WAV headers: {string.Join(", ", invalidHeaders)}");
+    }
+
+    [Fact]
     public async Task GitHubUpdateService_UpdaterScript_VerifiesStartupAndRollsBackOnEarlyExit()
     {
         var dir = Path.Combine(Path.GetTempPath(), $"kryon-upd-{Guid.NewGuid():N}");

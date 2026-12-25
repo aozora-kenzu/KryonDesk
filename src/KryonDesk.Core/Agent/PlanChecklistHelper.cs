@@ -4,10 +4,52 @@ using KryonDesk.Core.Models;
 
 namespace KryonDesk.Core.Agent;
 
-// Parser dan normalisasi untuk live plan checklist (baik dari ACP sessionUpdate "plan" maupun tool BYOK "update_plan")
+// Parser dan normalisasi untuk live plan checklist (baik dari ACP sessionUpdate "plan", tool ACP seperti "Updated task steps", maupun tool BYOK "update_plan")
 public static class PlanChecklistHelper
 {
     public const int MaxPlanSteps = 20;
+
+    private static readonly string[] PlanToolKeywords =
+    [
+        "update_steps",
+        "update_plan",
+        "todo_write",
+        "todowrite",
+        "manage_todo_list",
+        "write_todos",
+        "task steps",
+        "update steps",
+        "updated steps",
+        "update plan",
+        "updated plan",
+        "plan checklist",
+        "todo list"
+    ];
+
+    private static readonly string[] ArrayPropertyNames =
+    [
+        "steps",
+        "entries",
+        "todos",
+        "tasks",
+        "items"
+    ];
+
+    private static readonly string[] TitlePropertyNames =
+    [
+        "title",
+        "content",
+        "task",
+        "description",
+        "text",
+        "label"
+    ];
+
+    private static readonly string[] StatusPropertyNames =
+    [
+        "status",
+        "state"
+    ];
 
     public static PlanStepStatus NormalizeStatus(string? raw)
     {
@@ -26,28 +68,70 @@ public static class PlanChecklistHelper
         };
     }
 
-    public static List<PlanStepItem> ParseFromToolArguments(string? argumentsJson)
+    public static bool IsPlanToolName(string? nameOrTitle)
     {
-        var result = new List<PlanStepItem>();
-        if (string.IsNullOrWhiteSpace(argumentsJson))
+        if (string.IsNullOrWhiteSpace(nameOrTitle))
         {
-            return result;
+            return false;
         }
 
-        JsonNode? root;
-        try
+        var lower = nameOrTitle.Trim().ToLowerInvariant();
+        foreach (var kw in PlanToolKeywords)
         {
-            root = JsonNode.Parse(argumentsJson);
+            if (lower.Equals(kw, StringComparison.Ordinal) || lower.Contains(kw, StringComparison.Ordinal))
+            {
+                return true;
+            }
         }
-        catch
+
+        return false;
+    }
+
+    public static bool TryExtractPlanFromToolCall(
+        string? title,
+        string? kind,
+        string? rawInput,
+        string? rawOutput,
+        out List<PlanStepItem> steps,
+        out bool isPlanTool)
+    {
+        steps = [];
+        isPlanTool = IsPlanToolName(title) || IsPlanToolName(kind) || HasPlanStepArrayShape(rawInput);
+        if (!isPlanTool)
         {
-            return result;
+            return false;
+        }
+
+        var hasArray = TryParseFromToolArguments(rawInput, out steps);
+        if (!hasArray && !string.IsNullOrWhiteSpace(rawOutput))
+        {
+            hasArray = TryParseFromToolArguments(rawOutput, out steps);
+        }
+
+        // Kembalikan true hanya bila payload eksplisit membawa array plan (termasuk array kosong []),
+        // sehingga event tool_call parsial tanpa rawInput tidak menghapus kartu plan aktif
+        return hasArray;
+    }
+
+    public static List<PlanStepItem> ParseFromToolArguments(string? argumentsJson)
+    {
+        TryParseFromToolArguments(argumentsJson, out var result);
+        return result;
+    }
+
+    public static bool TryParseFromToolArguments(string? argumentsJson, out List<PlanStepItem> result)
+    {
+        result = [];
+        var root = ParseJsonNodeUnwrapped(argumentsJson);
+        if (root is null)
+        {
+            return false;
         }
 
         JsonArray? arr = null;
         if (root is JsonObject obj)
         {
-            arr = obj["steps"] as JsonArray ?? obj["entries"] as JsonArray;
+            arr = FindPropertyIgnoreCase(obj, ArrayPropertyNames) as JsonArray;
         }
         else if (root is JsonArray directArr)
         {
@@ -56,7 +140,7 @@ public static class PlanChecklistHelper
 
         if (arr is null)
         {
-            return result;
+            return false;
         }
 
         foreach (var item in arr)
@@ -71,13 +155,13 @@ public static class PlanChecklistHelper
                 continue;
             }
 
-            var title = TryReadString(itemObj["title"]) ?? TryReadString(itemObj["content"]);
+            var title = TryReadString(FindPropertyIgnoreCase(itemObj, TitlePropertyNames));
             if (string.IsNullOrWhiteSpace(title))
             {
                 continue;
             }
 
-            var status = NormalizeStatus(TryReadString(itemObj["status"]));
+            var status = NormalizeStatus(TryReadString(FindPropertyIgnoreCase(itemObj, StatusPropertyNames)));
             result.Add(new PlanStepItem
             {
                 Title = title.Trim(),
@@ -85,7 +169,7 @@ public static class PlanChecklistHelper
             });
         }
 
-        return result;
+        return true;
     }
 
     public static bool TryParseAcpPlanUpdate(JsonElement paramsEl, out List<PlanStepItem> steps)
@@ -117,7 +201,8 @@ public static class PlanChecklistHelper
 
         if (!hasEntries)
         {
-            return true;
+            // Jangan kosongkan kartu plan hanya karena event metadata ACP tidak membawa array entries/steps
+            return false;
         }
 
         foreach (var entry in entriesEl.EnumerateArray())
@@ -152,6 +237,92 @@ public static class PlanChecklistHelper
         }
 
         return true;
+    }
+
+    private static bool HasPlanStepArrayShape(string? rawInput)
+    {
+        var root = ParseJsonNodeUnwrapped(rawInput);
+        if (root is not JsonObject obj)
+        {
+            return false;
+        }
+
+        // Hanya periksa nama array task/plan spesifik ("steps", "entries", "todos", "tasks") agar tidak salah deteksi
+        JsonArray? arr = null;
+        foreach (var prop in obj)
+        {
+            if (prop.Value is JsonArray candidate &&
+                (prop.Key.Equals("steps", StringComparison.OrdinalIgnoreCase) ||
+                 prop.Key.Equals("entries", StringComparison.OrdinalIgnoreCase) ||
+                 prop.Key.Equals("todos", StringComparison.OrdinalIgnoreCase) ||
+                 prop.Key.Equals("tasks", StringComparison.OrdinalIgnoreCase)))
+            {
+                arr = candidate;
+                break;
+            }
+        }
+
+        if (arr is null || arr.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (var item in arr)
+        {
+            if (item is not JsonObject itemObj)
+            {
+                continue;
+            }
+
+            var hasTitle = TryReadString(FindPropertyIgnoreCase(itemObj, ["title", "content", "task"])) is { Length: > 0 };
+            var hasStatus = TryReadString(FindPropertyIgnoreCase(itemObj, StatusPropertyNames)) is { Length: > 0 };
+            if (hasTitle && hasStatus)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static JsonNode? ParseJsonNodeUnwrapped(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        try
+        {
+            var node = JsonNode.Parse(raw);
+            // Tangani JSON string ganda (double-encoded) yang kadang dikirim MCP/ACP
+            if (node is JsonValue val && val.TryGetValue<string>(out var inner) && !string.IsNullOrWhiteSpace(inner))
+            {
+                return JsonNode.Parse(inner);
+            }
+
+            return node;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static JsonNode? FindPropertyIgnoreCase(JsonObject obj, ReadOnlySpan<string> names)
+    {
+        foreach (var name in names)
+        {
+            foreach (var prop in obj)
+            {
+                if (prop.Key.Equals(name, StringComparison.OrdinalIgnoreCase) && prop.Value is not null)
+                {
+                    return prop.Value;
+                }
+            }
+        }
+
+        return null;
     }
 
     private static string? TryReadString(JsonNode? node)

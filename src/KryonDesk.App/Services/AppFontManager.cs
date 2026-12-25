@@ -16,11 +16,14 @@ public static class AppFontManager
         new(StringComparer.OrdinalIgnoreCase);
 
     private static string _lastUiFamilyName = AppFontCatalog.DefaultFamilyName;
+    private static double _lastUiChatFontSize = AppFontCatalog.DefaultChatFontSize;
 
     public static string CurrentFamilyName { get; private set; } = AppFontCatalog.DefaultFamilyName;
     public static FontFamily CurrentFontFamily { get; private set; } = GetFontFamily(AppFontCatalog.DefaultFamilyName);
+    public static double CurrentChatFontSize { get; private set; } = AppFontCatalog.DefaultChatFontSize;
 
     public static event Action<FontFamily>? FontChanged;
+    public static event Action<double>? ChatFontSizeChanged;
 
     public static FontFamily GetFontFamily(string? familyName)
     {
@@ -65,5 +68,34 @@ public static class AppFontManager
         }
 
         return font;
+    }
+
+    public static double ApplyChatFontSize(double size)
+    {
+        var normalized = AppFontCatalog.NormalizeChatFontSize(size);
+        CurrentChatFontSize = normalized;
+
+        void ApplyOnUiThread()
+        {
+            var latest = CurrentChatFontSize;
+            var changed = Math.Abs(_lastUiChatFontSize - latest) > 0.001;
+            _lastUiChatFontSize = latest;
+
+            if (changed)
+            {
+                ChatFontSizeChanged?.Invoke(latest);
+            }
+        }
+
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            ApplyOnUiThread();
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(ApplyOnUiThread);
+        }
+
+        return normalized;
     }
 }

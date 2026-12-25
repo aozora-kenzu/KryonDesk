@@ -73,7 +73,7 @@ public sealed class CodeBlockEditorControl : UserControl
     private readonly SyntaxHighlightColorizer _colorizer;
     private string _currentText = string.Empty;
 
-    public CodeBlockEditorControl(FontFamily mono)
+    public CodeBlockEditorControl(FontFamily mono, double fontSize = 12.0)
     {
         var bg = CodeSyntaxHighlighter.GetCachedBrush("#0d0d10", Brushes.Black);
         var fg = CodeSyntaxHighlighter.GetCachedBrush("#e5e7eb", Brushes.LightGray);
@@ -88,7 +88,7 @@ public sealed class CodeBlockEditorControl : UserControl
             ShowLineNumbers = true,
             WordWrap = false,
             FontFamily = mono,
-            FontSize = 12,
+            FontSize = fontSize,
             Background = bg,
             Foreground = fg,
             LineNumbersForeground = lineNumFg,
@@ -128,6 +128,12 @@ public sealed class CodeBlockEditorControl : UserControl
     public void SetFontFamily(FontFamily mono)
     {
         _editor.FontFamily = mono;
+        _editor.TextArea.TextView.Redraw();
+    }
+
+    public void SetFontSize(double fontSize)
+    {
+        _editor.FontSize = fontSize;
         _editor.TextArea.TextView.Redraw();
     }
 

@@ -194,6 +194,7 @@ public sealed class CopilotAcpClient
         var reasoningBuilder = new StringBuilder();
         var stepMap = new Dictionary<string, AgentStepItem>(StringComparer.OrdinalIgnoreCase);
         var stepRawMap = new Dictionary<string, (string RawInput, string RawOutput)>(StringComparer.OrdinalIgnoreCase);
+        var planToolCallIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         await using var session = await StartSessionProcessAsync(
             binary.ExecutablePath,
@@ -258,6 +259,30 @@ public sealed class CopilotAcpClient
             var mergedInput = !string.IsNullOrWhiteSpace(rawInput) ? rawInput : prevRaw.RawInput;
             var mergedOutput = !string.IsNullOrWhiteSpace(rawOutput) ? rawOutput : prevRaw.RawOutput;
             stepRawMap[id] = (mergedInput, mergedOutput);
+
+            // Alihkan tool call plan/task steps (mis. "Updated task steps") langsung ke Plan Card Antigravity tanpa noise di timeline
+            var hasPlan = PlanChecklistHelper.TryExtractPlanFromToolCall(title, kind, mergedInput, mergedOutput, out var parsedPlan, out var isPlanTool);
+            if (planToolCallIds.Contains(id) || isPlanTool)
+            {
+                planToolCallIds.Add(id);
+                if (stepMap.Remove(id, out var staleStep))
+                {
+                    assistantMsg.Steps.Remove(staleStep);
+                }
+                if (hasPlan)
+                {
+                    var redactedPlan = parsedPlan
+                        .Select(p => new PlanStepItem
+                        {
+                            Title = _redactor.Redact(p.Title),
+                            Status = p.Status
+                        })
+                        .ToList();
+                    assistantMsg.PlanSteps = redactedPlan;
+                    ctx.OnPlanUpdated?.Invoke([.. redactedPlan]);
+                }
+                return;
+            }
 
             var stepKind = MapToolKind(kind, title);
             var targetPath = AgentActivityFormatter.ExtractPathFromInput(mergedInput);

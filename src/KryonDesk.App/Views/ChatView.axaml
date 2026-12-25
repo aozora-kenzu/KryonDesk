@@ -55,7 +55,7 @@
       </Grid>
 
       <!-- ACTIVE CONVERSATION (StackPanel agar tinggi pesan dinamis tidak melompat akibat re-anchoring virtualisasi) -->
-      <Grid Grid.Row="0" IsVisible="{Binding !ShowEmptyState}" ClipToBounds="True">
+      <Grid x:Name="ChatCanvasGrid" Grid.Row="0" IsVisible="{Binding !ShowEmptyState}" ClipToBounds="True">
         <ItemsControl x:Name="MessagesItemsControl" ItemsSource="{Binding Messages}">
           <ItemsControl.ItemsPanel>
             <ItemsPanelTemplate>
@@ -151,9 +151,9 @@
                       <controls:SafeSelectableTextBlock IsVisible="{Binding HasContent}"
                                                         Text="{Binding Content}"
                                                         TextWrapping="Wrap"
-                                                        FontSize="13"
+                                                        FontSize="{Binding $parent[UserControl].DataContext.ChatFontSize}"
                                                         Foreground="#f3f4f6"
-                                                        LineHeight="20" />
+                                                        LineHeight="{Binding $parent[UserControl].DataContext.ChatLineHeight}" />
                     </StackPanel>
                   </Border>
 
@@ -170,46 +170,7 @@
                       <TextBlock Text="{Binding StreamingStatusText}" FontSize="12" Foreground="#9a9aa6" VerticalAlignment="Center" />
                     </StackPanel>
 
-                    <!-- Live Plan / Task Checklist Card (Antigravity-style) -->
-                    <Border IsVisible="{Binding HasPlanSteps}"
-                            Background="#0a0a0d"
-                            BorderBrush="#24242a"
-                            BorderThickness="1"
-                            CornerRadius="10"
-                            Padding="14,10"
-                            Margin="0,0,0,2">
-                      <ItemsControl ItemsSource="{Binding PlanSteps}">
-                        <ItemsControl.ItemTemplate>
-                          <DataTemplate DataType="vm:PlanStepViewModel">
-                            <Grid ColumnDefinitions="20,*" ColumnSpacing="10" Margin="0,4">
-                              <Grid Grid.Column="0" Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <controls:SvgIcon IsVisible="{Binding IsDone}" IconName="check-circle" Width="14" Height="14" Foreground="#9a9aa6" />
-                                <controls:OrbitingDotsLoader IsVisible="{Binding IsInProgress}" Width="18" Height="14" VerticalAlignment="Center" />
-                                <Ellipse IsVisible="{Binding IsPending}" Width="13" Height="13" Stroke="#666672" StrokeThickness="1.25" Fill="Transparent" />
-                                <controls:SvgIcon IsVisible="{Binding IsFailed}" IconName="alert" Width="14" Height="14" Foreground="#f87171" />
-                                <controls:SvgIcon IsVisible="{Binding IsSkipped}" IconName="minus" Width="14" Height="14" Foreground="#666672" PreserveExplicitColor="True" />
-                              </Grid>
-                              <TextBlock Grid.Column="1"
-                                         Text="{Binding Title}"
-                                         FontSize="12.5"
-                                         FontWeight="{Binding TitleWeight}"
-                                         Foreground="{Binding TitleForegroundBrush}"
-                                         TextWrapping="Wrap"
-                                         VerticalAlignment="Center" />
-                            </Grid>
-                          </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                      </ItemsControl>
-                    </Border>
-
-                    <TextBlock IsVisible="{Binding ShowLivePlanFooter}"
-                               Text="{Binding LivePlanFooterText}"
-                               FontSize="12"
-                               Foreground="#9a9aa6"
-                               Margin="4,0,0,2"
-                               TextTrimming="CharacterEllipsis" />
-
-                    <!-- Chronological Segments (Worked/Activity blocks cleanly separated between comments) -->
+                    <!-- Chronological Segments (Worked/Activity blocks, Plan Checklist Card, dan narasi teks berurutan) -->
                     <ItemsControl ItemsSource="{Binding Segments}">
                       <ItemsControl.ItemTemplate>
                         <DataTemplate DataType="vm:AssistantSegmentViewModel">
@@ -330,6 +291,56 @@
                                   </ItemsControl>
                                 </Border>
                               </StackPanel>
+                            </StackPanel>
+
+                            <!-- PLAN SEGMENT: Collapsible Task Checklist Card (Auto-follow saat aktif, auto-collapse jadi ringkasan gaya Antigravity) -->
+                            <StackPanel IsVisible="{Binding IsPlan}" Spacing="6">
+                              <Button HorizontalAlignment="Left"
+                                      Padding="4,2"
+                                      CornerRadius="6"
+                                      Command="{Binding $parent[UserControl].DataContext.ToggleSegmentExpandCommand}"
+                                      CommandParameter="{Binding}">
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                  <Grid Width="14" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <controls:SvgIcon IsVisible="{Binding IsAllPlanStepsDone}" IconName="check-circle" Width="13" Height="13" Foreground="#9a9aa6" />
+                                    <controls:SvgIcon IsVisible="{Binding HasPlanFailed}" IconName="alert" Width="13" Height="13" Foreground="#f87171" />
+                                    <Ellipse IsVisible="{Binding ShowPlanHollowRing}" Width="12" Height="12" Stroke="#9a9aa6" StrokeThickness="1.3" Fill="Transparent" />
+                                  </Grid>
+                                  <TextBlock Text="{Binding PlanSummaryText}" FontSize="12" Foreground="#9a9aa6" VerticalAlignment="Center" />
+                                  <controls:SvgIcon IconName="{Binding ExpandChevronIcon}" Width="12" Height="12" Foreground="#666672" />
+                                </StackPanel>
+                              </Button>
+
+                              <Border IsVisible="{Binding IsExpanded}"
+                                      Background="#0a0a0d"
+                                      BorderBrush="#24242a"
+                                      BorderThickness="1"
+                                      CornerRadius="10"
+                                      Padding="14,10"
+                                      Margin="0,0,0,2">
+                                <ItemsControl ItemsSource="{Binding PlanSteps}">
+                                  <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="vm:PlanStepViewModel">
+                                      <Grid ColumnDefinitions="20,*" ColumnSpacing="10" Margin="0,4">
+                                        <Grid Grid.Column="0" Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                          <controls:SvgIcon IsVisible="{Binding IsDone}" IconName="check-circle" Width="14" Height="14" Foreground="#9a9aa6" />
+                                          <controls:SlidingBlocksLoader IsVisible="{Binding IsInProgress}" Width="14" Height="14" VerticalAlignment="Center" HorizontalAlignment="Center" />
+                                          <Ellipse IsVisible="{Binding IsPending}" Width="13" Height="13" Stroke="#666672" StrokeThickness="1.25" Fill="Transparent" />
+                                          <controls:SvgIcon IsVisible="{Binding IsFailed}" IconName="alert" Width="14" Height="14" Foreground="#f87171" />
+                                          <controls:SvgIcon IsVisible="{Binding IsSkipped}" IconName="minus" Width="14" Height="14" Foreground="#666672" PreserveExplicitColor="True" />
+                                        </Grid>
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{Binding Title}"
+                                                   FontSize="{Binding $parent[UserControl].DataContext.ChatPlanStepFontSize}"
+                                                   FontWeight="{Binding TitleWeight}"
+                                                   Foreground="{Binding TitleForegroundBrush}"
+                                                   TextWrapping="Wrap"
+                                                   VerticalAlignment="Center" />
+                                      </Grid>
+                                    </DataTemplate>
+                                  </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                              </Border>
                             </StackPanel>
 
                             <!-- TEXT SEGMENT: Rich Markdown narration/reply -->
@@ -502,6 +513,85 @@
           </Button.Transitions>
           <controls:SvgIcon IconName="arrow-down" Width="13" Height="13" Foreground="#9a9aa6" />
         </Button>
+
+        <!-- Left-Edge Chat Turn Navigation Dots Rail (gaya Antigravity) -->
+        <ScrollViewer x:Name="TurnNavRail"
+                      IsVisible="{Binding HasTurnNavDots}"
+                      HorizontalAlignment="Left"
+                      VerticalAlignment="Center"
+                      Margin="6,16,0,16"
+                      MaxHeight="440"
+                      VerticalScrollBarVisibility="Hidden"
+                      HorizontalScrollBarVisibility="Disabled">
+          <ItemsControl ItemsSource="{Binding TurnNavDots}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <StackPanel Spacing="1" />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate DataType="vm:ChatTurnNavDotViewModel">
+                <Button Background="Transparent"
+                        BorderThickness="0"
+                        Padding="6,4"
+                        MinWidth="18"
+                        MinHeight="14"
+                        Cursor="Hand"
+                        Focusable="False"
+                        Tag="{Binding}"
+                        PointerEntered="OnTurnDotPointerEntered"
+                        PointerExited="OnTurnDotPointerExited"
+                        Click="OnTurnDotClick">
+                  <Ellipse Width="{Binding DotSize}"
+                           Height="{Binding DotSize}"
+                           Fill="{Binding DotBrush}"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center" />
+                </Button>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+
+        <!-- Floating Hover Preview Card untuk Chat Turn Navigation Dots -->
+        <Border x:Name="TurnNavPreviewCard"
+                IsVisible="False"
+                IsHitTestVisible="False"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Top"
+                Width="284"
+                Background="#16161a"
+                BorderBrush="#2f2f38"
+                BorderThickness="1"
+                CornerRadius="10"
+                Padding="14,11"
+                BoxShadow="0 10 28 0 #AA000000">
+          <StackPanel>
+            <TextBlock x:Name="TurnPreviewTitle"
+                       FontSize="12.5"
+                       FontWeight="SemiBold"
+                       Foreground="#f3f4f6"
+                       TextTrimming="CharacterEllipsis"
+                       MaxLines="1" />
+            <TextBlock x:Name="TurnPreviewSnippet"
+                       FontSize="11.5"
+                       Foreground="#9a9aa6"
+                       TextWrapping="Wrap"
+                       TextTrimming="CharacterEllipsis"
+                       MaxLines="3"
+                       LineHeight="17"
+                       Margin="0,5,0,0" />
+            <DockPanel Margin="0,10,0,0">
+              <TextBlock x:Name="TurnPreviewTime"
+                         DockPanel.Dock="Right"
+                         FontSize="10.5"
+                         Foreground="#666672" />
+              <TextBlock x:Name="TurnPreviewCounter"
+                         FontSize="10.5"
+                         Foreground="#666672" />
+            </DockPanel>
+          </StackPanel>
+        </Border>
       </Grid>
 
       <!-- BOTTOM FLOATING ROUNDED COMPOSER (Identik dengan 10 screenshot Antigravity) -->
@@ -1270,6 +1360,7 @@
                 <!-- Circular Blue Send Button (atau Red Stop saat streaming, tanpa tombol putih) -->
                 <Button Classes="SendBtn"
                         IsVisible="{Binding !IsGenerating}"
+                        IsEnabled="{Binding CanSendMessage}"
                         Width="32" Height="32"
                         ToolTip.Tip="Send message (Enter)"
                         Command="{Binding SendMessageCommand}">

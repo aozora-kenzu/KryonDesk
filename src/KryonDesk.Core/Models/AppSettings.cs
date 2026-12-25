@@ -11,6 +11,20 @@ public sealed record AppFontDefinition(
 public static class AppFontCatalog
 {
     public const string DefaultFamilyName = "Ioskeley Mono";
+    public const double DefaultChatFontSize = 13.0;
+    public const double MinChatFontSize = 10.0;
+    public const double MaxChatFontSize = 22.0;
+
+    public static double NormalizeChatFontSize(double size)
+    {
+        if (double.IsNaN(size) || double.IsInfinity(size) || size <= 0.0)
+        {
+            return DefaultChatFontSize;
+        }
+
+        var clamped = Math.Clamp(size, MinChatFontSize, MaxChatFontSize);
+        return Math.Round(clamped * 2.0, MidpointRounding.AwayFromZero) / 2.0;
+    }
 
     public static IReadOnlyList<AppFontDefinition> BuiltInFonts { get; } =
     [
@@ -47,6 +61,7 @@ public sealed class AppSettings
 {
     public string DisplayName { get; set; } = "AKZ";
     public string FontFamily { get; set; } = AppFontCatalog.DefaultFamilyName;
+    public double ChatFontSize { get; set; } = AppFontCatalog.DefaultChatFontSize;
     public IconColorMode IconColorMode { get; set; } = IconColorMode.Default;
     public string? DefaultProviderId { get; set; }
     public string? DefaultModelId { get; set; }

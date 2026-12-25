@@ -114,6 +114,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     // Settings observable fields
     [ObservableProperty] private string _displayName = "AKZ";
     [ObservableProperty] private AppFontOptionViewModel? _selectedFontOption;
+    [ObservableProperty] private double _chatFontSize = AppFontCatalog.DefaultChatFontSize;
     [ObservableProperty] private IconColorModeOptionViewModel? _selectedIconColorModeOption;
     [ObservableProperty] private string _preferredIdeCommand = "zed";
     [ObservableProperty] private bool _forceSmoothAnimations = true;
@@ -129,11 +130,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] private int _maxAgentSteps = 15;
     [ObservableProperty] private string _systemPromptOverride = string.Empty;
     private bool _suppressFontPersist;
+    private bool _suppressChatFontSizePersist;
     private bool _suppressIconColorPersist;
     private bool _suppressNotificationPersist;
 
     public ObservableCollection<AppFontOptionViewModel> AvailableFonts { get; } = [];
     public FontFamily SelectedFontPreviewFamily => SelectedFontOption?.PreviewFontFamily ?? Services.AppFontManager.CurrentFontFamily;
+    public double ChatLineHeight => Math.Round(ChatFontSize * 1.54, 1);
+    public double ChatPlanStepFontSize => Math.Max(10.5, ChatFontSize - 0.5);
+    public string ChatFontSizeText => $"{ChatFontSize:0.#} px";
+    public bool IsCustomChatFontSize => Math.Abs(ChatFontSize - AppFontCatalog.DefaultChatFontSize) > 0.01;
 
     public ObservableCollection<IconColorModeOptionViewModel> AvailableIconColorModes { get; } = [];
 
@@ -300,6 +306,82 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         ? "Load 1 earlier message"
         : $"Load earlier messages ({EarlierMessagesCount} more)";
 
+    public ObservableCollection<ChatTurnNavDotViewModel> TurnNavDots { get; } = [];
+    public bool HasTurnNavDots => TurnNavDots.Count >= 2;
+
+    public void RefreshTurnNavDots(string? preferredActiveUserMessageId = null)
+    {
+        var activeId = preferredActiveUserMessageId
+                       ?? TurnNavDots.FirstOrDefault(d => d.IsActive)?.UserMessageId;
+        var summaries = ChatTurnNavigatorHelper.BuildTurns(_activeConversation.Messages);
+        TurnNavDots.Clear();
+        ChatTurnNavDotViewModel? matched = null;
+        foreach (var summary in summaries)
+        {
+            var dot = new ChatTurnNavDotViewModel(summary);
+            if (activeId is not null && string.Equals(dot.UserMessageId, activeId, StringComparison.Ordinal))
+            {
+                matched = dot;
+            }
+            TurnNavDots.Add(dot);
+        }
+
+        if (matched is not null)
+        {
+            matched.IsActive = true;
+        }
+        else if (TurnNavDots.Count > 0)
+        {
+            TurnNavDots[^1].IsActive = true;
+        }
+
+        OnPropertyChanged(nameof(HasTurnNavDots));
+    }
+
+    public void SetActiveTurnByMessageId(string? userMessageId)
+    {
+        if (string.IsNullOrWhiteSpace(userMessageId) || TurnNavDots.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var dot in TurnNavDots)
+        {
+            var shouldBeActive = string.Equals(dot.UserMessageId, userMessageId, StringComparison.Ordinal);
+            if (dot.IsActive != shouldBeActive)
+            {
+                dot.IsActive = shouldBeActive;
+            }
+        }
+    }
+
+    public bool EnsureMessageIndexLoaded(int targetMessageIndex)
+    {
+        if (targetMessageIndex < 0 || targetMessageIndex >= _activeConversation.Messages.Count)
+        {
+            return false;
+        }
+
+        if (targetMessageIndex < _loadedMessageStartIndex)
+        {
+            _earlierLoadVersion++;
+            var insertCount = _loadedMessageStartIndex - targetMessageIndex;
+            for (var i = 0; i < insertCount; i++)
+            {
+                var msgVm = new ChatMessageViewModel(_activeConversation.Messages[targetMessageIndex + i], _store.Paths.DataDirectory)
+                {
+                    IsTimelineExpanded = false
+                };
+                Messages.Insert(i, msgVm);
+            }
+            _loadedMessageStartIndex = targetMessageIndex;
+            IsLoadingEarlierMessages = false;
+            NotifyMessageWindowChanged();
+        }
+
+        return true;
+    }
+
     partial void OnIsLoadingEarlierMessagesChanged(bool value)
         => OnPropertyChanged(nameof(ShowEarlierMessagesHeader));
 
@@ -313,6 +395,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     public bool HasActiveProject => SelectedProject is not null;
     public bool HasPendingApproval => PendingApproval is not null;
     public bool HasAttachments => Attachments.Count > 0;
+    public bool CanSendMessage => !IsGenerating && (!string.IsNullOrWhiteSpace(PromptText) || Attachments.Count > 0);
     public bool HasModelSearchQuery => !string.IsNullOrWhiteSpace(ModelSearchQuery);
     public string ModelFilterSummary => $"{FilteredModels.Count} / {AvailableModels.Count}";
     public bool CanGoBack => _navBackStack.Count > 0;
@@ -450,6 +533,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             if (_disposed) return;
             OnPropertyChanged(nameof(HasAttachments));
+            OnPropertyChanged(nameof(CanSendMessage));
             ScheduleContextRingUpdate();
         };
 
@@ -662,8 +746,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     partial void OnPromptTextChanged(string value)
     {
+        OnPropertyChanged(nameof(CanSendMessage));
         UpdateAutocomplete(value);
         ScheduleContextRingUpdate();
+    }
+
+    partial void OnIsGeneratingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanSendMessage));
     }
 
     partial void OnModelSearchQueryChanged(string value)
@@ -774,6 +864,33 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             _settings.FontFamily = value.FamilyName;
             _store.SaveSettings(_settings);
         }
+    }
+
+    partial void OnChatFontSizeChanged(double value)
+    {
+        var normalized = AppFontCatalog.NormalizeChatFontSize(value);
+        if (Math.Abs(normalized - value) > 0.001)
+        {
+            ChatFontSize = normalized;
+            return;
+        }
+
+        OnPropertyChanged(nameof(ChatLineHeight));
+        OnPropertyChanged(nameof(ChatPlanStepFontSize));
+        OnPropertyChanged(nameof(ChatFontSizeText));
+        OnPropertyChanged(nameof(IsCustomChatFontSize));
+        Services.AppFontManager.ApplyChatFontSize(normalized);
+        if (!_suppressChatFontSizePersist)
+        {
+            _settings.ChatFontSize = normalized;
+            _store.SaveSettings(_settings);
+        }
+    }
+
+    [RelayCommand]
+    private void ResetChatFontSize()
+    {
+        ChatFontSize = AppFontCatalog.DefaultChatFontSize;
     }
 
     partial void OnSelectedIconColorModeOptionChanged(IconColorModeOptionViewModel? value)
@@ -893,6 +1010,18 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         finally
         {
             _suppressFontPersist = false;
+        }
+
+        var normalizedChatSize = AppFontCatalog.NormalizeChatFontSize(_settings.ChatFontSize);
+        _suppressChatFontSizePersist = true;
+        try
+        {
+            ChatFontSize = normalizedChatSize;
+            Services.AppFontManager.ApplyChatFontSize(normalizedChatSize);
+        }
+        finally
+        {
+            _suppressChatFontSizePersist = false;
         }
 
         var normalizedIconMode = IconColorModeCatalog.Normalize(_settings.IconColorMode);
@@ -1630,6 +1759,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
         Messages.Clear();
         NotifyMessageWindowChanged();
+        RefreshTurnNavDots();
     }
 
     private void PopulateWindowedMessages(ConversationRecord record)
@@ -1655,6 +1785,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
 
         NotifyMessageWindowChanged();
+        RefreshTurnNavDots();
     }
 
     public async Task<int> LoadEarlierMessagesAsync(Action<Action>? executeWithAnchor = null)
@@ -3158,6 +3289,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         targetConversation.Messages.Add(userMsg);
         Messages.Add(new ChatMessageViewModel(userMsg, _store.Paths.DataDirectory));
+        RefreshTurnNavDots(userMsg.Id);
         OnPropertyChanged(nameof(ShowEmptyState));
         OnPropertyChanged(nameof(BreadcrumbText));
         OnPropertyChanged(nameof(HasBreadcrumb));
@@ -3411,6 +3543,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             RebuildSidebarCollections();
             if (ReferenceEquals(_activeConversation, targetConversation))
             {
+                RefreshTurnNavDots();
                 UpdateContextRing();
                 TurnCompletedTrimRequested?.Invoke();
             }
@@ -4129,6 +4262,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _settings.DisplayName = string.IsNullOrWhiteSpace(DisplayName) ? "AKZ" : DisplayName.Trim();
         _settings.FontFamily = AppFontCatalog.NormalizeFamilyName(SelectedFontOption?.FamilyName);
         Services.AppFontManager.ApplyFont(_settings.FontFamily);
+        _settings.ChatFontSize = AppFontCatalog.NormalizeChatFontSize(ChatFontSize);
+        Services.AppFontManager.ApplyChatFontSize(_settings.ChatFontSize);
         _settings.IconColorMode = IconColorModeCatalog.Normalize(SelectedIconColorModeOption?.Mode ?? IconColorMode.Default);
         Services.AppIconThemeManager.ApplyMode(_settings.IconColorMode);
         _settings.PreferredIdeCommand = string.IsNullOrWhiteSpace(PreferredIdeCommand) ? "zed" : PreferredIdeCommand.Trim();

@@ -112,4 +112,100 @@ public sealed class PlanChecklistTests
         Assert.NotNull(legacy.PlanSteps);
         Assert.Empty(legacy.PlanSteps);
     }
+
+    [Fact]
+    public void PlanChecklistHelper_TryExtractPlanFromToolCall_HandlesAgyUpdatedTaskStepsPayload()
+    {
+        const string agyRawInput = """
+            {
+              "steps": [
+                { "status": "done", "title": "Initialize scaffold, assets, and config" },
+                { "status": "in_progress", "title": "Build UI" },
+                { "status": "pending", "title": "Run tests" }
+              ]
+            }
+            """;
+
+        var extracted = PlanChecklistHelper.TryExtractPlanFromToolCall(
+            "Updated task steps",
+            "other",
+            agyRawInput,
+            null,
+            out var steps,
+            out var isPlanTool);
+
+        Assert.True(isPlanTool);
+        Assert.True(extracted);
+        Assert.Equal(3, steps.Count);
+        Assert.Equal("Initialize scaffold, assets, and config", steps[0].Title);
+        Assert.Equal(PlanStepStatus.Done, steps[0].Status);
+        Assert.Equal(PlanStepStatus.InProgress, steps[1].Status);
+        Assert.Equal(PlanStepStatus.Pending, steps[2].Status);
+
+        // Uji JSON double-encoded dan alias key "todos"/"entries"
+        var doubleEncoded = JsonSerializer.Serialize("""{"todos":[{"content":"Verify build","state":"completed"}]}""");
+        Assert.True(PlanChecklistHelper.TryExtractPlanFromToolCall("todo_write", "execute", doubleEncoded, null, out var todos, out var isTodo));
+        Assert.True(isTodo);
+        Assert.Single(todos);
+        Assert.Equal("Verify build", todos[0].Title);
+        Assert.Equal(PlanStepStatus.Done, todos[0].Status);
+
+        // Tool non-plan tidak boleh disuppress
+        Assert.False(PlanChecklistHelper.TryExtractPlanFromToolCall("Read file", "read", """{"path":"README.md"}""", null, out var none, out var isOtherPlan));
+        Assert.False(isOtherPlan);
+        Assert.Empty(none);
+    }
+
+    [Fact]
+    public void AssistantSegment_PlanKind_RoundTripsInJson()
+    {
+        var seg = new AssistantSegment
+        {
+            Kind = AssistantSegmentKind.Plan,
+            PlanSteps = [new PlanStepItem { Title = "Ship v2.1.1", Status = PlanStepStatus.Done }]
+        };
+
+        var json = JsonSerializer.Serialize(seg, JsonFileStore.DefaultOptions);
+        var loaded = JsonSerializer.Deserialize<AssistantSegment>(json, JsonFileStore.DefaultOptions)!;
+        Assert.Equal(AssistantSegmentKind.Plan, loaded.Kind);
+        Assert.Single(loaded.PlanSteps);
+        Assert.Equal("Ship v2.1.1", loaded.PlanSteps[0].Title);
+    }
+
+    [Fact]
+    public void PlanChecklistHelper_IgnoresMissingEntriesAndAcceptsExplicitEmptyArray()
+    {
+        // ACP update "plan" tanpa array entries/steps tidak boleh menghapus checklist aktif (#2)
+        using var missingEntriesDoc = JsonDocument.Parse("""
+            {
+              "update": {
+                "sessionUpdate": "plan"
+              }
+            }
+            """);
+        Assert.False(PlanChecklistHelper.TryParseAcpPlanUpdate(missingEntriesDoc.RootElement, out _));
+
+        // ACP update "plan" dengan entries kosong eksplisit wajib diterima untuk mengosongkan checklist
+        using var explicitEmptyDoc = JsonDocument.Parse("""
+            {
+              "update": {
+                "sessionUpdate": "plan",
+                "entries": []
+              }
+            }
+            """);
+        Assert.True(PlanChecklistHelper.TryParseAcpPlanUpdate(explicitEmptyDoc.RootElement, out var emptySteps));
+        Assert.Empty(emptySteps);
+
+        // Tool call plan eksplisit kosong {"steps":[]} diterima (#1), sedangkan partial tanpa rawInput diabaikan
+        Assert.True(PlanChecklistHelper.TryExtractPlanFromToolCall(
+            "Updated task steps", "other", """{"steps":[]}""", null, out var cleared, out var isClearedPlan));
+        Assert.True(isClearedPlan);
+        Assert.Empty(cleared);
+
+        Assert.False(PlanChecklistHelper.TryExtractPlanFromToolCall(
+            "Updated task steps", "other", null, null, out var partial, out var isPartialPlan));
+        Assert.True(isPartialPlan);
+        Assert.Empty(partial);
+    }
 }

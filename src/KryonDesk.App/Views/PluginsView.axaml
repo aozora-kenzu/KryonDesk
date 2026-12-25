@@ -42,7 +42,7 @@
 
           <StackPanel Spacing="4">
             <StackPanel Orientation="Horizontal" Spacing="10">
-              <controls:SvgIcon IconName="plug" Width="20" Height="20" Foreground="#a78bfa" />
+              <controls:SvgIcon IconName="grid" Width="20" Height="20" Foreground="#a78bfa" />
               <TextBlock Text="Plugins &amp; Connectors" FontSize="20" FontWeight="SemiBold" Foreground="#f3f4f6" />
             </StackPanel>
             <TextBlock Text="Universal Connectors work across all providers (Antigravity CLI, GitHub Copilot CLI, OpenAI, Anthropic, Gemini, OpenRouter, Custom) with independent per-action permissions."

@@ -283,8 +283,10 @@ public sealed class AgentOrchestrator
 
             foreach (var tc in toolCalls)
             {
-                // update_plan hanya memperbarui kartu checklist live di UI tanpa menambah noise pada timeline file
-                if (tc.Name.Equals("update_plan", StringComparison.OrdinalIgnoreCase))
+                // update_plan / update_steps / todo_write hanya memperbarui kartu checklist live di UI tanpa menambah noise pada timeline file
+                if (tc.Name.Equals("update_plan", StringComparison.OrdinalIgnoreCase) ||
+                    tc.Name.Equals("update_steps", StringComparison.OrdinalIgnoreCase) ||
+                    tc.Name.Equals("todo_write", StringComparison.OrdinalIgnoreCase))
                 {
                     var planSteps = PlanChecklistHelper.ParseFromToolArguments(tc.ArgumentsJson);
                     assistantMsg.PlanSteps = planSteps;

@@ -135,10 +135,11 @@ public sealed class FileDiffRecord
 public enum AssistantSegmentKind
 {
     Text,
-    Activity
+    Activity,
+    Plan
 }
 
-// Segmen kronologis dalam satu balasan AI (narasi teks atau blok langkah kerja/tool) agar komentar dan "Worked for ..." tampil berurutan rapi
+// Segmen kronologis dalam satu balasan AI (narasi teks, blok langkah kerja/tool, atau kartu checklist plan) agar tampil berurutan rapi
 public sealed class AssistantSegment
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
@@ -146,6 +147,7 @@ public sealed class AssistantSegment
     public string Text { get; set; } = string.Empty;
     public string Reasoning { get; set; } = string.Empty;
     public List<AgentStepItem> Steps { get; set; } = [];
+    public List<PlanStepItem> PlanSteps { get; set; } = [];
     public double DurationSeconds { get; set; }
 }
 

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
@@ -45,6 +46,7 @@ public sealed partial class ChatView : UserControl
     private DispatcherTimer? _orchestratorCloseTimer;
     private DispatcherTimer? _effortCloseTimer;
     private DispatcherTimer? _usageCloseTimer;
+    private ChatTurnNavDotViewModel? _hoveredTurnDot;
 
     public ChatView()
     {
@@ -75,6 +77,7 @@ public sealed partial class ChatView : UserControl
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        HideTurnNavPreview();
         StopPopupAndScrollTimers();
         DetachChatScrollViewer();
         if (_subscribedVm is not null)
@@ -225,6 +228,7 @@ public sealed partial class ChatView : UserControl
 
     private void OnChatDataContextChanged(object? sender, EventArgs e)
     {
+        HideTurnNavPreview();
         AttachVmSubscription();
     }
 
@@ -495,6 +499,7 @@ public sealed partial class ChatView : UserControl
         }
 
         SetProgrammaticScrollOffset(sv, targetY);
+        SyncActiveTurnDotFromViewport();
     }
 
     private bool HasHigherWindowOverlayOpen()
@@ -1033,6 +1038,7 @@ public sealed partial class ChatView : UserControl
             _isScrollNavActive = false;
             ApplyScrollButtonState(ScrollUpButton, false, -6);
             ApplyScrollButtonState(ScrollDownButton, false, 6);
+            SyncActiveTurnDotFromViewport();
             return;
         }
 
@@ -1081,6 +1087,7 @@ public sealed partial class ChatView : UserControl
             {
                 UpdateScrollButtonsVisibility();
             }
+            SyncActiveTurnDotFromViewport();
             return;
         }
 
@@ -1088,6 +1095,8 @@ public sealed partial class ChatView : UserControl
         {
             StopSmoothScrollChase();
         }
+
+        SyncActiveTurnDotFromViewport();
 
         // Hanya tampilkan tombol saat user benar-benar melakukan scroll manual
         _isScrollNavActive = true;
@@ -1105,6 +1114,183 @@ public sealed partial class ChatView : UserControl
                 isManualScroll))
         {
             _ = TriggerLoadEarlierMessagesAsync();
+        }
+    }
+
+    private void HideTurnNavPreview()
+    {
+        if (_hoveredTurnDot is not null)
+        {
+            _hoveredTurnDot.IsHovered = false;
+            _hoveredTurnDot = null;
+        }
+        if (TurnNavPreviewCard is not null)
+        {
+            TurnNavPreviewCard.IsVisible = false;
+        }
+    }
+
+    private void OnTurnDotPointerEntered(object? sender, PointerEventArgs e)
+    {
+        if (sender is not Control btn || btn.Tag is not ChatTurnNavDotViewModel dot)
+        {
+            return;
+        }
+
+        if (_hoveredTurnDot is not null && !ReferenceEquals(_hoveredTurnDot, dot))
+        {
+            _hoveredTurnDot.IsHovered = false;
+        }
+        dot.IsHovered = true;
+        _hoveredTurnDot = dot;
+
+        TurnPreviewTitle.Text = dot.PromptTitle;
+        TurnPreviewSnippet.Text = dot.AssistantSnippet;
+        TurnPreviewSnippet.IsVisible = dot.HasAssistantSnippet;
+        TurnPreviewCounter.Text = dot.CounterText;
+        TurnPreviewTime.Text = dot.TimeText;
+
+        var dotCenterY = btn.TranslatePoint(new Point(0, btn.Bounds.Height / 2.0), ChatCanvasGrid)?.Y
+                           ?? (ChatCanvasGrid.Bounds.Height / 2.0);
+        const double estimatedCardHeight = 116.0;
+        var cardHeight = TurnNavPreviewCard.Bounds.Height > 20 ? TurnNavPreviewCard.Bounds.Height : estimatedCardHeight;
+        var maxTop = Math.Max(12.0, ChatCanvasGrid.Bounds.Height - cardHeight - 12.0);
+        var top = Math.Clamp(dotCenterY - cardHeight / 2.0, 12.0, maxTop);
+        TurnNavPreviewCard.Margin = new Thickness(32, top, 0, 0);
+        TurnNavPreviewCard.IsVisible = true;
+    }
+
+    private void OnTurnDotPointerExited(object? sender, PointerEventArgs e)
+    {
+        if (sender is Control btn && btn.Tag is ChatTurnNavDotViewModel dot)
+        {
+            dot.IsHovered = false;
+            if (ReferenceEquals(_hoveredTurnDot, dot))
+            {
+                _hoveredTurnDot = null;
+                TurnNavPreviewCard.IsVisible = false;
+            }
+        }
+    }
+
+    private void OnTurnDotClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Control btn || btn.Tag is not ChatTurnNavDotViewModel dot || Vm is not { } vm)
+        {
+            return;
+        }
+
+        HideTurnNavPreview();
+        StopSmoothScrollChase();
+        _isAutoScrollPinned = false;
+        _lastUserScrollInputTickMs = Environment.TickCount64;
+
+        vm.EnsureMessageIndexLoaded(dot.UserMessageIndex);
+        vm.SetActiveTurnByMessageId(dot.UserMessageId);
+        ScrollToMessageById(dot.UserMessageId);
+    }
+
+    private void ScrollToMessageById(string messageId)
+    {
+        if (_chatScrollViewer is not { } sv || Vm is not { } vm)
+        {
+            return;
+        }
+
+        void TryScrollOnce()
+        {
+            var idx = -1;
+            for (var i = 0; i < vm.Messages.Count; i++)
+            {
+                if (string.Equals(vm.Messages[i].Model.Id, messageId, StringComparison.Ordinal))
+                {
+                    idx = i;
+                    break;
+                }
+            }
+            if (idx < 0) return;
+
+            MessagesItemsControl.UpdateLayout();
+            var container = GetMessageContainer(idx);
+            if (container is null || sv.Content is not Visual contentVisual) return;
+
+            var pt = container.TranslatePoint(new Point(0, 0), contentVisual);
+            if (pt is not { } pos) return;
+
+            var maxOffset = Math.Max(0.0, sv.Extent.Height - sv.Viewport.Height);
+            var targetY = Math.Clamp(pos.Y - 12.0, 0.0, maxOffset);
+            SetProgrammaticScrollOffset(sv, targetY);
+            UpdateScrollButtonsVisibility();
+        }
+
+        TryScrollOnce();
+        // Jadwalkan pass kedua setelah layout selesai agar tinggi pesan lama yang baru disisipkan akurat
+        Dispatcher.UIThread.Post(TryScrollOnce, DispatcherPriority.Render);
+    }
+
+    private Control? GetMessageContainer(int index)
+    {
+        if (MessagesItemsControl.ContainerFromIndex(index) is Control direct)
+        {
+            return direct;
+        }
+
+        var presenter = MessagesItemsControl.GetVisualDescendants().OfType<ItemsPresenter>().FirstOrDefault();
+        if (presenter?.Panel is { } panel && index >= 0 && index < panel.Children.Count)
+        {
+            return panel.Children[index];
+        }
+
+        return null;
+    }
+
+    private void SyncActiveTurnDotFromViewport()
+    {
+        if (_chatScrollViewer is not { } sv || Vm is not { HasTurnNavDots: true } vm)
+        {
+            return;
+        }
+
+        var maxOffset = Math.Max(0.0, sv.Extent.Height - sv.Viewport.Height);
+        if (maxOffset <= 48.0 || maxOffset - sv.Offset.Y <= 24.0)
+        {
+            vm.SetActiveTurnByMessageId(vm.TurnNavDots[^1].UserMessageId);
+            return;
+        }
+
+        if (sv.Content is not Visual contentVisual)
+        {
+            return;
+        }
+
+        var probeY = sv.Offset.Y + Math.Min(120.0, sv.Viewport.Height * 0.25);
+        string? activeUserId = null;
+        for (var i = 0; i < vm.Messages.Count; i++)
+        {
+            var msg = vm.Messages[i];
+            if (!msg.IsUser) continue;
+
+            var container = GetMessageContainer(i);
+            var pos = container?.TranslatePoint(new Point(0, 0), contentVisual);
+            if (pos is not { } pt) continue;
+
+            if (pt.Y <= probeY)
+            {
+                activeUserId = msg.Model.Id;
+            }
+            else
+            {
+                if (activeUserId is null)
+                {
+                    activeUserId = msg.Model.Id;
+                }
+                break;
+            }
+        }
+
+        if (activeUserId is not null)
+        {
+            vm.SetActiveTurnByMessageId(activeUserId);
         }
     }
 

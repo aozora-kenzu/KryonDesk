@@ -214,6 +214,7 @@ public sealed partial class AssistantSegmentViewModel : ObservableObject
 
     public bool IsText => Model.Kind == AssistantSegmentKind.Text;
     public bool IsActivity => Model.Kind == AssistantSegmentKind.Activity;
+    public bool IsPlan => Model.Kind == AssistantSegmentKind.Plan;
 
     [ObservableProperty] private string _text = string.Empty;
     [ObservableProperty] private string _reasoning = string.Empty;
@@ -225,9 +226,17 @@ public sealed partial class AssistantSegmentViewModel : ObservableObject
     [ObservableProperty] private string _liveActionText = "Working...";
 
     public System.Collections.ObjectModel.ObservableCollection<AgentStepViewModel> Steps { get; } = [];
+    public System.Collections.ObjectModel.ObservableCollection<PlanStepViewModel> PlanSteps { get; } = [];
     internal Stopwatch? ActivityStopwatch { get; set; }
 
     public bool HasSteps => Steps.Count > 0;
+    public int PlanDoneCount => PlanSteps.Count(p => p.Status == PlanStepStatus.Done);
+    public int PlanTotalCount => PlanSteps.Count;
+    public bool IsAllPlanStepsDone => PlanTotalCount > 0 && PlanDoneCount == PlanTotalCount;
+    public bool HasPlanInProgress => PlanSteps.Any(p => p.Status == PlanStepStatus.InProgress);
+    public bool HasPlanFailed => PlanSteps.Any(p => p.Status == PlanStepStatus.Failed);
+    public bool ShowPlanHollowRing => !IsAllPlanStepsDone && !HasPlanFailed;
+    public string PlanSummaryText => $"{PlanDoneCount}/{PlanTotalCount} {(PlanTotalCount == 1 ? "step" : "steps")}";
     public bool HasReasoning => !string.IsNullOrWhiteSpace(Reasoning);
     public string ExpandChevronIcon => IsExpanded ? "chevron-down" : "chevron-right";
     public string ReasoningChevronIcon => IsReasoningExpanded ? "chevron-down" : "chevron-right";
@@ -277,6 +286,34 @@ public sealed partial class AssistantSegmentViewModel : ObservableObject
         {
             Steps.Add(new AgentStepViewModel(s));
         }
+        foreach (var p in model.PlanSteps)
+        {
+            PlanSteps.Add(new PlanStepViewModel(p));
+        }
+    }
+
+    public void UpdatePlanSteps(IReadOnlyList<PlanStepItem> steps)
+    {
+        var list = steps.Select(p => new PlanStepItem
+        {
+            Title = p.Title,
+            Status = p.Status
+        }).ToList();
+
+        Model.PlanSteps = list;
+        PlanSteps.Clear();
+        foreach (var item in list)
+        {
+            PlanSteps.Add(new PlanStepViewModel(item));
+        }
+
+        OnPropertyChanged(nameof(PlanDoneCount));
+        OnPropertyChanged(nameof(PlanTotalCount));
+        OnPropertyChanged(nameof(IsAllPlanStepsDone));
+        OnPropertyChanged(nameof(HasPlanInProgress));
+        OnPropertyChanged(nameof(HasPlanFailed));
+        OnPropertyChanged(nameof(ShowPlanHollowRing));
+        OnPropertyChanged(nameof(PlanSummaryText));
     }
 
     public void NotifyStepsChanged()
@@ -291,6 +328,11 @@ public sealed partial class AssistantSegmentViewModel : ObservableObject
         Model.Reasoning = Reasoning;
         Model.DurationSeconds = DurationSeconds;
         Model.Steps = Steps.Select(s => s.Model).ToList();
+        Model.PlanSteps = PlanSteps.Select(p => new PlanStepItem
+        {
+            Title = p.Model.Title,
+            Status = p.Model.Status
+        }).ToList();
     }
 }
 
@@ -505,6 +547,8 @@ public sealed partial class ChatMessageViewModel : ObservableObject, IDisposable
     {
         OnPropertyChanged(nameof(ShowWorkedHeader));
         OnPropertyChanged(nameof(WorkedHeaderText));
+        OnPropertyChanged(nameof(ShowLivePlanFooter));
+        OnPropertyChanged(nameof(LivePlanFooterText));
         OnPropertyChanged(nameof(ShowThinkingPlaceholder));
         OnPropertyChanged(nameof(IsStreamingAndHasContent));
         OnPropertyChanged(nameof(StreamingStatusText));
@@ -644,6 +688,18 @@ public sealed partial class ChatMessageViewModel : ObservableObject, IDisposable
                     }));
                 }
             }
+
+            // Kompatibilitas mundur: pastikan kartu checklist plan tetap tampil meski riwayat lama belum menyimpan segmen Plan
+            if (model.PlanSteps.Count > 0 && !Segments.Any(s => s.IsPlan))
+            {
+                var planSeg = new AssistantSegmentViewModel(new AssistantSegment
+                {
+                    Kind = AssistantSegmentKind.Plan,
+                    PlanSteps = [.. model.PlanSteps]
+                });
+                var insertIdx = Segments.Count > 0 && Segments[0].IsActivity ? 1 : 0;
+                Segments.Insert(insertIdx, planSeg);
+            }
         }
     }
 
@@ -654,6 +710,11 @@ public sealed partial class ChatMessageViewModel : ObservableObject, IDisposable
         if (Segments.Count == 0 || !Segments[^1].IsText)
         {
             FinalizeActiveActivitySegment();
+            // Lipat otomatis kartu plan jika seluruh langkah sudah selesai sebelum jawaban akhir dimulai
+            if (Segments.FirstOrDefault(s => s.IsPlan) is { IsAllPlanStepsDone: true } donePlanSeg)
+            {
+                donePlanSeg.IsExpanded = false;
+            }
             Segments.Add(new AssistantSegmentViewModel(new AssistantSegment
             {
                 Kind = AssistantSegmentKind.Text
@@ -808,10 +869,78 @@ public sealed partial class ChatMessageViewModel : ObservableObject, IDisposable
             PlanSteps.Add(new PlanStepViewModel(item));
         }
 
+        // Hapus kartu plan bila pembaruan eksplisit mengosongkan daftar langkah agar tidak menampilkan kartu kosong 0/0
+        if (list.Count == 0)
+        {
+            for (var i = Segments.Count - 1; i >= 0; i--)
+            {
+                if (Segments[i].IsPlan)
+                {
+                    Segments.RemoveAt(i);
+                }
+            }
+            OnPropertyChanged(nameof(HasPlanSteps));
+            OnPropertyChanged(nameof(ShowLivePlanFooter));
+            OnPropertyChanged(nameof(LivePlanFooterText));
+            OnPropertyChanged(nameof(ShowThinkingPlaceholder));
+            return;
+        }
+
+        // Tempatkan kartu plan secara kronologis dan otomatis geser mengikuti aktivitas terbaru (Opsi B)
+        var planSeg = Segments.FirstOrDefault(s => s.IsPlan);
+        if (planSeg is null)
+        {
+            FinalizeActiveActivitySegment();
+            planSeg = new AssistantSegmentViewModel(new AssistantSegment
+            {
+                Kind = AssistantSegmentKind.Plan
+            })
+            {
+                IsExpanded = IsStreaming
+            };
+            Segments.Add(planSeg);
+        }
+        planSeg.UpdatePlanSteps(list);
+
+        if (IsStreaming)
+        {
+            MovePlanSegmentToActivePosition();
+            planSeg.IsExpanded = !planSeg.IsAllPlanStepsDone;
+        }
+        else
+        {
+            planSeg.IsExpanded = false;
+        }
+
         OnPropertyChanged(nameof(HasPlanSteps));
         OnPropertyChanged(nameof(ShowLivePlanFooter));
         OnPropertyChanged(nameof(LivePlanFooterText));
         OnPropertyChanged(nameof(ShowThinkingPlaceholder));
+    }
+
+    private void MovePlanSegmentToActivePosition()
+    {
+        var planIdx = -1;
+        for (var i = 0; i < Segments.Count; i++)
+        {
+            if (Segments[i].IsPlan)
+            {
+                planIdx = i;
+                break;
+            }
+        }
+        if (planIdx < 0)
+        {
+            return;
+        }
+
+        // Posisikan tepat di atas aktivitas aktif (bila ada), atau di paling bawah setelah komentar sebelumnya
+        var lastIsWorkingActivity = Segments.Count > 0 && Segments[^1].IsActivity && Segments[^1].IsWorking;
+        var targetIdx = lastIsWorkingActivity ? Segments.Count - 2 : Segments.Count - 1;
+        if (targetIdx >= 0 && targetIdx < Segments.Count && planIdx != targetIdx)
+        {
+            Segments.Move(planIdx, targetIdx);
+        }
     }
 
     public void TickStreamingDuration(double totalElapsedSeconds)
@@ -967,7 +1096,19 @@ public sealed partial class ChatMessageViewModel : ObservableObject, IDisposable
             DurationSeconds = targetModel.DurationSeconds;
         }
 
-        // Sinkronkan PlanSteps ke model persisten dan ubah langkah InProgress saat turn gagal/dibatalkan
+        // Sinkronkan PlanSteps ke model persisten dalam satu jalur tunggal dan ubah langkah InProgress saat turn gagal/dibatalkan
+        if (PlanSteps.Count == 0 && targetModel.PlanSteps.Count > 0)
+        {
+            foreach (var item in targetModel.PlanSteps)
+            {
+                PlanSteps.Add(new PlanStepViewModel(new PlanStepItem
+                {
+                    Title = item.Title,
+                    Status = item.Status
+                }));
+            }
+        }
+
         if (PlanSteps.Count > 0)
         {
             if (incompleteStepStatus is { } terminalPlanStepStatus)
@@ -989,10 +1130,20 @@ public sealed partial class ChatMessageViewModel : ObservableObject, IDisposable
                 Title = p.Model.Title,
                 Status = p.Model.Status
             }).ToList();
-        }
-        else if (targetModel.PlanSteps.Count > 0)
-        {
-            UpdatePlanSteps(targetModel.PlanSteps);
+
+            var planSeg = Segments.FirstOrDefault(s => s.IsPlan);
+            if (planSeg is null)
+            {
+                planSeg = new AssistantSegmentViewModel(new AssistantSegment
+                {
+                    Kind = AssistantSegmentKind.Plan
+                });
+                var insertIdx = Segments.Count > 0 && Segments[0].IsActivity ? 1 : 0;
+                Segments.Insert(insertIdx, planSeg);
+            }
+            planSeg.UpdatePlanSteps(targetModel.PlanSteps);
+            planSeg.IsExpanded = false;
+            targetModel.Segments = Segments.Select(s => s.Model).ToList();
         }
 
         IsStreaming = false;
@@ -1031,6 +1182,10 @@ public sealed partial class ChatMessageViewModel : ObservableObject, IDisposable
             ActivityStopwatch = Stopwatch.StartNew()
         };
         Segments.Add(seg);
+        if (IsStreaming)
+        {
+            MovePlanSegmentToActivePosition();
+        }
         return seg;
     }
 
@@ -1746,4 +1901,46 @@ public sealed class IconColorModeOptionViewModel(IconColorModeDefinition definit
     public string DisplayName => Definition.DisplayName;
     public string Subtitle => Definition.Subtitle;
     public override string ToString() => DisplayName;
+}
+
+// Item titik navigasi turn di sisi kiri ChatView (gaya Antigravity)
+public sealed partial class ChatTurnNavDotViewModel : ObservableObject
+{
+    private static readonly IBrush ActiveBrush = SolidColorBrush.Parse("#f3f4f6");
+    private static readonly IBrush HoverBrush = SolidColorBrush.Parse("#d4d4d8");
+    private static readonly IBrush InactiveBrush = SolidColorBrush.Parse("#4a4a55");
+
+    public ChatTurnSummary Summary { get; }
+    public int TurnNumber => Summary.TurnNumber;
+    public int TotalTurns => Summary.TotalTurns;
+    public string UserMessageId => Summary.UserMessageId;
+    public int UserMessageIndex => Summary.UserMessageIndex;
+    public string PromptTitle => Summary.PromptTitle;
+    public string AssistantSnippet => Summary.AssistantSnippet;
+    public bool HasAssistantSnippet => !string.IsNullOrWhiteSpace(Summary.AssistantSnippet);
+    public string CounterText => $"{TurnNumber} of {TotalTurns}";
+    public string TimeText => Summary.Timestamp.ToLocalTime().ToString("h:mm tt", System.Globalization.CultureInfo.InvariantCulture);
+
+    [ObservableProperty] private bool _isActive;
+    [ObservableProperty] private bool _isHovered;
+
+    public IBrush DotBrush => IsActive ? ActiveBrush : (IsHovered ? HoverBrush : InactiveBrush);
+    public double DotSize => IsActive || IsHovered ? 6.5 : 5.0;
+
+    partial void OnIsActiveChanged(bool value)
+    {
+        OnPropertyChanged(nameof(DotBrush));
+        OnPropertyChanged(nameof(DotSize));
+    }
+
+    partial void OnIsHoveredChanged(bool value)
+    {
+        OnPropertyChanged(nameof(DotBrush));
+        OnPropertyChanged(nameof(DotSize));
+    }
+
+    public ChatTurnNavDotViewModel(ChatTurnSummary summary)
+    {
+        Summary = summary;
+    }
 }

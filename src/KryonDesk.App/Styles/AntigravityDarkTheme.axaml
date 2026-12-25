@@ -240,6 +240,11 @@
     <Setter Property="Background" Value="#1d4ed8" />
     <Setter Property="BorderBrush" Value="#3b82f6" />
   </Style>
+  <Style Selector="Button.SendBtn:disabled /template/ ContentPresenter">
+    <Setter Property="Background" Value="#1e1e26" />
+    <Setter Property="BorderBrush" Value="#2a2a34" />
+    <Setter Property="Opacity" Value="0.55" />
+  </Style>
 
   <!-- Tombol Stop bundar merah agar rule hover global tidak menimpa warnanya -->
   <Style Selector="Button.StopBtn">

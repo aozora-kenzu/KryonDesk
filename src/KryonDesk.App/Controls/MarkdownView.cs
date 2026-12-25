@@ -15,6 +15,7 @@ using Avalonia.Threading;
 using KryonDesk.App.Services;
 using KryonDesk.App.ViewModels;
 using KryonDesk.Core.Markdown;
+using KryonDesk.Core.Models;
 
 namespace KryonDesk.App.Controls;
 
@@ -146,11 +147,12 @@ public sealed class MarkdownView : UserControl
                 {
                     foreach (var r in layout.HitTestTextRange(start, length))
                     {
-                        if (r.Width <= 0 || r.Height <= 0) continue;
+                        // Lewati kotak sempit akibat whitespace ekor agar tidak muncul potongan pill "|" di ujung baris
+                        if (r.Width < 3.0 || r.Height <= 0) continue;
                         var pillRect = new Rect(
-                            r.X + padX - 1.5,
+                            r.X + padX - 3.5,
                             r.Y + padY + 1.0,
-                            r.Width + 3.0,
+                            r.Width + 7.0,
                             Math.Max(4.0, r.Height - 2.0));
                         context.DrawRectangle(CodePillBgBrush, CodePillBorderPen, pillRect, 4.5, 4.5);
                     }
@@ -212,6 +214,7 @@ public sealed class MarkdownView : UserControl
     private bool _rebuildPending;
     private CancellationTokenSource? _detachCts;
     private FontFamily? _appliedFontFamily;
+    private double _appliedChatFontSize = AppFontCatalog.DefaultChatFontSize;
     private bool _fontSubscribed;
 
     static MarkdownView()
@@ -237,6 +240,7 @@ public sealed class MarkdownView : UserControl
         if (!_fontSubscribed)
         {
             AppFontManager.FontChanged += OnAppFontChanged;
+            AppFontManager.ChatFontSizeChanged += OnAppChatFontSizeChanged;
             _fontSubscribed = true;
         }
 
@@ -253,6 +257,13 @@ public sealed class MarkdownView : UserControl
             ApplyFontFamilyRecursive(_renderedBlocks, activeFont);
         }
 
+        var activeSize = AppFontManager.CurrentChatFontSize;
+        if (_renderedBlocks.Count > 0 && Math.Abs(_appliedChatFontSize - activeSize) > 0.01)
+        {
+            _appliedChatFontSize = activeSize;
+            ApplyChatFontSizeRecursive(_renderedBlocks, activeSize);
+        }
+
         // Pulihkan syntax highlight untuk blok kode yang sempat dibatalkan saat kontrol di-detach
         var detachCt = GetDetachToken();
         RecoverCodeBlockHighlights(_renderedBlocks, detachCt, isRoot: true);
@@ -263,6 +274,7 @@ public sealed class MarkdownView : UserControl
         if (_fontSubscribed)
         {
             AppFontManager.FontChanged -= OnAppFontChanged;
+            AppFontManager.ChatFontSizeChanged -= OnAppChatFontSizeChanged;
             _fontSubscribed = false;
         }
         _throttleTimer?.Stop();
@@ -283,6 +295,118 @@ public sealed class MarkdownView : UserControl
             _appliedFontFamily = nextFont;
             ApplyFontFamilyRecursive(_renderedBlocks, nextFont);
         });
+    }
+
+    private void OnAppChatFontSizeChanged(double nextSize)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (VisualRoot is null || _renderedBlocks.Count == 0)
+            {
+                return;
+            }
+            _appliedChatFontSize = nextSize;
+            ApplyChatFontSizeRecursive(_renderedBlocks, nextSize);
+        });
+    }
+
+    private static void ApplyChatFontSizeRecursive(List<RenderedBlockNode> nodes, double baseSize)
+    {
+        foreach (var entry in nodes)
+        {
+            if (entry.InlineTextBlock is not null)
+            {
+                var resolved = ResolveBlockFontSize(entry.Block, baseSize);
+                ApplyFontSizeToInlineTextBlock(entry.InlineTextBlock, resolved, entry.LastInlines);
+            }
+
+            if (entry.CodeEditor is not null)
+            {
+                entry.CodeEditor.SetFontSize(Math.Max(10.0, baseSize - 1.0));
+            }
+
+            if (entry.TableState is not null)
+            {
+                var cellSize = Math.Max(10.5, baseSize - 0.5);
+                for (var r = 0; r < entry.TableState.CellBlocks.Count; r++)
+                {
+                    var row = entry.TableState.CellBlocks[r];
+                    for (var c = 0; c < row.Count; c++)
+                    {
+                        IReadOnlyList<MdInline>? cellInlines =
+                            r < entry.TableState.CellInlines.Count && c < entry.TableState.CellInlines[r].Count
+                                ? entry.TableState.CellInlines[r][c]
+                                : null;
+                        ApplyFontSizeToInlineTextBlock(row[c], cellSize, cellInlines);
+                    }
+                }
+            }
+
+            if (entry.ChildNodes is not null)
+            {
+                ApplyChatFontSizeRecursive(entry.ChildNodes, baseSize);
+            }
+
+            if (entry.ListItems is not null)
+            {
+                foreach (var li in entry.ListItems)
+                {
+                    var markerText = li.MarkerTextBlock.Text;
+                    var isOrdered = !string.IsNullOrEmpty(markerText) && char.IsDigit(markerText[0]);
+                    li.MarkerTextBlock.FontSize = isOrdered ? Math.Max(10.5, baseSize - 0.5) : baseSize;
+                    ApplyChatFontSizeRecursive(li.ChildNodes, baseSize);
+                }
+            }
+        }
+    }
+
+    private static void ApplyFontSizeToInlineTextBlock(
+        SelectableTextBlock tb,
+        double fontSize,
+        IReadOnlyList<MdInline>? parts)
+    {
+        tb.FontSize = fontSize;
+        tb.LineHeight = fontSize * 1.65;
+
+        if (tb.Inlines is not null && parts is not null)
+        {
+            var inlineIdx = 0;
+            foreach (var part in parts)
+            {
+                if (inlineIdx >= tb.Inlines.Count) break;
+                if (part.Kind == MdInlineKind.LineBreak)
+                {
+                    inlineIdx++;
+                    continue;
+                }
+
+                if (part.IsFileRef)
+                {
+                    if (tb.Inlines[inlineIdx] is Run glyphRun)
+                    {
+                        glyphRun.FontSize = Math.Max(10.0, fontSize - 1.0);
+                    }
+                    if (inlineIdx + 1 < tb.Inlines.Count && tb.Inlines[inlineIdx + 1] is Run nameRun)
+                    {
+                        nameRun.FontSize = fontSize;
+                    }
+                    inlineIdx += 2;
+                    continue;
+                }
+
+                if (tb.Inlines[inlineIdx] is Run run)
+                {
+                    run.FontSize = part.IsCode ? Math.Max(10.0, fontSize - 0.5) : fontSize;
+                }
+                inlineIdx++;
+            }
+        }
+
+        if (tb is MarkdownTextBlock mdTb)
+        {
+            mdTb.InvalidateBackdrop();
+            Dispatcher.UIThread.Post(mdTb.InvalidateBackdrop, DispatcherPriority.Render);
+        }
     }
 
     private static void ApplyFontFamilyRecursive(List<RenderedBlockNode> nodes, FontFamily mono)
@@ -561,12 +685,14 @@ public sealed class MarkdownView : UserControl
         }
 
         var mono = AppFontManager.CurrentFontFamily;
+        var baseSize = AppFontManager.CurrentChatFontSize;
         _appliedFontFamily = mono;
+        _appliedChatFontSize = baseSize;
         var detachCt = GetDetachToken();
         var reducedMotion = TopLevel.GetTopLevel(this)?.DataContext is MainWindowViewModel vm && vm.ReducedMotion;
         var allowFade = IsStreaming && VisualRoot is not null && AppAnimationPolicy.ShouldAnimate(reducedMotion);
 
-        ReconcileBlockList(blocks, _root, _renderedBlocks, mono, baseSize: 13.0, detachCt, isRoot: true, allowFade: allowFade);
+        ReconcileBlockList(blocks, _root, _renderedBlocks, mono, baseSize, detachCt, isRoot: true, allowFade: allowFade);
     }
 
     // Rekonsiliasi rekursif in-place untuk root, list bersarang, dan blockquote sehingga blok sebelumnya tidak pernah dihancurkan saat streaming
@@ -820,9 +946,9 @@ public sealed class MarkdownView : UserControl
         if (block.Kind != MdBlockKind.Heading) return baseSize;
         return block.Level switch
         {
-            1 => 17.0,
-            2 => 15.0,
-            3 => 13.5,
+            1 => baseSize + 4.0,
+            2 => baseSize + 2.0,
+            3 => baseSize + 0.5,
             _ => baseSize
         };
     }
@@ -944,7 +1070,7 @@ public sealed class MarkdownView : UserControl
 
             case MdBlockKind.CodeBlock:
             {
-                var (border, codeEditor, state) = CreateCodeBlock(block, mono);
+                var (border, codeEditor, state) = CreateCodeBlock(block, mono, baseSize);
                 var entry = new RenderedBlockNode
                 {
                     Block = block,
@@ -1300,16 +1426,18 @@ public sealed class MarkdownView : UserControl
 
             if (part.IsCode)
             {
-                var len = FormatInlineText(part).Length;
-                if (mdTb is not null && len > 0)
+                var formattedLen = FormatInlineText(part).Length;
+                var coreTextLen = part.Text.Length;
+                if (mdTb is not null && coreTextLen > 0)
                 {
-                    mdTb.CodePillRanges.Add((offset, len));
+                    // Kecualikan \u2009 pembuka/penutup dari range pill agar baris yang terpotong tidak meninggalkan sliver pill kosong
+                    mdTb.CodePillRanges.Add((offset + 1, coreTextLen));
                 }
-                if (part.IsLink && len > 0 && MarkdownParser.TryNormalizeExternalUrl(part.Target, out var safeCodeUri) && safeCodeUri is not null)
+                if (part.IsLink && coreTextLen > 0 && MarkdownParser.TryNormalizeExternalUrl(part.Target, out var safeCodeUri) && safeCodeUri is not null)
                 {
-                    newLinks.Add(new InlineLinkRange(offset, offset + len, safeCodeUri.AbsoluteUri, safeCodeUri.AbsoluteUri, null));
+                    newLinks.Add(new InlineLinkRange(offset + 1, offset + 1 + coreTextLen, safeCodeUri.AbsoluteUri, safeCodeUri.AbsoluteUri, null));
                 }
-                offset += len;
+                offset += formattedLen;
                 continue;
             }
 
@@ -1528,7 +1656,7 @@ public sealed class MarkdownView : UserControl
     private static string FormatInlineText(MdInline part)
         => part.IsCode || part.IsFileRef ? $"\u2009{part.Text}\u2009" : part.Text;
 
-    private (Border Visual, CodeBlockEditorControl CodeEditor, CodeBlockState State) CreateCodeBlock(MdBlock block, FontFamily mono)
+    private (Border Visual, CodeBlockEditorControl CodeEditor, CodeBlockState State) CreateCodeBlock(MdBlock block, FontFamily mono, double baseSize)
     {
         var isPreviewable = DiagramSvgRenderer.IsPreviewableLanguage(block.Language, block.Text);
         var state = new CodeBlockState
@@ -1579,7 +1707,7 @@ public sealed class MarkdownView : UserControl
             Spacing = 6
         };
 
-        var codeEditor = new CodeBlockEditorControl(mono);
+        var codeEditor = new CodeBlockEditorControl(mono, Math.Max(10.0, baseSize - 1.0));
         codeEditor.SetCode(block.Text, autoScrollToEnd: IsStreaming);
 
         Control bodyControl = codeEditor;

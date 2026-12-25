@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.2] - 2026-12-25
+Turn nav dots, auto-follow plan card, chat font size, 20 sounds & pill fixes.
+
+### Added
+- **Chat Turn Navigation Dots with Hover Preview (`ChatTurnNavigatorHelper`, `ChatTurnNavDotViewModel`, `ChatView.axaml`, `ChatView.axaml.cs`):** Added an Antigravity-style vertical turn minimap rail along the left edge of the chat canvas (shown when a conversation has 2+ turns) featuring floating dark hover preview cards (prompt title, cleaned 3-line assistant snippet, `X of Y` counter, local timestamp), live viewport scroll syncing, and click-to-jump with automatic Reverse Infinite Scroll loading for older turns.
+- **Dedicated Live Chat View Font Size Setting (`AppFontCatalog`, `AppFontManager`, `MarkdownView`, `CodeBlockEditorControl`, `MainWindow.axaml`, `ChatView.axaml`):** Added a separate **`Chat View Font Size (Applied Live)`** slider (`10–22 px`, default `13 px`, with one-click `Reset` and live preview) in **Settings → General & Agent** that scales user bubbles, Markdown prose/headings/lists/tables/inline code, chat code blocks, and Task Steps items live without restart while leaving Sidebar, Titlebar, Settings, and Composer typography untouched.
+- **Sliding Blocks 2×2 Task Step Loader (`SlidingBlocksLoader`, `ChatView.axaml`):** Added a crisp 60 FPS native Avalonia 3-rounded-squares clockwise sliding 2×2 vector loader for `InProgress` items inside the Task Steps card (respecting `ForceSmoothAnimations`, `ReducedMotion`, ancestor visibility, and live Icon Color Style).
+- **14 Additional Built-in Notification Sound Presets (`NotificationSoundCatalog`, `Assets/Sounds/`):** Embedded and registered 14 new WAV presets (`Chime Low`, `Chime Pentatonic`, `Complete`, `Complete Sparkle`, `Complete Warm`, `Gentle Ding`, `Glass Bell`, `Marimba`, `Marimba Bounce`, `Marimba Soft`, `Needs Input`, `Soft Chime`, `Soft Pop`, `Water Drop`), expanding the built-in catalog to **20 embedded WAV presets** plus Windows System Default and portable Custom WAV.
+
+### Changed
+- **Auto-Follow & Auto-Collapse Task Steps Card (`ConversationModels`, `UiModels`, `ChatView.axaml`):** Upgraded the Plan Checklist to a chronological `AssistantSegmentKind.Plan` segment that automatically follows below intermediate AI progress comments right above active work while streaming (never buried at the top of long turns) and automatically collapses into a compact 1-line Antigravity-style summary (`X/Y steps >`) upon completion or reload, expandable anytime on click.
+- **Updated Plugins Icon (`Assets/Icons/grid.svg`, `PluginsView.axaml`):** Replaced `grid.svg` with Hugeicons `dashboard-square-add` (3 rounded squares + `+`) and synced both the Sidebar Plugins nav button and Plugins page header.
+
+### Fixed
+- **ACP `"Updated task steps"` Tool Call Interception & Edge Cases (`PlanChecklistHelper`, `AgyAcpClient`, `CopilotAcpClient`, `AgentOrchestrator`, `UiModels`):** Intercepted ACP plan tool calls (`Updated task steps`, `update_steps`, `update_plan`, `todo_write`, `manage_todo_list`, including double-encoded JSON) directly into the live Plan Checklist Card without noisy raw JSON tool rows; ignored metadata-only ACP `plan` updates lacking an `entries`/`steps` array while honoring explicit empty `[]` plan resets; and unified `FinishStreaming` cleanup so interrupted `InProgress` plan steps always persist as `Skipped`/`Failed`.
+- **Inline Code Pill Line-Wrap Sliver Artifacts (`MarkdownView`):** Excluded breakable leading/trailing `\u2009` padding characters from `CodePillRanges` (with widened visual pill padding and narrow-rect guarding in `InlinePillBackdrop`) so wrapped inline code pills never leave empty `|` slivers at line ends.
+- **Disabled Send Button for Empty Input (`MainWindowViewModel`, `ChatView.axaml`, `AntigravityDarkTheme.axaml`):** Added `CanSendMessage` binding and muted `:disabled` styling on `Button.SendBtn` when both prompt text and attachments are empty.
+
 ## [2.1.1] - 2026-12-25
 Side-panel file viewer, live plans, colorful icons, sound presets & 115 fixes.
 
