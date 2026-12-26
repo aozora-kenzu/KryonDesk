@@ -120,7 +120,8 @@ public static class IconColorModeCatalog
             ["more-horizontal"] = "#94a3b8",
             ["more-vertical"] = "#94a3b8",
             ["minus"] = "#fbbf24",
-            ["square"] = "#34d399"
+            ["square"] = "#34d399",
+            ["window-restore"] = "#34d399"
         }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
     public static IconColorMode Normalize(IconColorMode mode) =>

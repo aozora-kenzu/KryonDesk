@@ -11,6 +11,7 @@ using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using Avalonia.Threading;
 using KryonDesk.App.Services;
 using KryonDesk.App.ViewModels;
@@ -123,9 +124,9 @@ public sealed class MarkdownView : UserControl
 
     private sealed class InlinePillBackdrop(MarkdownTextBlock target) : Control
     {
-        private static readonly IBrush CodePillBgBrush = new SolidColorBrush(Color.Parse("#181820"));
-        private static readonly IPen CodePillBorderPen = new Pen(new SolidColorBrush(Color.Parse("#2a2a36")), 1);
-        private static readonly IBrush HoverLinkBgBrush = new SolidColorBrush(Color.Parse("#182032"));
+        private static readonly IBrush CodePillBgBrush = new ImmutableSolidColorBrush(Color.Parse("#181820"));
+        private static readonly IPen CodePillBorderPen = new ImmutablePen(new ImmutableSolidColorBrush(Color.Parse("#2a2a36")), 1);
+        private static readonly IBrush HoverLinkBgBrush = new ImmutableSolidColorBrush(Color.Parse("#182032"));
 
         public override void Render(DrawingContext context)
         {
@@ -1393,6 +1394,21 @@ public sealed class MarkdownView : UserControl
         return fileLink.LocalPath;
     }
 
+    private static int _lineBreakTextLength;
+
+    private static int GetLineBreakTextLength()
+    {
+        if (_lineBreakTextLength > 0)
+        {
+            return _lineBreakTextLength;
+        }
+
+        // LineBreak di Avalonia menyisipkan Environment.NewLine ("\r\n" = 2 char di Windows)
+        var probe = new InlineCollection { new LineBreak() };
+        _lineBreakTextLength = probe.Text is { Length: > 0 } txt ? txt.Length : Environment.NewLine.Length;
+        return _lineBreakTextLength;
+    }
+
     private static void SyncInlineLinkTargets(SelectableTextBlock tb, IReadOnlyList<MdInline> parts)
     {
         var mdTb = tb as MarkdownTextBlock;
@@ -1407,7 +1423,7 @@ public sealed class MarkdownView : UserControl
             var part = parts[i];
             if (part.Kind == MdInlineKind.LineBreak)
             {
-                offset += 1;
+                offset += GetLineBreakTextLength();
                 continue;
             }
 

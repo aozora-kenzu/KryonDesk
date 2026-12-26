@@ -537,23 +537,26 @@
                         MinWidth="18"
                         MinHeight="14"
                         Cursor="Hand"
-                        Focusable="False"
+                        AutomationProperties.Name="{Binding AccessibleName}"
                         Tag="{Binding}"
                         PointerEntered="OnTurnDotPointerEntered"
                         PointerExited="OnTurnDotPointerExited"
+                        GotFocus="OnTurnDotGotFocus"
+                        LostFocus="OnTurnDotLostFocus"
                         Click="OnTurnDotClick">
-                  <Ellipse Width="{Binding DotSize}"
-                           Height="{Binding DotSize}"
-                           Fill="{Binding DotBrush}"
-                           HorizontalAlignment="Center"
-                           VerticalAlignment="Center" />
+                  <Border Width="{Binding DotWidth}"
+                          Height="{Binding DotHeight}"
+                          CornerRadius="{Binding DotCornerRadius}"
+                          Background="{Binding DotBrush}"
+                          HorizontalAlignment="Center"
+                          VerticalAlignment="Center" />
                 </Button>
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
         </ScrollViewer>
 
-        <!-- Floating Hover Preview Card untuk Chat Turn Navigation Dots -->
+        <!-- Floating Hover Preview / Group Menu untuk Chat Turn Navigation Dots -->
         <Border x:Name="TurnNavPreviewCard"
                 IsVisible="False"
                 IsHitTestVisible="False"
@@ -563,34 +566,104 @@
                 Background="#16161a"
                 BorderBrush="#2f2f38"
                 BorderThickness="1"
-                CornerRadius="10"
-                Padding="14,11"
-                BoxShadow="0 10 28 0 #AA000000">
-          <StackPanel>
-            <TextBlock x:Name="TurnPreviewTitle"
-                       FontSize="12.5"
-                       FontWeight="SemiBold"
-                       Foreground="#f3f4f6"
-                       TextTrimming="CharacterEllipsis"
-                       MaxLines="1" />
-            <TextBlock x:Name="TurnPreviewSnippet"
-                       FontSize="11.5"
-                       Foreground="#9a9aa6"
-                       TextWrapping="Wrap"
-                       TextTrimming="CharacterEllipsis"
-                       MaxLines="3"
-                       LineHeight="17"
-                       Margin="0,5,0,0" />
-            <DockPanel Margin="0,10,0,0">
-              <TextBlock x:Name="TurnPreviewTime"
-                         DockPanel.Dock="Right"
-                         FontSize="10.5"
-                         Foreground="#666672" />
-              <TextBlock x:Name="TurnPreviewCounter"
-                         FontSize="10.5"
-                         Foreground="#666672" />
-            </DockPanel>
-          </StackPanel>
+                CornerRadius="12"
+                Padding="0"
+                BoxShadow="0 10 30 0 #B8000000"
+                PointerEntered="OnTurnNavCardPointerEntered"
+                PointerExited="OnTurnNavCardPointerExited">
+          <Panel>
+            <!-- Preview 1 turn interaktif yang dapat diklik (untuk titik tunggal) -->
+            <Button x:Name="SingleTurnPreviewButton"
+                    Classes="ListRow"
+                    Padding="14,12"
+                    CornerRadius="11"
+                    Cursor="Hand"
+                    GotFocus="OnTurnNavCardGotFocus"
+                    LostFocus="OnTurnNavCardLostFocus"
+                    Click="OnSingleTurnPreviewClick">
+              <StackPanel x:Name="SingleTurnPreviewPanel">
+                <TextBlock x:Name="TurnPreviewTitle"
+                           FontSize="12.5"
+                           FontWeight="SemiBold"
+                           Foreground="#f3f4f6"
+                           TextTrimming="CharacterEllipsis"
+                           MaxLines="1" />
+                <TextBlock x:Name="TurnPreviewSnippet"
+                           FontSize="11.5"
+                           Foreground="#9a9aa6"
+                           TextWrapping="Wrap"
+                           TextTrimming="CharacterEllipsis"
+                           MaxLines="3"
+                           LineHeight="17"
+                           Margin="0,5,0,0" />
+                <DockPanel Margin="0,10,0,0">
+                  <TextBlock x:Name="TurnPreviewTime"
+                             DockPanel.Dock="Right"
+                             FontSize="10.5"
+                             Foreground="#666672" />
+                  <TextBlock x:Name="TurnPreviewCounter"
+                             FontSize="10.5"
+                             Foreground="#666672" />
+                </DockPanel>
+              </StackPanel>
+            </Button>
+
+            <!-- Menu pilihan interaktif (untuk kapsul/pill grup turn gaya Antigravity) -->
+            <StackPanel x:Name="GroupTurnsMenuPanel" IsVisible="False" Margin="14,12">
+              <TextBlock x:Name="TurnGroupTitle"
+                         FontSize="13.5"
+                         FontWeight="SemiBold"
+                         Foreground="#f3f4f6"
+                         TextWrapping="Wrap"
+                         MaxLines="2"
+                         TextTrimming="CharacterEllipsis" />
+              <TextBlock x:Name="TurnGroupSubtitle"
+                         FontSize="11"
+                         Foreground="#9a9aa6"
+                         Margin="0,4,0,8"
+                         TextTrimming="CharacterEllipsis" />
+              <ScrollViewer x:Name="TurnGroupScrollViewer"
+                            MaxHeight="244"
+                            VerticalScrollBarVisibility="Auto"
+                            HorizontalScrollBarVisibility="Disabled">
+                <ItemsControl x:Name="TurnGroupItemsControl">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate DataType="vm:ChatTurnNavMenuItemViewModel">
+                      <Button Classes="ListRow"
+                              Padding="0"
+                              CornerRadius="6"
+                              Cursor="Hand"
+                              AutomationProperties.Name="{Binding AccessibleName}"
+                              Tag="{Binding}"
+                              GotFocus="OnTurnNavCardGotFocus"
+                              LostFocus="OnTurnNavCardLostFocus"
+                              Click="OnTurnGroupMenuItemClick">
+                        <Border Background="{Binding ActiveRowBackground}"
+                                CornerRadius="6"
+                                Padding="6,5">
+                          <Grid ColumnDefinitions="62,*" ColumnSpacing="8">
+                            <TextBlock Grid.Column="0"
+                                       Text="{Binding TimeText}"
+                                       FontSize="11"
+                                       Foreground="#71717a"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1"
+                                       Text="{Binding PromptTitle}"
+                                       FontSize="12"
+                                       Foreground="{Binding TitleBrush}"
+                                       FontWeight="{Binding TitleWeight}"
+                                       TextTrimming="CharacterEllipsis"
+                                       MaxLines="1"
+                                       VerticalAlignment="Center" />
+                          </Grid>
+                        </Border>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </StackPanel>
+          </Panel>
         </Border>
       </Grid>
 

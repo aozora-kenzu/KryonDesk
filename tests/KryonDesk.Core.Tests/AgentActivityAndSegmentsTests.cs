@@ -216,4 +216,30 @@ public sealed class AgentActivityAndSegmentsTests
         Assert.Contains("app.go", parsed.ToolDetails);
         Assert.Contains("package main", parsed.ToolOutput);
     }
+
+    [Theory]
+    [InlineData("execute", "git --no-pager diff --stat; Write-Output '— ChatView changes —'; git diff", AgentStepKind.Git, "Checked git diff", "Checking git diff")]
+    [InlineData("execute", "git status --short; Write-Output '— WorkspaceLayoutClamper —'; Get-Content foo.cs", AgentStepKind.Git, "Checked git status", "Checking git status")]
+    [InlineData("execute", "$p='src\\KryonDesk.App\\Views\\ChatView.axaml'; $i=0; Get-Content $p | ForEach-Object { $_ }", AgentStepKind.Command, "Read ChatView.axaml via PowerShell", "Viewing ChatView.axaml via PowerShell")]
+    [InlineData("execute", "Write-Output '— turn nav bindings and handlers —'; Select-String -Path src\\ChatView.axaml -Pattern TurnNav", AgentStepKind.Command, "Searched text via PowerShell", "Searching text via PowerShell")]
+    [InlineData("", "git --no-pager diff --numstat; Write-Output '— Navigator helper —'", AgentStepKind.Git, "Checked git diff", "Checking git diff")]
+    [InlineData("edit", "Edit MainWindow.axaml", AgentStepKind.Edit, "Edited MainWindow.axaml", "Editing MainWindow.axaml")]
+    public void ClassifyAcpToolKind_And_Summarize_DoNotMisclassifyPowerShellWriteOutputAsEdit(
+        string kind,
+        string title,
+        AgentStepKind expectedKind,
+        string expectedSummary,
+        string expectedLiveAction)
+    {
+        var classified = AgentActivityFormatter.ClassifyAcpToolKind(kind, title);
+        Assert.Equal(expectedKind, classified);
+
+        var summary = AgentActivityFormatter.CleanStepSummary(title, classified);
+        Assert.Equal(expectedSummary, summary);
+
+        var live = AgentActivityFormatter.FormatLiveAction(
+            new AgentStepItem { Kind = classified, Summary = summary },
+            hasReasoning: false);
+        Assert.Equal(expectedLiveAction, live);
+    }
 }

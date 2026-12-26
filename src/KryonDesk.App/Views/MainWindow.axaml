@@ -95,8 +95,12 @@
             <Button Classes="WinCtrlBtn" ToolTip.Tip="Minimize" Click="OnMinimizeClick">
               <controls:SvgIcon IconName="minus" Width="13" Height="13" />
             </Button>
-            <Button Classes="WinCtrlBtn" ToolTip.Tip="Maximize / Restore" Click="OnMaximizeRestoreClick">
-              <controls:SvgIcon IconName="square" Width="11" Height="11" />
+            <Button x:Name="MaximizeRestoreButton"
+                    Classes="WinCtrlBtn"
+                    ToolTip.Tip="Maximize"
+                    AutomationProperties.Name="Maximize"
+                    Click="OnMaximizeRestoreClick">
+              <controls:SvgIcon x:Name="MaximizeRestoreIcon" IconName="square" Width="11" Height="11" />
             </Button>
             <Button Classes="CloseWinBtn" ToolTip.Tip="Close" Click="OnCloseClick">
               <controls:SvgIcon IconName="close" Width="13" Height="13" />

@@ -5,6 +5,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using Avalonia.Threading;
 using AvaloniaEdit;
 using AvaloniaEdit.Document;
@@ -138,8 +139,8 @@ public sealed class FilePreviewEditorControl : UserControl
 
     private sealed class HighlightLineRangeRenderer : IBackgroundRenderer
     {
-        private static readonly IBrush RangeBgBrush = new SolidColorBrush(Color.Parse("#3d3b82f6"));
-        private static readonly IBrush RangeAccentBrush = new SolidColorBrush(Color.Parse("#60a5fa"));
+        private static readonly IBrush RangeBgBrush = new ImmutableSolidColorBrush(Color.Parse("#3d3b82f6"));
+        private static readonly IBrush RangeAccentBrush = new ImmutableSolidColorBrush(Color.Parse("#60a5fa"));
 
         public int? StartLine { get; set; }
         public int? EndLine { get; set; }

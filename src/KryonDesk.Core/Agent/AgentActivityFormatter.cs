@@ -174,6 +174,14 @@ public static partial class AgentActivityFormatter
         {
             formatted = "Viewing " + raw[5..].TrimStart();
         }
+        else if (raw.StartsWith("Checked ", StringComparison.OrdinalIgnoreCase))
+        {
+            formatted = "Checking " + raw[8..].TrimStart();
+        }
+        else if (raw.StartsWith("Searched ", StringComparison.OrdinalIgnoreCase))
+        {
+            formatted = "Searching " + raw[9..].TrimStart();
+        }
         else if (raw.StartsWith("Analyzed ", StringComparison.OrdinalIgnoreCase))
         {
             formatted = "Viewing " + raw[9..].TrimStart();
@@ -366,6 +374,133 @@ public static partial class AgentActivityFormatter
         return string.Empty;
     }
 
+    // Klasifikasi jenis step ACP secara akurat agar perintah shell/PowerShell (mis. Write-Output) tidak salah dianggap Edit
+    public static AgentStepKind ClassifyAcpToolKind(string? kind, string? title)
+    {
+        var k = (kind ?? string.Empty).Trim().ToLowerInvariant();
+        var t = (title ?? string.Empty).Trim();
+
+        switch (k)
+        {
+            case "execute":
+            case "command":
+            case "shell":
+            case "bash":
+            case "powershell":
+            case "terminal":
+                return IsGitShellCommand(t) ? AgentStepKind.Git : AgentStepKind.Command;
+
+            case "edit":
+            case "delete":
+            case "move":
+            case "write":
+                return AgentStepKind.Edit;
+
+            case "read":
+            case "view":
+                return AgentStepKind.Read;
+
+            case "search":
+            case "grep":
+            case "find":
+                return AgentStepKind.Search;
+
+            case "think":
+                return AgentStepKind.Think;
+
+            case "fetch":
+            case "mcp":
+                return AgentStepKind.Mcp;
+        }
+
+        if (LooksLikeShellCommand(t))
+        {
+            return IsGitShellCommand(t) ? AgentStepKind.Git : AgentStepKind.Command;
+        }
+
+        var lower = t.ToLowerInvariant();
+        if (!lower.Contains("write-output", StringComparison.Ordinal) &&
+            !lower.Contains("write-host", StringComparison.Ordinal) &&
+            (lower.Contains("edit", StringComparison.Ordinal) ||
+             lower.Contains("write_file", StringComparison.Ordinal) ||
+             lower.Contains("create_file", StringComparison.Ordinal) ||
+             lower.Contains("replace_file", StringComparison.Ordinal) ||
+             lower.Contains("delete_file", StringComparison.Ordinal) ||
+             lower.StartsWith("write ", StringComparison.Ordinal) ||
+             lower.StartsWith("create ", StringComparison.Ordinal) ||
+             lower.StartsWith("delete ", StringComparison.Ordinal) ||
+             lower.StartsWith("update ", StringComparison.Ordinal)))
+        {
+            return AgentStepKind.Edit;
+        }
+
+        if (lower.Contains("read", StringComparison.Ordinal) || lower.Contains("view", StringComparison.Ordinal))
+        {
+            return AgentStepKind.Read;
+        }
+
+        if (lower.Contains("search", StringComparison.Ordinal) ||
+            lower.Contains("grep", StringComparison.Ordinal) ||
+            lower.Contains("find", StringComparison.Ordinal) ||
+            lower.Contains("list_dir", StringComparison.Ordinal))
+        {
+            return AgentStepKind.Search;
+        }
+
+        if (lower.Contains("git", StringComparison.Ordinal))
+        {
+            return AgentStepKind.Git;
+        }
+
+        return AgentStepKind.Command;
+    }
+
+    public static bool LooksLikeShellCommand(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        var t = text.Trim();
+        if (t.Contains(';') || t.Contains('|') || t.Contains("&&", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        return t.StartsWith('$') ||
+               t.StartsWith("git ", StringComparison.OrdinalIgnoreCase) ||
+               t.StartsWith("dotnet ", StringComparison.OrdinalIgnoreCase) ||
+               t.StartsWith("npm ", StringComparison.OrdinalIgnoreCase) ||
+               t.StartsWith("go ", StringComparison.OrdinalIgnoreCase) ||
+               t.StartsWith("python ", StringComparison.OrdinalIgnoreCase) ||
+               t.StartsWith("pwsh ", StringComparison.OrdinalIgnoreCase) ||
+               t.StartsWith("powershell ", StringComparison.OrdinalIgnoreCase) ||
+               t.StartsWith("cmd ", StringComparison.OrdinalIgnoreCase) ||
+               t.StartsWith("get-content", StringComparison.OrdinalIgnoreCase) ||
+               t.StartsWith("get-childitem", StringComparison.OrdinalIgnoreCase) ||
+               t.StartsWith("select-string", StringComparison.OrdinalIgnoreCase) ||
+               t.StartsWith("write-output", StringComparison.OrdinalIgnoreCase) ||
+               t.StartsWith("write-host", StringComparison.OrdinalIgnoreCase) ||
+               t.StartsWith("set-location", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsGitShellCommand(string text)
+    {
+        var cmd = (text ?? string.Empty).Trim();
+        var semiIdx = cmd.IndexOf(';');
+        if ((cmd.StartsWith("Set-Location ", StringComparison.OrdinalIgnoreCase) ||
+             cmd.StartsWith("cd ", StringComparison.OrdinalIgnoreCase)) &&
+            semiIdx >= 0 && semiIdx + 1 < cmd.Length)
+        {
+            cmd = cmd[(semiIdx + 1)..].Trim();
+        }
+
+        return cmd.StartsWith("git ", StringComparison.OrdinalIgnoreCase) ||
+               cmd.Contains("git --no-pager", StringComparison.OrdinalIgnoreCase) ||
+               cmd.Contains("git status", StringComparison.OrdinalIgnoreCase) ||
+               cmd.Contains("git diff", StringComparison.OrdinalIgnoreCase) ||
+               cmd.Contains("git log", StringComparison.OrdinalIgnoreCase) ||
+               cmd.Contains("git branch", StringComparison.OrdinalIgnoreCase) ||
+               cmd.Contains("git show", StringComparison.OrdinalIgnoreCase);
+    }
+
     public static string SummarizeCommand(string rawCommand)
     {
         var cmd = (rawCommand ?? string.Empty).Replace('\r', ' ').Replace('\n', ' ').Trim();
@@ -392,19 +527,48 @@ public static partial class AgentActivityFormatter
         if (lower.Contains("git ") && lower.Contains(" status")) return "Checked git status";
         if (lower.Contains("git ") && lower.Contains(" log")) return "Checked git log";
         if (lower.Contains("git ") && lower.Contains(" branch")) return "Checked git branches";
+        if (lower.Contains("git ") && lower.Contains(" show")) return "Checked git commit";
         if (lower.StartsWith("dotnet test", StringComparison.Ordinal)) return "Ran dotnet test";
         if (lower.StartsWith("dotnet build", StringComparison.Ordinal)) return "Ran dotnet build";
         if (lower.StartsWith("dotnet restore", StringComparison.Ordinal)) return "Ran dotnet restore";
         if (lower.StartsWith("dotnet publish", StringComparison.Ordinal)) return "Ran dotnet publish";
-        if (lower.StartsWith("get-content", StringComparison.Ordinal)) return "Read file via PowerShell";
-        if (lower.StartsWith("get-childitem", StringComparison.Ordinal)) return "Listed workspace files";
-        if (lower.StartsWith("select-string", StringComparison.Ordinal)) return "Searched text via PowerShell";
+        if (lower.Contains("select-string", StringComparison.Ordinal)) return "Searched text via PowerShell";
+        if (lower.Contains("get-content", StringComparison.Ordinal))
+        {
+            var extracted = ExtractQuotedFileName(cmd);
+            return string.IsNullOrWhiteSpace(extracted) ? "Read file via PowerShell" : $"Read {extracted} via PowerShell";
+        }
+        if (lower.Contains("get-childitem", StringComparison.Ordinal)) return "Listed workspace files";
         if (lower.StartsWith("go test", StringComparison.Ordinal)) return "Ran go test";
         if (lower.StartsWith("npm test", StringComparison.Ordinal)) return "Ran npm test";
         if (lower.StartsWith("npm run build", StringComparison.Ordinal)) return "Ran npm run build";
 
+        if (lower.StartsWith('$') ||
+            lower.StartsWith("write-output", StringComparison.Ordinal) ||
+            lower.StartsWith("write-host", StringComparison.Ordinal) ||
+            cmd.Contains(';') ||
+            cmd.Contains('|'))
+        {
+            return "Ran PowerShell command";
+        }
+
         var cleaned = ReplaceEmbeddedFullPaths(cmd);
         return cleaned.Length > 64 ? cleaned[..61].TrimEnd() + "..." : cleaned;
+    }
+
+    private static string ExtractQuotedFileName(string command)
+    {
+        foreach (Match match in QuotedFilePathRegex().Matches(command))
+        {
+            var candidate = match.Groups[1].Value.Trim();
+            if (candidate.Contains(' ')) continue;
+            var fileName = ExtractSafeFileName(candidate);
+            if (!string.IsNullOrWhiteSpace(fileName))
+            {
+                return fileName;
+            }
+        }
+        return string.Empty;
     }
 
     public static string CleanStepSummary(string rawTitle, AgentStepKind kind, string? rawInputJson = null, string? locationPath = null)
@@ -457,12 +621,8 @@ public static partial class AgentActivityFormatter
 
         if (kind is AgentStepKind.Git or AgentStepKind.Command && !string.IsNullOrWhiteSpace(trimmed))
         {
-            if (trimmed.Contains("git ", StringComparison.OrdinalIgnoreCase) ||
-                trimmed.StartsWith("Get-Content", StringComparison.OrdinalIgnoreCase) ||
-                trimmed.StartsWith("Get-ChildItem", StringComparison.OrdinalIgnoreCase) ||
-                trimmed.StartsWith("Select-String", StringComparison.OrdinalIgnoreCase) ||
-                trimmed.StartsWith("Set-Location", StringComparison.OrdinalIgnoreCase) ||
-                trimmed.StartsWith("dotnet ", StringComparison.OrdinalIgnoreCase) ||
+            if (LooksLikeShellCommand(trimmed) ||
+                trimmed.Contains("git ", StringComparison.OrdinalIgnoreCase) ||
                 trimmed.Length > 72)
             {
                 return SummarizeCommand(trimmed);
@@ -773,4 +933,7 @@ public static partial class AgentActivityFormatter
 
     [GeneratedRegex(@"(?:\s*\((?:lines?\s*)?\d+(?:\s*-\s*\d+)?\)|#L\d+(?:-\d+)?|:\d+(?:-\d+)?)$", RegexOptions.IgnoreCase)]
     private static partial Regex TrailingLineRangeRegex();
+
+    [GeneratedRegex(@"['""]([^'""]+?\.[A-Za-z0-9]{1,10})['""]")]
+    private static partial Regex QuotedFilePathRegex();
 }

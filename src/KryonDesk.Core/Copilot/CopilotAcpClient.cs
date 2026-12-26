@@ -1002,14 +1002,7 @@ public sealed class CopilotAcpClient
         => id.Replace('-', ' ').Replace('_', ' ');
 
     private static AgentStepKind MapToolKind(string kind, string title)
-    {
-        var probe = $"{kind} {title}".ToLowerInvariant();
-        if (probe.Contains("edit") || probe.Contains("write")) return AgentStepKind.Edit;
-        if (probe.Contains("read") || probe.Contains("view")) return AgentStepKind.Read;
-        if (probe.Contains("search") || probe.Contains("grep") || probe.Contains("find")) return AgentStepKind.Search;
-        if (probe.Contains("git")) return AgentStepKind.Git;
-        return AgentStepKind.Command;
-    }
+        => AgentActivityFormatter.ClassifyAcpToolKind(kind, title);
 
     private static AgentStepStatus MapToolStatus(string status) => status.ToLowerInvariant() switch
     {

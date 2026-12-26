@@ -46,6 +46,13 @@ public sealed partial class ChatView : UserControl
     private DispatcherTimer? _orchestratorCloseTimer;
     private DispatcherTimer? _effortCloseTimer;
     private DispatcherTimer? _usageCloseTimer;
+    private DispatcherTimer? _turnNavCloseTimer;
+    private bool _isPointerInTurnNavDot;
+    private bool _isPointerInTurnNavCard;
+    private bool _isFocusInTurnNavDot;
+    private bool _isFocusInTurnNavCard;
+    private int _turnNavCloseVersion;
+    private int _scheduledTurnNavCloseVersion;
     private ChatTurnNavDotViewModel? _hoveredTurnDot;
 
     public ChatView()
@@ -95,6 +102,7 @@ public sealed partial class ChatView : UserControl
         _orchestratorCloseTimer?.Stop();
         _effortCloseTimer?.Stop();
         _usageCloseTimer?.Stop();
+        _turnNavCloseTimer?.Stop();
     }
 
     private void DetachChatScrollViewer()
@@ -1119,6 +1127,13 @@ public sealed partial class ChatView : UserControl
 
     private void HideTurnNavPreview()
     {
+        _isPointerInTurnNavDot = false;
+        _isPointerInTurnNavCard = false;
+        _isFocusInTurnNavDot = false;
+        _isFocusInTurnNavCard = false;
+        _turnNavCloseVersion++;
+        _turnNavCloseTimer?.Stop();
+
         if (_hoveredTurnDot is not null)
         {
             _hoveredTurnDot.IsHovered = false;
@@ -1127,7 +1142,87 @@ public sealed partial class ChatView : UserControl
         if (TurnNavPreviewCard is not null)
         {
             TurnNavPreviewCard.IsVisible = false;
+            TurnNavPreviewCard.IsHitTestVisible = false;
         }
+        if (TurnGroupItemsControl is not null)
+        {
+            TurnGroupItemsControl.ItemsSource = null;
+        }
+    }
+
+    private void ScheduleHideTurnNavPreview()
+    {
+        _scheduledTurnNavCloseVersion = ++_turnNavCloseVersion;
+        if (_turnNavCloseTimer is null)
+        {
+            _turnNavCloseTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(180)
+            };
+            _turnNavCloseTimer.Tick += (_, _) =>
+            {
+                _turnNavCloseTimer.Stop();
+                if (_turnNavCloseVersion != _scheduledTurnNavCloseVersion ||
+                    _isPointerInTurnNavDot ||
+                    _isPointerInTurnNavCard ||
+                    _isFocusInTurnNavDot ||
+                    _isFocusInTurnNavCard)
+                {
+                    return;
+                }
+                HideTurnNavPreview();
+            };
+        }
+
+        _turnNavCloseTimer.Stop();
+        _turnNavCloseTimer.Start();
+    }
+
+    private void ShowTurnNavPreview(Control btn, ChatTurnNavDotViewModel dot)
+    {
+        if (_hoveredTurnDot is not null && !ReferenceEquals(_hoveredTurnDot, dot))
+        {
+            _hoveredTurnDot.IsHovered = false;
+        }
+        dot.IsHovered = true;
+        _hoveredTurnDot = dot;
+
+        double estimatedCardHeight;
+        TurnNavPreviewCard.IsHitTestVisible = true;
+        if (dot.IsGroup)
+        {
+            SingleTurnPreviewButton.IsVisible = false;
+            GroupTurnsMenuPanel.IsVisible = true;
+            TurnNavPreviewCard.Width = 348;
+
+            TurnGroupTitle.Text = dot.GroupTitle;
+            TurnGroupSubtitle.Text = dot.GroupSubtitle;
+            TurnGroupItemsControl.ItemsSource = dot.Turns;
+            TurnGroupScrollViewer.Offset = new Vector(0, 0);
+            estimatedCardHeight = Math.Min(350.0, 74.0 + dot.Turns.Count * 30.0);
+        }
+        else
+        {
+            GroupTurnsMenuPanel.IsVisible = false;
+            SingleTurnPreviewButton.IsVisible = true;
+            Avalonia.Automation.AutomationProperties.SetName(SingleTurnPreviewButton, dot.AccessibleName);
+            TurnGroupItemsControl.ItemsSource = null;
+            TurnNavPreviewCard.Width = 284;
+
+            TurnPreviewTitle.Text = dot.PromptTitle;
+            TurnPreviewSnippet.Text = dot.AssistantSnippet;
+            TurnPreviewSnippet.IsVisible = dot.HasAssistantSnippet;
+            TurnPreviewCounter.Text = dot.CounterText;
+            TurnPreviewTime.Text = dot.TimeText;
+            estimatedCardHeight = 116.0;
+        }
+
+        var dotCenterY = btn.TranslatePoint(new Point(0, btn.Bounds.Height / 2.0), ChatCanvasGrid)?.Y
+                           ?? (ChatCanvasGrid.Bounds.Height / 2.0);
+        var maxTop = Math.Max(12.0, ChatCanvasGrid.Bounds.Height - estimatedCardHeight - 12.0);
+        var top = Math.Clamp(dotCenterY - estimatedCardHeight / 2.0, 12.0, maxTop);
+        TurnNavPreviewCard.Margin = new Thickness(26, top, 0, 0);
+        TurnNavPreviewCard.IsVisible = true;
     }
 
     private void OnTurnDotPointerEntered(object? sender, PointerEventArgs e)
@@ -1137,45 +1232,97 @@ public sealed partial class ChatView : UserControl
             return;
         }
 
-        if (_hoveredTurnDot is not null && !ReferenceEquals(_hoveredTurnDot, dot))
+        _isPointerInTurnNavDot = true;
+        _turnNavCloseVersion++;
+        _turnNavCloseTimer?.Stop();
+        ShowTurnNavPreview(btn, dot);
+    }
+
+    private void OnTurnDotGotFocus(object? sender, FocusChangedEventArgs e)
+    {
+        if (sender is not Control btn || btn.Tag is not ChatTurnNavDotViewModel dot)
         {
-            _hoveredTurnDot.IsHovered = false;
+            return;
         }
-        dot.IsHovered = true;
-        _hoveredTurnDot = dot;
 
-        TurnPreviewTitle.Text = dot.PromptTitle;
-        TurnPreviewSnippet.Text = dot.AssistantSnippet;
-        TurnPreviewSnippet.IsVisible = dot.HasAssistantSnippet;
-        TurnPreviewCounter.Text = dot.CounterText;
-        TurnPreviewTime.Text = dot.TimeText;
+        _isFocusInTurnNavDot = true;
+        _turnNavCloseVersion++;
+        _turnNavCloseTimer?.Stop();
+        ShowTurnNavPreview(btn, dot);
+    }
 
-        var dotCenterY = btn.TranslatePoint(new Point(0, btn.Bounds.Height / 2.0), ChatCanvasGrid)?.Y
-                           ?? (ChatCanvasGrid.Bounds.Height / 2.0);
-        const double estimatedCardHeight = 116.0;
-        var cardHeight = TurnNavPreviewCard.Bounds.Height > 20 ? TurnNavPreviewCard.Bounds.Height : estimatedCardHeight;
-        var maxTop = Math.Max(12.0, ChatCanvasGrid.Bounds.Height - cardHeight - 12.0);
-        var top = Math.Clamp(dotCenterY - cardHeight / 2.0, 12.0, maxTop);
-        TurnNavPreviewCard.Margin = new Thickness(32, top, 0, 0);
-        TurnNavPreviewCard.IsVisible = true;
+    private void OnTurnDotLostFocus(object? sender, FocusChangedEventArgs e)
+    {
+        _isFocusInTurnNavDot = false;
+        ScheduleHideTurnNavPreview();
+    }
+
+    private void OnTurnNavCardGotFocus(object? sender, FocusChangedEventArgs e)
+    {
+        _isFocusInTurnNavCard = true;
+        _turnNavCloseVersion++;
+        _turnNavCloseTimer?.Stop();
+    }
+
+    private void OnTurnNavCardLostFocus(object? sender, FocusChangedEventArgs e)
+    {
+        _isFocusInTurnNavCard = false;
+        ScheduleHideTurnNavPreview();
     }
 
     private void OnTurnDotPointerExited(object? sender, PointerEventArgs e)
     {
-        if (sender is Control btn && btn.Tag is ChatTurnNavDotViewModel dot)
+        _isPointerInTurnNavDot = false;
+        // Pertahankan kartu preview maupun menu grup selama jeda agar kursor sempat berpindah dan mengklik
+        ScheduleHideTurnNavPreview();
+    }
+
+    private void OnSingleTurnPreviewClick(object? sender, RoutedEventArgs e)
+    {
+        if (_hoveredTurnDot is { } dot)
         {
-            dot.IsHovered = false;
-            if (ReferenceEquals(_hoveredTurnDot, dot))
-            {
-                _hoveredTurnDot = null;
-                TurnNavPreviewCard.IsVisible = false;
-            }
+            var target = dot.ActiveOrFirstTurn;
+            NavigateToTurn(target.UserMessageIndex, target.UserMessageId);
         }
+    }
+
+    private void OnTurnNavCardPointerEntered(object? sender, PointerEventArgs e)
+    {
+        _isPointerInTurnNavCard = true;
+        _turnNavCloseVersion++;
+        _turnNavCloseTimer?.Stop();
+    }
+
+    private void OnTurnNavCardPointerExited(object? sender, PointerEventArgs e)
+    {
+        _isPointerInTurnNavCard = false;
+        ScheduleHideTurnNavPreview();
+    }
+
+    private void OnTurnGroupMenuItemClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Control btn || btn.Tag is not ChatTurnNavMenuItemViewModel item)
+        {
+            return;
+        }
+
+        NavigateToTurn(item.UserMessageIndex, item.UserMessageId);
     }
 
     private void OnTurnDotClick(object? sender, RoutedEventArgs e)
     {
-        if (sender is not Control btn || btn.Tag is not ChatTurnNavDotViewModel dot || Vm is not { } vm)
+        if (sender is not Control btn || btn.Tag is not ChatTurnNavDotViewModel dot)
+        {
+            return;
+        }
+
+        var target = dot.ActiveOrFirstTurn;
+        NavigateToTurn(target.UserMessageIndex, target.UserMessageId);
+    }
+
+    private void NavigateToTurn(int userMessageIndex, string userMessageId)
+    {
+        if (Vm is not { } vm)
         {
             return;
         }
@@ -1185,9 +1332,9 @@ public sealed partial class ChatView : UserControl
         _isAutoScrollPinned = false;
         _lastUserScrollInputTickMs = Environment.TickCount64;
 
-        vm.EnsureMessageIndexLoaded(dot.UserMessageIndex);
-        vm.SetActiveTurnByMessageId(dot.UserMessageId);
-        ScrollToMessageById(dot.UserMessageId);
+        vm.EnsureMessageIndexLoaded(userMessageIndex);
+        vm.SetActiveTurnByMessageId(userMessageId);
+        ScrollToMessageById(userMessageId);
     }
 
     private void ScrollToMessageById(string messageId)
@@ -1254,7 +1401,7 @@ public sealed partial class ChatView : UserControl
         var maxOffset = Math.Max(0.0, sv.Extent.Height - sv.Viewport.Height);
         if (maxOffset <= 48.0 || maxOffset - sv.Offset.Y <= 24.0)
         {
-            vm.SetActiveTurnByMessageId(vm.TurnNavDots[^1].UserMessageId);
+            vm.SetActiveTurnByMessageId(vm.TurnNavDots[^1].LastUserMessageId);
             return;
         }
 

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using Avalonia.Threading;
 using KryonDesk.Core.Models;
 
@@ -53,6 +54,6 @@ public static class AppIconThemeManager
             return null;
         }
 
-        return SemanticBrushCache.GetOrAdd(hex, h => SolidColorBrush.Parse(h));
+        return SemanticBrushCache.GetOrAdd(hex, h => new ImmutableSolidColorBrush(Color.Parse(h)));
     }
 }

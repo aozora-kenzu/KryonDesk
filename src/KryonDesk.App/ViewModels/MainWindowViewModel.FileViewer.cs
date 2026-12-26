@@ -200,7 +200,7 @@ public sealed partial class MainWindowViewModel
             var localEntries = await Task.Run(() =>
             {
                 var di = new DirectoryInfo(fullDir);
-                var list = new List<FileBrowserEntryViewModel>();
+                var list = new List<(string Name, string FullPath, bool IsDirectory, long SizeBytes)>();
                 foreach (var d in di.EnumerateDirectories().OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase))
                 {
                     if (d.Name.Equals(".git", StringComparison.OrdinalIgnoreCase) ||
@@ -210,11 +210,11 @@ public sealed partial class MainWindowViewModel
                     {
                         continue;
                     }
-                    list.Add(new FileBrowserEntryViewModel(d.Name, d.FullName, true, false, 0));
+                    list.Add((d.Name, d.FullName, true, 0));
                 }
                 foreach (var f in di.EnumerateFiles().OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase))
                 {
-                    list.Add(new FileBrowserEntryViewModel(f.Name, f.FullName, false, false, f.Length));
+                    list.Add((f.Name, f.FullName, false, f.Length));
                 }
                 return list;
             }, ct);
@@ -222,9 +222,10 @@ public sealed partial class MainWindowViewModel
             if (ct.IsCancellationRequested) return;
 
             FileBrowserEntries.Clear();
+            // Bangun FileBrowserEntryViewModel di UI thread agar bebas crash thread-affinity Avalonia
             foreach (var item in localEntries)
             {
-                FileBrowserEntries.Add(item);
+                FileBrowserEntries.Add(new FileBrowserEntryViewModel(item.Name, item.FullPath, item.IsDirectory, false, item.SizeBytes));
             }
 
             var rootNorm = string.IsNullOrWhiteSpace(_fileBrowserRootPath)

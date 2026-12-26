@@ -1,6 +1,8 @@
 using System.Diagnostics;
+using Avalonia;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Media.Immutable;
 using CommunityToolkit.Mvvm.ComponentModel;
 using KryonDesk.Core.Agent;
 using KryonDesk.Core.Models;
@@ -1243,10 +1245,10 @@ public sealed partial class ChatMessageViewModel : ObservableObject, IDisposable
 
 public sealed partial class PlanStepViewModel : ObservableObject
 {
-    private static readonly IBrush DoneBrush = SolidColorBrush.Parse("#9a9aa6");
-    private static readonly IBrush InProgressBrush = SolidColorBrush.Parse("#f3f4f6");
-    private static readonly IBrush PendingBrush = SolidColorBrush.Parse("#e5e7eb");
-    private static readonly IBrush FailedBrush = SolidColorBrush.Parse("#f87171");
+    private static readonly IBrush DoneBrush = new ImmutableSolidColorBrush(Color.Parse("#9a9aa6"));
+    private static readonly IBrush InProgressBrush = new ImmutableSolidColorBrush(Color.Parse("#f3f4f6"));
+    private static readonly IBrush PendingBrush = new ImmutableSolidColorBrush(Color.Parse("#e5e7eb"));
+    private static readonly IBrush FailedBrush = new ImmutableSolidColorBrush(Color.Parse("#f87171"));
 
     public PlanStepItem Model { get; }
 
@@ -1290,12 +1292,12 @@ public sealed partial class PlanStepViewModel : ObservableObject
 
 public sealed partial class OpenedFileTabViewModel : ObservableObject
 {
-    private static readonly IBrush ActiveBg = SolidColorBrush.Parse("#181822");
+    private static readonly IBrush ActiveBg = new ImmutableSolidColorBrush(Color.Parse("#181822"));
     private static readonly IBrush InactiveBg = Brushes.Transparent;
-    private static readonly IBrush ActiveBorder = SolidColorBrush.Parse("#2f2f3d");
+    private static readonly IBrush ActiveBorder = new ImmutableSolidColorBrush(Color.Parse("#2f2f3d"));
     private static readonly IBrush InactiveBorder = Brushes.Transparent;
-    private static readonly IBrush ActiveFg = SolidColorBrush.Parse("#f3f4f6");
-    private static readonly IBrush InactiveFg = SolidColorBrush.Parse("#9a9aa6");
+    private static readonly IBrush ActiveFg = new ImmutableSolidColorBrush(Color.Parse("#f3f4f6"));
+    private static readonly IBrush InactiveFg = new ImmutableSolidColorBrush(Color.Parse("#9a9aa6"));
 
     public string FullPath { get; }
     public string FileName { get; }
@@ -1356,7 +1358,7 @@ public sealed partial class OpenedFileTabViewModel : ObservableObject
         FileName = sepIdx >= 0 && sepIdx + 1 < fullPath.Length ? fullPath[(sepIdx + 1)..] : Path.GetFileName(fullPath);
         BreadcrumbText = breadcrumbText;
         BadgeGlyph = badgeGlyph;
-        BadgeColorBrush = SolidColorBrush.Parse(badgeColorHex);
+        BadgeColorBrush = KryonDesk.App.Controls.CodeSyntaxHighlighter.GetCachedBrush(badgeColorHex, Brushes.LightGray);
     }
 }
 
@@ -1392,7 +1394,7 @@ public sealed class FileBrowserEntryViewModel
         {
             var badge = KryonDesk.Core.Markdown.FileTypeBadgeHelper.Resolve(name);
             BadgeGlyph = badge.Glyph;
-            BadgeColorBrush = SolidColorBrush.Parse(badge.ColorHex);
+            BadgeColorBrush = KryonDesk.App.Controls.CodeSyntaxHighlighter.GetCachedBrush(badge.ColorHex, Brushes.LightGray);
         }
     }
 }
@@ -1678,8 +1680,8 @@ public sealed class AgyQuotaBucketViewModel
     public bool HasResetLabel => !string.IsNullOrWhiteSpace(ResetLabel);
     public string RemainingText { get; init; } = string.Empty;
     public double RemainingRatio { get; init; }
-    public IBrush RemainingTextBrush { get; init; } = SolidColorBrush.Parse("#9a9aa6");
-    public IBrush RingBrush { get; init; } = SolidColorBrush.Parse("#34d399");
+    public IBrush RemainingTextBrush { get; init; } = KryonDesk.App.Controls.CodeSyntaxHighlighter.GetCachedBrush("#9a9aa6", Brushes.LightGray);
+    public IBrush RingBrush { get; init; } = KryonDesk.App.Controls.CodeSyntaxHighlighter.GetCachedBrush("#34d399", Brushes.LightGray);
 
     public static AgyQuotaBucketViewModel FromModel(AgyQuotaBucket bucket) => new()
     {
@@ -1687,8 +1689,8 @@ public sealed class AgyQuotaBucketViewModel
         ResetLabel = bucket.ResetLabel,
         RemainingText = bucket.RemainingText,
         RemainingRatio = bucket.RemainingRatio,
-        RemainingTextBrush = SolidColorBrush.Parse(bucket.RemainingTextColorHex),
-        RingBrush = SolidColorBrush.Parse(bucket.RingColorHex)
+        RemainingTextBrush = KryonDesk.App.Controls.CodeSyntaxHighlighter.GetCachedBrush(bucket.RemainingTextColorHex, Brushes.LightGray),
+        RingBrush = KryonDesk.App.Controls.CodeSyntaxHighlighter.GetCachedBrush(bucket.RingColorHex, Brushes.LightGray)
     };
 }
 
@@ -1947,45 +1949,137 @@ public sealed class IconColorModeOptionViewModel(IconColorModeDefinition definit
     public override string ToString() => DisplayName;
 }
 
-// Item titik navigasi turn di sisi kiri ChatView (gaya Antigravity)
-public sealed partial class ChatTurnNavDotViewModel : ObservableObject
+// Item baris turn di dalam menu hover kapsul/pill navigasi chat (gaya Antigravity)
+public sealed partial class ChatTurnNavMenuItemViewModel : ObservableObject
 {
-    private static readonly IBrush ActiveBrush = SolidColorBrush.Parse("#f3f4f6");
-    private static readonly IBrush HoverBrush = SolidColorBrush.Parse("#d4d4d8");
-    private static readonly IBrush InactiveBrush = SolidColorBrush.Parse("#4a4a55");
+    private static readonly IBrush ActiveRowBg = new ImmutableSolidColorBrush(Color.Parse("#1c2233"));
+    private static readonly IBrush ActiveTitleBrush = new ImmutableSolidColorBrush(Color.Parse("#f3f4f6"));
+    private static readonly IBrush NormalTitleBrush = new ImmutableSolidColorBrush(Color.Parse("#d4d4d8"));
 
     public ChatTurnSummary Summary { get; }
+    public int TurnNumber => Summary.TurnNumber;
+    public string UserMessageId => Summary.UserMessageId;
+    public int UserMessageIndex => Summary.UserMessageIndex;
+    public string PromptTitle => Summary.PromptTitle;
+    public string TimeText => Summary.Timestamp.ToLocalTime().ToString("h:mm tt", System.Globalization.CultureInfo.InvariantCulture);
+    public string AccessibleName => $"Jump to turn {TurnNumber}: {PromptTitle} ({TimeText})";
+
+    [ObservableProperty] private bool _isActive;
+
+    public IBrush ActiveRowBackground => IsActive ? ActiveRowBg : Brushes.Transparent;
+    public IBrush TitleBrush => IsActive ? ActiveTitleBrush : NormalTitleBrush;
+    public FontWeight TitleWeight => IsActive ? FontWeight.SemiBold : FontWeight.Normal;
+
+    partial void OnIsActiveChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ActiveRowBackground));
+        OnPropertyChanged(nameof(TitleBrush));
+        OnPropertyChanged(nameof(TitleWeight));
+    }
+
+    public ChatTurnNavMenuItemViewModel(ChatTurnSummary summary)
+    {
+        Summary = summary;
+    }
+}
+
+// Item titik / kapsul lonjong navigasi turn di sisi kiri ChatView (gaya Antigravity)
+public sealed partial class ChatTurnNavDotViewModel : ObservableObject
+{
+    private static readonly IBrush ActiveBrush = new ImmutableSolidColorBrush(Color.Parse("#f3f4f6"));
+    private static readonly IBrush HoverBrush = new ImmutableSolidColorBrush(Color.Parse("#d4d4d8"));
+    private static readonly IBrush InactiveBrush = new ImmutableSolidColorBrush(Color.Parse("#4a4a55"));
+
+    public ChatTurnNavNode Node { get; }
+    public bool IsGroup => Node.IsGroup;
+    public IReadOnlyList<ChatTurnNavMenuItemViewModel> Turns { get; }
+    public ChatTurnSummary Summary => Node.Turns[0];
+    public string GroupTitle => Node.GroupTitle;
+    public string GroupSubtitle => Node.GroupSubtitle;
     public int TurnNumber => Summary.TurnNumber;
     public int TotalTurns => Summary.TotalTurns;
     public string UserMessageId => Summary.UserMessageId;
     public int UserMessageIndex => Summary.UserMessageIndex;
+    public string LastUserMessageId => Node.Turns[^1].UserMessageId;
     public string PromptTitle => Summary.PromptTitle;
     public string AssistantSnippet => Summary.AssistantSnippet;
     public bool HasAssistantSnippet => !string.IsNullOrWhiteSpace(Summary.AssistantSnippet);
-    public string CounterText => $"{TurnNumber} of {TotalTurns}";
+    public string CounterText => $"{Summary.TurnNumber} of {Summary.TotalTurns}";
     public string TimeText => Summary.Timestamp.ToLocalTime().ToString("h:mm tt", System.Globalization.CultureInfo.InvariantCulture);
+    public string AccessibleName => IsGroup
+        ? $"{GroupTitle} ({GroupSubtitle})"
+        : $"Jump to turn {TurnNumber} of {TotalTurns}: {PromptTitle}";
 
     [ObservableProperty] private bool _isActive;
     [ObservableProperty] private bool _isHovered;
 
     public IBrush DotBrush => IsActive ? ActiveBrush : (IsHovered ? HoverBrush : InactiveBrush);
-    public double DotSize => IsActive || IsHovered ? 6.5 : 5.0;
+    public double DotWidth => IsGroup ? (IsActive || IsHovered ? 6.0 : 4.5) : (IsActive || IsHovered ? 6.5 : 5.0);
+    public double DotHeight => IsGroup ? Math.Clamp(13.0 + Math.Min(Turns.Count, 20) * 0.35, 14.0, 20.0) : (IsActive || IsHovered ? 6.5 : 5.0);
+    public CornerRadius DotCornerRadius => IsGroup ? new CornerRadius(3) : new CornerRadius(4);
+    public ChatTurnNavMenuItemViewModel ActiveOrFirstTurn => Turns.FirstOrDefault(t => t.IsActive) ?? Turns[0];
+
+    public bool ContainsMessageId(string? userMessageId)
+    {
+        if (string.IsNullOrWhiteSpace(userMessageId))
+        {
+            return false;
+        }
+
+        for (var i = 0; i < Turns.Count; i++)
+        {
+            if (string.Equals(Turns[i].UserMessageId, userMessageId, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public bool UpdateActiveMessageId(string? userMessageId)
+    {
+        var anyMatched = false;
+        for (var i = 0; i < Turns.Count; i++)
+        {
+            var matched = !string.IsNullOrWhiteSpace(userMessageId) &&
+                          string.Equals(Turns[i].UserMessageId, userMessageId, StringComparison.Ordinal);
+            if (Turns[i].IsActive != matched)
+            {
+                Turns[i].IsActive = matched;
+            }
+            if (matched)
+            {
+                anyMatched = true;
+            }
+        }
+
+        if (IsActive != anyMatched)
+        {
+            IsActive = anyMatched;
+        }
+
+        return anyMatched;
+    }
 
     partial void OnIsActiveChanged(bool value)
     {
         OnPropertyChanged(nameof(DotBrush));
-        OnPropertyChanged(nameof(DotSize));
+        OnPropertyChanged(nameof(DotWidth));
+        OnPropertyChanged(nameof(DotHeight));
     }
 
     partial void OnIsHoveredChanged(bool value)
     {
         OnPropertyChanged(nameof(DotBrush));
-        OnPropertyChanged(nameof(DotSize));
+        OnPropertyChanged(nameof(DotWidth));
+        OnPropertyChanged(nameof(DotHeight));
     }
 
-    public ChatTurnNavDotViewModel(ChatTurnSummary summary)
+    public ChatTurnNavDotViewModel(ChatTurnNavNode node)
     {
-        Summary = summary;
+        Node = node;
+        Turns = node.Turns.Select(t => new ChatTurnNavMenuItemViewModel(t)).ToList();
     }
 }
 

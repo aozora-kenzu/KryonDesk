@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.6] - 2026-12-26
+Fix file-viewer crash, grouped turn nav pills, inline pill alignment & ACP command labels.
+
+### Added
+- **Grouped Turn Navigation Pills, Interactive Hover Menus & Keyboard Accessibility (`ChatTurnNavigatorHelper`, `UiModels`, `MainWindowViewModel`, `ChatView.axaml`, `ChatView.axaml.cs`):** Automatically clusters older turns into vertical capsule/pill indicators when a conversation exceeds 14 turns (keeping the 9 latest turns as individual dots, capped at 14 rail nodes), displays a scrollable interactive hover menu for grouped pills (`Title`, local date/time range, turn count, clickable `time + prompt` rows), makes single-dot hover highlight cards clickable with a fixed hover-close timer (`_scheduledTurnNavCloseVersion`), and enables full keyboard focus with descriptive `AutomationProperties.Name` labels across rail dots, preview cards, and group menu rows.
+- **Dynamic Maximize / Restore Window Icon (`Assets/Icons/window-restore.svg`, `IconColorModeCatalog`, `MainWindow.axaml`, `MainWindow.axaml.cs`):** Added a Hugeicons-style `window-restore` icon (registered for semantic colorful mode) and synced the titlebar Maximize/Restore button's icon, tooltip, and accessible name live with `WindowState`.
+
+### Fixed
+- **Side Panel File Viewer Cross-Thread Brush Crash (`MainWindowViewModel.FileViewer`, `UiModels`, `AppIconThemeManager`, `FilePreviewEditorControl`, `MarkdownView`):** Fixed an unhandled `InvalidOperationException` (`Avalonia.Media.Brush.AddRefOnCompositor`) when clicking local file links in chat by returning plain tuples from `Task.Run` in `RefreshFileBrowserAsync`, constructing `FileBrowserEntryViewModel` on the UI thread, and switching shared/static/badge brushes and pens to `ImmutableSolidColorBrush` / `ImmutablePen`.
+- **Inline Code Pill Offset Shift After `LineBreak` (`MarkdownView`):** Fixed characters overflowing out of inline code pills (and shifted link hit-test ranges) after soft line breaks by measuring Avalonia's actual `LineBreak` text length (`"\r\n"` on Windows) via `GetLineBreakTextLength()` instead of hardcoding `offset += 1`.
+- **Misclassified ACP PowerShell `"Editing"` Labels & Raw Command Summaries (`AgentActivityFormatter`, `CopilotAcpClient`, `AgyAcpClient`):** Centralized ACP tool classification in `ClassifyAcpToolKind` so `execute` commands containing `Write-Output` are classified as `Git`/`Command` instead of `Edit`, expanded `SummarizeCommand` for compound PowerShell pipelines (`git show`, `Select-String`, `Get-Content` with filename extraction, `Get-ChildItem`, and safe fallback `"Ran PowerShell command"`), and added `Checked` / `Searched` → gerund conversions in `FormatLiveAction`.
+
 ## [2.1.5] - 2026-12-26
 Fix disabled provider restoration & narrow-window composer layout.
 

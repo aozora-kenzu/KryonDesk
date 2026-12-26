@@ -385,40 +385,36 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         ? "Load 1 earlier message"
         : $"Load earlier messages ({EarlierMessagesCount} more)";
 
+    private string? _activeTurnUserMessageId;
+    private int _totalTurnCount;
+
     public ObservableCollection<ChatTurnNavDotViewModel> TurnNavDots { get; } = [];
-    public bool HasTurnNavDots => TurnNavDots.Count >= 2;
+    public bool HasTurnNavDots => _totalTurnCount >= 2;
 
     public void RefreshTurnNavDots(string? preferredActiveUserMessageId = null)
     {
-        var activeId = preferredActiveUserMessageId
-                       ?? TurnNavDots.FirstOrDefault(d => d.IsActive)?.UserMessageId;
+        var activeId = preferredActiveUserMessageId ?? _activeTurnUserMessageId;
         var summaries = ChatTurnNavigatorHelper.BuildTurns(_activeConversation.Messages);
+        _totalTurnCount = summaries.Count;
+        var nodes = ChatTurnNavigatorHelper.BuildNavNodes(summaries, _activeConversation.Title);
+
         TurnNavDots.Clear();
-        ChatTurnNavDotViewModel? matched = null;
-        foreach (var summary in summaries)
+        foreach (var node in nodes)
         {
-            var dot = new ChatTurnNavDotViewModel(summary);
-            if (activeId is not null && string.Equals(dot.UserMessageId, activeId, StringComparison.Ordinal))
-            {
-                matched = dot;
-            }
-            TurnNavDots.Add(dot);
+            TurnNavDots.Add(new ChatTurnNavDotViewModel(node));
         }
 
-        if (matched is not null)
-        {
-            matched.IsActive = true;
-        }
-        else if (TurnNavDots.Count > 0)
-        {
-            TurnNavDots[^1].IsActive = true;
-        }
+        var resolvedActiveId = activeId is not null && summaries.Any(s => string.Equals(s.UserMessageId, activeId, StringComparison.Ordinal))
+            ? activeId
+            : (summaries.Count > 0 ? summaries[^1].UserMessageId : null);
+        SetActiveTurnByMessageId(resolvedActiveId);
 
         OnPropertyChanged(nameof(HasTurnNavDots));
     }
 
     public void SetActiveTurnByMessageId(string? userMessageId)
     {
+        _activeTurnUserMessageId = userMessageId;
         if (string.IsNullOrWhiteSpace(userMessageId) || TurnNavDots.Count == 0)
         {
             return;
@@ -426,11 +422,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         foreach (var dot in TurnNavDots)
         {
-            var shouldBeActive = string.Equals(dot.UserMessageId, userMessageId, StringComparison.Ordinal);
-            if (dot.IsActive != shouldBeActive)
-            {
-                dot.IsActive = shouldBeActive;
-            }
+            dot.UpdateActiveMessageId(userMessageId);
         }
     }
 

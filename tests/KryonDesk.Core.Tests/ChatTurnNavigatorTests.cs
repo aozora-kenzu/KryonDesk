@@ -96,4 +96,90 @@ public sealed class ChatTurnNavigatorTests
         Assert.Equal("[Image] screen.png", turns[0].PromptTitle);
         Assert.Equal("2 attachments", turns[1].PromptTitle);
     }
+
+    [Fact]
+    public void BuildNavNodes_ShortChat_KeepsAllTurnsAsSingleDots()
+    {
+        var baseTime = new DateTimeOffset(2026, 12, 25, 10, 0, 0, TimeSpan.Zero);
+        var turns = Enumerable.Range(1, ChatTurnNavigatorHelper.DefaultMaxVisibleNodes)
+            .Select(i => new ChatTurnSummary(i, ChatTurnNavigatorHelper.DefaultMaxVisibleNodes, $"u{i}", (i - 1) * 2, $"Prompt {i}", $"Reply {i}", baseTime.AddMinutes(i * 3)))
+            .ToList();
+
+        var nodes = ChatTurnNavigatorHelper.BuildNavNodes(turns, "Short Chat");
+
+        Assert.Equal(turns.Count, nodes.Count);
+        Assert.All(nodes, n => Assert.False(n.IsGroup));
+    }
+
+    [Fact]
+    public void BuildNavNodes_LongChat_GroupsOlderTurnsIntoPillsAndKeepsRecentDots()
+    {
+        var baseTime = new DateTimeOffset(2026, 12, 25, 10, 0, 0, TimeSpan.Zero);
+        var total = 30;
+        var turns = Enumerable.Range(1, total)
+            .Select(i => new ChatTurnSummary(i, total, $"u{i}", (i - 1) * 2, $"Prompt {i}", $"Reply {i}", baseTime.AddMinutes(i * 5)))
+            .ToList();
+
+        var nodes = ChatTurnNavigatorHelper.BuildNavNodes(turns, "Long Chat");
+
+        Assert.True(nodes.Count <= ChatTurnNavigatorHelper.DefaultMaxVisibleNodes);
+        Assert.Contains(nodes, n => n.IsGroup);
+
+        var recent = nodes.TakeLast(ChatTurnNavigatorHelper.DefaultKeepRecentSingleCount).ToList();
+        Assert.All(recent, n => Assert.False(n.IsGroup));
+        Assert.Equal(
+            turns.TakeLast(ChatTurnNavigatorHelper.DefaultKeepRecentSingleCount).Select(t => t.UserMessageId),
+            recent.Select(n => n.Turns[0].UserMessageId));
+
+        var flattened = nodes.SelectMany(n => n.Turns).Select(t => t.UserMessageId).ToList();
+        Assert.Equal(turns.Select(t => t.UserMessageId), flattened);
+    }
+
+    [Fact]
+    public void BuildNavNodes_SplitsByTimeGapAndFormatsSubtitleLikeAntigravity()
+    {
+        var localOffset = TimeZoneInfo.Local.GetUtcOffset(new DateTime(2026, 12, 25, 18, 34, 0));
+        var session1Start = new DateTimeOffset(2026, 12, 25, 18, 34, 0, localOffset);
+        var session2Start = new DateTimeOffset(2026, 12, 25, 22, 0, 0, localOffset);
+
+        var turns = new List<ChatTurnSummary>();
+        for (var i = 0; i < 10; i++)
+        {
+            turns.Add(new ChatTurnSummary(i + 1, 28, $"s1-{i}", i * 2, $"Session 1 #{i + 1}", "", session1Start.AddMinutes(i * 5)));
+        }
+        for (var i = 0; i < 9; i++)
+        {
+            turns.Add(new ChatTurnSummary(11 + i, 28, $"s2-{i}", (10 + i) * 2, $"Session 2 #{i + 1}", "", session2Start.AddMinutes(i * 4)));
+        }
+        for (var i = 0; i < 9; i++)
+        {
+            turns.Add(new ChatTurnSummary(20 + i, 28, $"r-{i}", (19 + i) * 2, $"Recent #{i + 1}", "", session2Start.AddMinutes(40 + i * 2)));
+        }
+
+        var nodes = ChatTurnNavigatorHelper.BuildNavNodes(turns, "Enhancing KryonDesk UI");
+        var groups = nodes.Where(n => n.IsGroup).ToList();
+
+        Assert.True(groups.Count >= 2);
+        Assert.Equal("Enhancing KryonDesk UI", groups[0].GroupTitle);
+        Assert.Contains("Fri, Dec 25", groups[0].GroupSubtitle);
+        Assert.Contains("–", groups[0].GroupSubtitle);
+        Assert.Contains("10 turns", groups[0].GroupSubtitle);
+        Assert.Contains("9 turns", groups[1].GroupSubtitle);
+    }
+
+    [Fact]
+    public void BuildNavNodes_VeryLongChat_CapsVisibleNodesAtMaximum()
+    {
+        var baseTime = new DateTimeOffset(2026, 12, 25, 1, 0, 0, TimeSpan.Zero);
+        var total = 120;
+        var turns = Enumerable.Range(1, total)
+            .Select(i => new ChatTurnSummary(i, total, $"u{i}", (i - 1) * 2, $"Prompt {i}", $"Reply {i}", baseTime.AddMinutes(i * 15)))
+            .ToList();
+
+        var nodes = ChatTurnNavigatorHelper.BuildNavNodes(turns, "Mega Session");
+
+        Assert.True(nodes.Count <= ChatTurnNavigatorHelper.DefaultMaxVisibleNodes);
+        var flattened = nodes.SelectMany(n => n.Turns).Select(t => t.UserMessageId).ToList();
+        Assert.Equal(turns.Select(t => t.UserMessageId), flattened);
+    }
 }

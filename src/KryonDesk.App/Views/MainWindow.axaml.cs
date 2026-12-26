@@ -164,6 +164,10 @@ public sealed partial class MainWindow : Window
             CaptureNormalBounds();
             ClampPanelsToCurrentWindowWidth();
         }
+        else if (change.Property == WindowStateProperty)
+        {
+            UpdateMaximizeRestoreVisual();
+        }
     }
 
     private void OnWindowOpened(object? sender, EventArgs e)
@@ -214,6 +218,7 @@ public sealed partial class MainWindow : Window
                 WindowState = Avalonia.Controls.WindowState.Maximized;
             }
         }
+        UpdateMaximizeRestoreVisual();
     }
 
     private void OnWindowClosing(object? sender, WindowClosingEventArgs e)
@@ -401,6 +406,21 @@ public sealed partial class MainWindow : Window
         => WindowState = WindowState == Avalonia.Controls.WindowState.Maximized
             ? Avalonia.Controls.WindowState.Normal
             : Avalonia.Controls.WindowState.Maximized;
+
+    private void UpdateMaximizeRestoreVisual()
+    {
+        var isMaximized = WindowState == Avalonia.Controls.WindowState.Maximized;
+        if (MaximizeRestoreIcon is not null)
+        {
+            MaximizeRestoreIcon.IconName = isMaximized ? "window-restore" : "square";
+        }
+        if (MaximizeRestoreButton is not null)
+        {
+            var label = isMaximized ? "Restore" : "Maximize";
+            ToolTip.SetTip(MaximizeRestoreButton, label);
+            Avalonia.Automation.AutomationProperties.SetName(MaximizeRestoreButton, label);
+        }
+    }
 
     private void OnCloseClick(object? sender, RoutedEventArgs e)
         => Close();
