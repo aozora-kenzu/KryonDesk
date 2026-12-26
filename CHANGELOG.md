@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ## [2.1.6] - 2026-12-26
-Fix file-viewer crash, grouped turn nav pills, inline pill alignment & ACP command labels.
+Fix file-viewer crash, grouped turn pills, inline pills & ACP labels.
 
 ### Added
 - **Grouped Turn Navigation Pills, Interactive Hover Menus & Keyboard Accessibility (`ChatTurnNavigatorHelper`, `UiModels`, `MainWindowViewModel`, `ChatView.axaml`, `ChatView.axaml.cs`):** Automatically clusters older turns into vertical capsule/pill indicators when a conversation exceeds 14 turns (keeping the 9 latest turns as individual dots, capped at 14 rail nodes), displays a scrollable interactive hover menu for grouped pills (`Title`, local date/time range, turn count, clickable `time + prompt` rows), makes single-dot hover highlight cards clickable with a fixed hover-close timer (`_scheduledTurnNavCloseVersion`), and enables full keyboard focus with descriptive `AutomationProperties.Name` labels across rail dots, preview cards, and group menu rows.
