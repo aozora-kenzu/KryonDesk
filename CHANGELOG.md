@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.8] - 2026-12-26
+Responsive chat tables, code wrap/scrollbars, theme tokens & UI refactors.
+
+### Added
+- **First-Run Quick Start Onboarding Card (`ChatView.axaml`, `MainWindowViewModel`, `MainWindowViewModel.Accounts`):** Added a lightweight 3-step Quick Start checklist on the empty chat canvas (`NeedsProviderSetup`) guiding new users to connect an AI account or API key, pick a local project/SSH host, and send prompts or launch `/swarm`, updating live as accounts and providers are configured.
+- **Code Block Word-Wrap Toggle (`MarkdownCodeBlockRenderer`, `CodeBlockEditorControl`):** Added a per-block **`Wrap` / `Wrapped`** button in the Markdown code header to toggle word-wrapping on long single-line commands directly in place without horizontal scrolling.
+- **Keyboard Accessibility Labels (`Views/*.axaml`, `MarkdownCodeBlockRenderer`):** Added `AutomationProperties.Name` across key interactive UI controls, onboarding steps, and code block actions.
+
+### Changed
+- **Modular ViewModel & Markdown Renderer Refactoring (`MainWindowViewModel.*.cs`, `Controls/Markdown/*.cs`):** Split `MainWindowViewModel` into focused domain partials (`Navigation`, `Workspace`, `Composer`, `ChatSession`, `SettingsAndUsage`, `AutomationsAndPlugins`, `Copilot`) and extracted `MarkdownView` into dedicated rendering modules (`MarkdownBlockEquality`, `MarkdownInlineEngine`, `MarkdownCodeBlockRenderer`, `MarkdownTableRenderer`) for cleaner maintainability.
+- **Antigravity Dark (OLED) Theme Resource Consolidation (`AntigravityDarkTheme.axaml`, `Views/*.axaml`):** Expanded semantic surface, border, and typography brushes in `AntigravityDarkTheme.axaml` and migrated hardcoded hex colors across `MainWindow.axaml`, `ChatView.axaml`, `PluginsView.axaml`, `AutomationsView.axaml`, and `SwarmView.axaml` to `{DynamicResource ...}` tokens.
+- **Shared Pooled `HttpClient` Factory (`SharedHttpClientFactory`, `MainWindowViewModel.AutomationsAndPlugins`, `MainWindowViewModel.SettingsAndUsage`):** Replaced ad-hoc `HttpClient` instantiation in automation webhook delivery and live currency rate refreshes with a shared `SocketsHttpHandler`-backed client featuring periodic DNS rotation (`PooledConnectionLifetime = 2m`) and per-call `CancellationToken` timeouts.
+
+### Fixed
+- **Responsive Markdown Tables & Non-Overlay Code Scrollbars (`MarkdownTableLayoutHelper`, `MarkdownTableRenderer`, `CodeBlockEditorControl`):** Fixed wide Markdown tables clipping at the right edge of the chat canvas by measuring visible text lengths (ignoring raw `file:///` URLs) so standard tables fit the viewport and wrap cleanly without horizontal scrollbars, while extra-wide tables fall back to non-overlay horizontal scrolling (`AllowAutoHide = false`) with `Shift + MouseWheel` support; forced non-overlay horizontal scrollbars (`AllowAutoHide = false`) and bottom text margin in `CodeBlockEditorControl` so single-line commands are never obscured by floating scrollbars.
+- **Safe Attachment & Message Disposal Ordering (`ChatMessageWindowHelper`, `UiModels`, `MainWindowViewModel.Rewind`):** Added `ChatMessageWindowHelper.ClearAndDispose` and idempotent `IsDisposed` guards on `AttachmentViewModel` and `ChatMessageViewModel` so items are removed from UI collections before disposing `Bitmap` thumbnails, preventing disposed-resource access during rewind, session switching, or window trimming.
+
 ## [2.1.7] - 2026-12-26
 Harden fail-closed shell permissions & idempotent HTTP retry safety.
 

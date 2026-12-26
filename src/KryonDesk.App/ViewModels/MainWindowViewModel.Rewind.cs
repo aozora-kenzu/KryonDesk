@@ -156,11 +156,7 @@ public sealed partial class MainWindowViewModel
         OnPropertyChanged(nameof(HasSessionDiffs));
 
         // Pulihkan teks & lampiran prompt dari turn yang di-rewind ke composer agar siap diedit & dikirim ulang
-        foreach (var existingAtt in Attachments)
-        {
-            existingAtt.Dispose();
-        }
-        Attachments.Clear();
+        ChatMessageWindowHelper.ClearAndDispose(Attachments);
         foreach (var att in result.RestoredAttachments)
         {
             Attachments.Add(new AttachmentViewModel(att, _store.Paths.DataDirectory));

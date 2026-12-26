@@ -51,6 +51,24 @@
     <SolidColorBrush x:Key="AccentPurpleBrush" Color="{StaticResource AccentPurpleColor}" />
     <SolidColorBrush x:Key="CtaPrimaryBrush" Color="{StaticResource CtaPrimaryColor}" />
 
+    <!-- Surface, border, dan teks semantik tambahan agar Views AXAML bebas hex hardcoded -->
+    <SolidColorBrush x:Key="BgCodeSurfaceBrush" Color="#0c0c10" />
+    <SolidColorBrush x:Key="BgCardAltBrush" Color="#0f0f13" />
+    <SolidColorBrush x:Key="BgRowSurfaceBrush" Color="#111116" />
+    <SolidColorBrush x:Key="BgPanelDeepBrush" Color="#121216" />
+    <SolidColorBrush x:Key="BgChipSurfaceBrush" Color="#14141b" />
+    <SolidColorBrush x:Key="BgSubtleSurfaceBrush" Color="#1a1a22" />
+    <SolidColorBrush x:Key="BgDividerHoverBrush" Color="#1d1d24" />
+    <SolidColorBrush x:Key="BorderCardBrush" Color="#22222a" />
+    <SolidColorBrush x:Key="BorderMutedBrush" Color="#262630" />
+    <SolidColorBrush x:Key="BorderInteractiveBrush" Color="#2a2a38" />
+    <SolidColorBrush x:Key="TextPureWhiteBrush" Color="#ffffff" />
+    <SolidColorBrush x:Key="TextBodyBrush" Color="#e5e7eb" />
+    <SolidColorBrush x:Key="TextContentBrush" Color="#d4d4d8" />
+    <SolidColorBrush x:Key="TextSubtleLightBrush" Color="#a1a1aa" />
+    <SolidColorBrush x:Key="TextIconMutedBrush" Color="#71717a" />
+    <SolidColorBrush x:Key="TextFaintBrush" Color="#52525b" />
+
     <!-- Override resource Fluent agar control bawaan selaras OLED dark -->
     <SolidColorBrush x:Key="SystemControlBackgroundAltHighBrush" Color="#000000" />
     <SolidColorBrush x:Key="TextControlBackground" Color="#141417" />

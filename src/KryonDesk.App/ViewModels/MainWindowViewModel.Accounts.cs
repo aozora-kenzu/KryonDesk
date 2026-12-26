@@ -159,11 +159,15 @@ public sealed partial class MainWindowViewModel
     {
         OnPropertyChanged(nameof(AgyCliStatusBrush));
         NotifyAgyActionStatesChanged();
+        OnPropertyChanged(nameof(HasAnyConfiguredProvider));
+        OnPropertyChanged(nameof(NeedsProviderSetup));
     }
     partial void OnIsCopilotCliInstalledChanged(bool value)
     {
         OnPropertyChanged(nameof(CopilotCliStatusBrush));
         NotifyCopilotActionStatesChanged();
+        OnPropertyChanged(nameof(HasAnyConfiguredProvider));
+        OnPropertyChanged(nameof(NeedsProviderSetup));
     }
     partial void OnIsCopilotPortableInstalledChanged(bool value) => NotifyCopilotActionStatesChanged();
     partial void OnIsCopilotUpdateAvailableChanged(bool value) => NotifyCopilotActionStatesChanged();
@@ -231,6 +235,8 @@ public sealed partial class MainWindowViewModel
         OnPropertyChanged(nameof(ShowCopilotQuotaInUsageCard));
         OnPropertyChanged(nameof(ActiveModelIconName));
         OnPropertyChanged(nameof(ActiveModelIconBrush));
+        OnPropertyChanged(nameof(HasAnyConfiguredProvider));
+        OnPropertyChanged(nameof(NeedsProviderSetup));
     }
 
     private void SyncAccountProviderToggleStates()

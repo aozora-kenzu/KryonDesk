@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 using AvaloniaEdit;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Rendering;
@@ -73,6 +74,8 @@ public sealed class CodeBlockEditorControl : UserControl
     private readonly SyntaxHighlightColorizer _colorizer;
     private string _currentText = string.Empty;
 
+    public bool IsWordWrapEnabled => _editor.WordWrap;
+
     public CodeBlockEditorControl(FontFamily mono, double fontSize = 12.0)
     {
         var bg = CodeSyntaxHighlighter.GetCachedBrush("#0d0d10", Brushes.Black);
@@ -97,13 +100,17 @@ public sealed class CodeBlockEditorControl : UserControl
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
 
+        // Paksa non-overlay scrollbar agar horizontal scrollbar berada di baris terpisah di bawah teks (tidak pernah menutupi command 1 baris)
+        ScrollViewer.SetAllowAutoHide(_editor, false);
+        _editor.TemplateApplied += OnEditorTemplateApplied;
+
         _editor.Options.EnableHyperlinks = false;
         _editor.Options.EnableEmailHyperlinks = false;
         _editor.Options.HighlightCurrentLine = false;
         _editor.Options.ShowEndOfLine = false;
         _editor.Options.AllowScrollBelowDocument = false;
 
-        // Beri jarak lega antara kolom nomor baris, garis pemisah, dan area teks kode
+        // Beri jarak lega antara kolom nomor baris, garis pemisah, area teks kode, serta ruang bawah untuk descender + scrollbar non-overlay
         foreach (var margin in _editor.TextArea.LeftMargins)
         {
             if (margin is Control ctrl && ctrl.GetType().Name.Contains("LineNumber", StringComparison.OrdinalIgnoreCase))
@@ -111,7 +118,7 @@ public sealed class CodeBlockEditorControl : UserControl
                 ctrl.Margin = new Thickness(0, 0, 8, 0);
             }
         }
-        _editor.TextArea.TextView.Margin = new Thickness(12, 0, 12, 0);
+        _editor.TextArea.TextView.Margin = new Thickness(12, 0, 12, 6);
 
         _editor.TextArea.SelectionBrush = selectionBg;
         _editor.TextArea.TextView.LineTransformers.Add(_colorizer);
@@ -120,9 +127,37 @@ public sealed class CodeBlockEditorControl : UserControl
         Content = new Border
         {
             Background = bg,
-            Padding = new Thickness(12, 10, 14, 10),
+            Padding = new Thickness(12, 10, 14, 8),
             Child = _editor
         };
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        EnsureNonOverlayScrollViewer();
+    }
+
+    private void OnEditorTemplateApplied(object? sender, TemplateAppliedEventArgs e)
+    {
+        if (e.NameScope.Find<ScrollViewer>("PART_ScrollViewer") is { } sv)
+        {
+            ConfigureInnerScrollViewer(sv);
+        }
+    }
+
+    private void EnsureNonOverlayScrollViewer()
+    {
+        var sv = _editor.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault();
+        if (sv is not null)
+        {
+            ConfigureInnerScrollViewer(sv);
+        }
+    }
+
+    private static void ConfigureInnerScrollViewer(ScrollViewer sv)
+    {
+        sv.AllowAutoHide = false;
     }
 
     public void SetFontFamily(FontFamily mono)
@@ -134,6 +169,13 @@ public sealed class CodeBlockEditorControl : UserControl
     public void SetFontSize(double fontSize)
     {
         _editor.FontSize = fontSize;
+        _editor.TextArea.TextView.Redraw();
+    }
+
+    public void SetWordWrap(bool wrap)
+    {
+        _editor.WordWrap = wrap;
+        _editor.HorizontalScrollBarVisibility = wrap ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
         _editor.TextArea.TextView.Redraw();
     }
 

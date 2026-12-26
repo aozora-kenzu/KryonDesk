@@ -4,67 +4,67 @@
              xmlns:models="using:KryonDesk.Core.Models"
              x:Class="KryonDesk.App.Views.AutomationsView">
 
-  <Grid Background="#000000" Margin="28,22">
+  <Grid Background="{DynamicResource BgCanvasBrush}" Margin="28,22">
     <Grid RowDefinitions="Auto,*" MaxWidth="1060" HorizontalAlignment="Stretch">
 
       <StackPanel Grid.Row="0" Spacing="4" Margin="0,0,0,18">
         <StackPanel Orientation="Horizontal" Spacing="10">
-          <controls:SvgIcon IconName="clock" Width="20" Height="20" Foreground="#60a5fa" />
-          <TextBlock Text="Automations" FontSize="20" FontWeight="SemiBold" Foreground="#f3f4f6" />
+          <controls:SvgIcon IconName="clock" Width="20" Height="20" Foreground="{DynamicResource AccentBlueBrush}" />
+          <TextBlock Text="Automations" FontSize="20" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
         </StackPanel>
         <TextBlock Text="Schedule recurring AI prompts with persisted execution history and Telegram, Discord, or custom HTTPS webhook alerts."
-                   FontSize="12" Foreground="#9a9aa6" />
+                   FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
       </StackPanel>
 
       <Grid Grid.Row="1" ColumnDefinitions="360,*" ColumnSpacing="18">
 
         <!-- Form Create Automation -->
         <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto">
-          <Border Background="#121216" BorderBrush="#24242a" BorderThickness="1" CornerRadius="12" Padding="16" VerticalAlignment="Top">
+          <Border Background="{DynamicResource BgPanelDeepBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="16" VerticalAlignment="Top">
             <StackPanel Spacing="12">
-              <TextBlock Text="New Automation" FontSize="13.5" FontWeight="SemiBold" Foreground="#f3f4f6" />
+              <TextBlock Text="New Automation" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
 
               <StackPanel Spacing="4">
-                <TextBlock Text="Name" FontSize="11.5" Foreground="#9a9aa6" />
+                <TextBlock Text="Name" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" />
                 <TextBox Text="{Binding AutoName, Mode=TwoWay}" PlaceholderText="e.g. Daily Code Audit" />
               </StackPanel>
 
               <StackPanel Spacing="4">
-                <TextBlock Text="Interval (minutes)" FontSize="11.5" Foreground="#9a9aa6" />
+                <TextBlock Text="Interval (minutes)" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" />
                 <NumericUpDown Value="{Binding AutoIntervalMinutes, Mode=TwoWay}" Minimum="1" Maximum="10080" Increment="15" />
               </StackPanel>
 
               <StackPanel Spacing="4">
-                <TextBlock Text="Cron Expression (optional)" FontSize="11.5" Foreground="#9a9aa6" />
+                <TextBlock Text="Cron Expression (optional)" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" />
                 <TextBox Text="{Binding AutoCronExpression, Mode=TwoWay}" PlaceholderText="e.g. 0 9 * * 1-5 (Mon-Fri 09:00)" />
               </StackPanel>
 
               <StackPanel Spacing="4">
-                <TextBlock Text="Prompt" FontSize="11.5" Foreground="#9a9aa6" />
+                <TextBlock Text="Prompt" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" />
                 <TextBox Text="{Binding AutoPrompt, Mode=TwoWay}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="96"
                          PlaceholderText="Describe the task KryonDesk should execute..." />
               </StackPanel>
 
-              <Border Background="#0e0e10" BorderBrush="#24242a" BorderThickness="1" CornerRadius="8" Padding="11">
+              <Border Background="{DynamicResource BgSidebarBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8" Padding="11">
                 <StackPanel Spacing="9">
-                  <TextBlock Text="External Notification (Encrypted DPAPI)" FontSize="11.5" FontWeight="Medium" Foreground="#a78bfa" />
+                  <TextBlock Text="External Notification (Encrypted DPAPI)" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource AccentPurpleBrush}" />
                   <ComboBox ItemsSource="{Binding AvailableAutomationNotificationKinds}"
                             SelectedItem="{Binding AutoNotificationKind, Mode=TwoWay}"
                             HorizontalAlignment="Stretch" />
 
                   <StackPanel Spacing="6" IsVisible="{Binding IsAutoTelegramSelected}">
                     <StackPanel Spacing="3">
-                      <TextBlock Text="Bot Token" FontSize="11" Foreground="#9a9aa6" />
+                      <TextBlock Text="Bot Token" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
                       <TextBox Text="{Binding AutoTelegramBotToken, Mode=TwoWay}" PasswordChar="•" PlaceholderText="123456:ABC-DEF..." />
                     </StackPanel>
                     <StackPanel Spacing="3">
-                      <TextBlock Text="Chat ID" FontSize="11" Foreground="#9a9aa6" />
+                      <TextBlock Text="Chat ID" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
                       <TextBox Text="{Binding AutoTelegramChatId, Mode=TwoWay}" PlaceholderText="-1001234567890" />
                     </StackPanel>
                   </StackPanel>
 
                   <StackPanel Spacing="3" IsVisible="{Binding IsAutoWebhookUrlSelected}">
-                    <TextBlock Text="HTTPS Webhook URL" FontSize="11" Foreground="#9a9aa6" />
+                    <TextBlock Text="HTTPS Webhook URL" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
                     <TextBox Text="{Binding AutoWebhookUrl, Mode=TwoWay}" PasswordChar="•" PlaceholderText="https://..." />
                   </StackPanel>
 
@@ -83,7 +83,7 @@
               <Button Classes="PrimaryBtn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                       Command="{Binding AddAutomationCommand}">
                 <StackPanel Orientation="Horizontal" Spacing="7">
-                  <controls:SvgIcon IconName="plus" Width="14" Height="14" Foreground="#ffffff" />
+                  <controls:SvgIcon IconName="plus" Width="14" Height="14" Foreground="{DynamicResource TextPureWhiteBrush}" />
                   <TextBlock Text="Create Automation" FontSize="12.5" />
                 </StackPanel>
               </Button>
@@ -97,17 +97,17 @@
             <ItemsControl ItemsSource="{Binding AutomationsList}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate DataType="models:AutomationTask">
-                  <Border Background="#121216" BorderBrush="#24242a" BorderThickness="1" CornerRadius="12" Padding="15" Margin="0,0,0,10">
+                  <Border Background="{DynamicResource BgPanelDeepBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="15" Margin="0,0,0,10">
                     <StackPanel Spacing="9">
                       <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                         <StackPanel Grid.Column="0" Spacing="3">
                           <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold" Foreground="#f3f4f6" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
                             <Border IsVisible="{Binding HasNotificationConfigured}" Background="#241c38" BorderBrush="#4c3575" BorderThickness="1" CornerRadius="5" Padding="6,1" VerticalAlignment="Center">
                               <TextBlock Text="{Binding NotificationBadgeText}" FontSize="10" Foreground="#c4b5fd" />
                             </Border>
                           </StackPanel>
-                          <TextBlock Text="{Binding ScheduleExpression}" FontSize="11" Foreground="#60a5fa" />
+                          <TextBlock Text="{Binding ScheduleExpression}" FontSize="11" Foreground="{DynamicResource AccentBlueBrush}" />
                         </StackPanel>
 
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Top">
@@ -120,7 +120,7 @@
                                   Command="{Binding $parent[UserControl].DataContext.RunAutomationNowCommand}"
                                   CommandParameter="{Binding}">
                             <StackPanel Orientation="Horizontal" Spacing="5">
-                              <controls:SvgIcon IconName="play" Width="12" Height="12" Foreground="#34d399" />
+                              <controls:SvgIcon IconName="play" Width="12" Height="12" Foreground="{DynamicResource AccentGreenBrush}" />
                               <TextBlock Text="Run" FontSize="11.5" />
                             </StackPanel>
                           </Button>
@@ -129,22 +129,22 @@
                                   CommandParameter="{Binding}">
                             <TextBlock Text="{Binding Enabled, StringFormat='On: {0}'}" FontSize="11.5" />
                           </Button>
-                          <Button Classes="IconBtn" ToolTip.Tip="Delete automation"
+                          <Button Classes="IconBtn" ToolTip.Tip="Delete automation" AutomationProperties.Name="Delete automation"
                                   Command="{Binding $parent[UserControl].DataContext.DeleteAutomationCommand}"
                                   CommandParameter="{Binding}">
-                            <controls:SvgIcon IconName="trash" Width="14" Height="14" Foreground="#f87171" />
+                            <controls:SvgIcon IconName="trash" Width="14" Height="14" Foreground="{DynamicResource AccentRedBrush}" />
                           </Button>
                         </StackPanel>
                       </Grid>
 
-                      <TextBlock Text="{Binding Prompt}" FontSize="12" Foreground="#d4d4d8" TextWrapping="Wrap" MaxLines="3" />
+                      <TextBlock Text="{Binding Prompt}" FontSize="12" Foreground="{DynamicResource TextContentBrush}" TextWrapping="Wrap" MaxLines="3" />
 
                       <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-                        <TextBlock Grid.Column="0" Text="{Binding LastStatus, StringFormat='Status: {0}'}" FontSize="11" Foreground="#9a9aa6" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Grid.Column="1" Text="{Binding LastRunDisplay, StringFormat='Last: {0}'}" FontSize="10.5" Foreground="#666672" />
+                        <TextBlock Grid.Column="0" Text="{Binding LastStatus, StringFormat='Status: {0}'}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="1" Text="{Binding LastRunDisplay, StringFormat='Last: {0}'}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" />
                       </Grid>
 
-                      <Expander Header="{Binding RunHistoryHeader}" IsVisible="{Binding HasRunLogs}" Background="#0e0e10" BorderBrush="#24242a" BorderThickness="1" CornerRadius="8">
+                      <Expander Header="{Binding RunHistoryHeader}" IsVisible="{Binding HasRunLogs}" Background="{DynamicResource BgSidebarBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8">
                         <StackPanel Spacing="6" Margin="4,6,4,2">
                           <DockPanel LastChildFill="False">
                             <Button DockPanel.Dock="Right" Classes="OutlineBtn" Padding="8,2"
@@ -156,15 +156,15 @@
                           <ItemsControl ItemsSource="{Binding RunLogs}">
                             <ItemsControl.ItemTemplate>
                               <DataTemplate DataType="models:AutomationRunLog">
-                                <Border Background="#141417" BorderBrush="#24242a" BorderThickness="1" CornerRadius="6" Padding="9,6" Margin="0,0,0,4">
+                                <Border Background="{DynamicResource BgCardBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="6" Padding="9,6" Margin="0,0,0,4">
                                   <StackPanel Spacing="3">
                                     <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
                                       <TextBlock Grid.Column="0" Text="{Binding StatusBadgeText}" FontSize="10.5" FontWeight="Bold" Foreground="{Binding StatusForeground}" />
-                                      <TextBlock Grid.Column="1" Text="{Binding TimestampText}" FontSize="10.5" Foreground="#9a9aa6" TextTrimming="CharacterEllipsis" />
-                                      <TextBlock Grid.Column="2" Text="{Binding NotificationStatus}" IsVisible="{Binding HasNotificationStatus}" FontSize="10" Foreground="#a78bfa" />
-                                      <TextBlock Grid.Column="3" Text="{Binding DurationText}" FontSize="10.5" Foreground="#60a5fa" />
+                                      <TextBlock Grid.Column="1" Text="{Binding TimestampText}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                      <TextBlock Grid.Column="2" Text="{Binding NotificationStatus}" IsVisible="{Binding HasNotificationStatus}" FontSize="10" Foreground="{DynamicResource AccentPurpleBrush}" />
+                                      <TextBlock Grid.Column="3" Text="{Binding DurationText}" FontSize="10.5" Foreground="{DynamicResource AccentBlueBrush}" />
                                     </Grid>
-                                    <TextBlock Text="{Binding Summary}" FontSize="11" Foreground="#d4d4d8" TextWrapping="Wrap" MaxLines="3" />
+                                    <TextBlock Text="{Binding Summary}" FontSize="11" Foreground="{DynamicResource TextContentBrush}" TextWrapping="Wrap" MaxLines="3" />
                                   </StackPanel>
                                 </Border>
                               </DataTemplate>

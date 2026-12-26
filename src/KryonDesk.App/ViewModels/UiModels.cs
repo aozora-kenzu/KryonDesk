@@ -411,11 +411,17 @@ public sealed partial class AttachmentViewModel : ObservableObject, IDisposable
         }
     }
 
+    public bool IsDisposed { get; private set; }
+
     public void Dispose()
     {
-        _thumbnail?.Dispose();
+        if (IsDisposed) return;
+        IsDisposed = true;
+        var oldThumb = _thumbnail;
         _thumbnail = null;
         _thumbnailAttempted = true;
+        OnPropertyChanged(nameof(Thumbnail));
+        oldThumb?.Dispose();
     }
 }
 
@@ -1234,12 +1240,13 @@ public sealed partial class ChatMessageViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(DiffRemovedTotalText));
     }
 
+    public bool IsDisposed { get; private set; }
+
     public void Dispose()
     {
-        foreach (var att in Attachments)
-        {
-            att.Dispose();
-        }
+        if (IsDisposed) return;
+        IsDisposed = true;
+        KryonDesk.Core.Agent.ChatMessageWindowHelper.ClearAndDispose(Attachments);
     }
 }
 

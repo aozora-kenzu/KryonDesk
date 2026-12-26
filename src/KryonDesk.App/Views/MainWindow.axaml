@@ -12,7 +12,7 @@
         Height="840"
         MinWidth="920"
         MinHeight="600"
-        Background="#000000"
+        Background="{DynamicResource BgCanvasBrush}"
         WindowDecorations="BorderOnly"
         ExtendClientAreaToDecorationsHint="True"
         ExtendClientAreaTitleBarHeightHint="-1"
@@ -23,16 +23,16 @@
     <Grid RowDefinitions="38,*">
 
       <!-- CUSTOM FRAMELESS TITLEBAR (Identik dengan screenshot Antigravity) -->
-      <Border Grid.Row="0" Background="#0e0e10" BorderBrush="#1c1c22" BorderThickness="0,0,0,1"
+      <Border Grid.Row="0" Background="{DynamicResource BgSidebarBrush}" BorderBrush="#1c1c22" BorderThickness="0,0,0,1"
               PointerPressed="OnTitleBarPointerPressed" DoubleTapped="OnTitleBarDoubleTapped">
         <DockPanel LastChildFill="True">
 
           <!-- Left Titlebar Controls: App Logo Menu, Sidebar Toggle, Back, Forward, Search -->
           <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="2" Margin="8,0,0,0" VerticalAlignment="Center">
-            <Button Padding="6,4" CornerRadius="6" ToolTip.Tip="KryonDesk menu">
+            <Button Padding="6,4" CornerRadius="6" ToolTip.Tip="KryonDesk menu" AutomationProperties.Name="KryonDesk menu">
               <StackPanel Orientation="Horizontal" Spacing="4">
                 <Image Source="avares://KryonDesk/Assets/appicon.png" Width="18" Height="18" />
-                <controls:SvgIcon IconName="chevron-down" Width="11" Height="11" Foreground="#9a9aa6" />
+                <controls:SvgIcon IconName="chevron-down" Width="11" Height="11" Foreground="{DynamicResource TextSecondaryBrush}" />
               </StackPanel>
               <Button.Flyout>
                 <MenuFlyout>
@@ -48,23 +48,23 @@
               </Button.Flyout>
             </Button>
 
-            <Button Classes="IconBtn" ToolTip.Tip="Toggle sidebar (Ctrl+B)" Command="{Binding ToggleSidebarCommand}">
+            <Button Classes="IconBtn" ToolTip.Tip="Toggle sidebar (Ctrl+B)" AutomationProperties.Name="Toggle sidebar (Ctrl+B)" Command="{Binding ToggleSidebarCommand}">
               <controls:SvgIcon IconName="sidebar-left" Width="15" Height="15" />
             </Button>
-            <Button Classes="IconBtn" ToolTip.Tip="Back" IsEnabled="{Binding CanGoBack}" Command="{Binding NavigateBackCommand}">
+            <Button Classes="IconBtn" ToolTip.Tip="Back" AutomationProperties.Name="Back" IsEnabled="{Binding CanGoBack}" Command="{Binding NavigateBackCommand}">
               <controls:SvgIcon IconName="arrow-left" Width="14" Height="14" />
             </Button>
-            <Button Classes="IconBtn" ToolTip.Tip="Forward" IsEnabled="{Binding CanGoForward}" Command="{Binding NavigateForwardCommand}">
+            <Button Classes="IconBtn" ToolTip.Tip="Forward" AutomationProperties.Name="Forward" IsEnabled="{Binding CanGoForward}" Command="{Binding NavigateForwardCommand}">
               <controls:SvgIcon IconName="arrow-right" Width="14" Height="14" />
             </Button>
-            <Button Classes="IconBtn" ToolTip.Tip="Quick search (Ctrl+K)" Command="{Binding ToggleSearchCommand}">
+            <Button Classes="IconBtn" ToolTip.Tip="Quick search (Ctrl+K)" AutomationProperties.Name="Quick search (Ctrl+K)" Command="{Binding ToggleSearchCommand}">
               <controls:SvgIcon IconName="search" Width="14" Height="14" />
             </Button>
           </StackPanel>
 
           <!-- Right Titlebar Controls: More menu, Open IDE, Diff toggle, Right Logs toggle, Min/Max/Close -->
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-            <Button Classes="IconBtn" ToolTip.Tip="More actions">
+            <Button Classes="IconBtn" ToolTip.Tip="More actions" AutomationProperties.Name="More actions">
               <controls:SvgIcon IconName="more-vertical" Width="15" Height="15" />
               <Button.Flyout>
                 <MenuFlyout>
@@ -79,20 +79,20 @@
             </Button>
 
             <Button Padding="10,4" CornerRadius="6" Command="{Binding OpenInIdeCommand}">
-              <TextBlock Text="Open IDE" FontSize="12" Foreground="#d4d4d8" />
+              <TextBlock Text="Open IDE" FontSize="12" Foreground="{DynamicResource TextContentBrush}" />
             </Button>
 
-            <Button Classes="IconBtn" ToolTip.Tip="Diff Review panel" Command="{Binding ToggleRightPanelCommand}" CommandParameter="Diff">
+            <Button Classes="IconBtn" ToolTip.Tip="Diff Review panel" AutomationProperties.Name="Diff Review panel" Command="{Binding ToggleRightPanelCommand}" CommandParameter="Diff">
               <controls:SvgIcon IconName="file-edit" Width="14" Height="14" />
             </Button>
 
-            <Button Classes="IconBtn" ToolTip.Tip="Toggle Side Panel" Command="{Binding ToggleRightPanelCommand}" CommandParameter="">
+            <Button Classes="IconBtn" ToolTip.Tip="Toggle Side Panel" AutomationProperties.Name="Toggle Side Panel" Command="{Binding ToggleRightPanelCommand}" CommandParameter="">
               <controls:SvgIcon IconName="sidebar-right" Width="15" Height="15" />
             </Button>
 
-            <Rectangle Width="1" Height="16" Fill="#24242a" Margin="4,0" />
+            <Rectangle Width="1" Height="16" Fill="{DynamicResource BorderSubtleBrush}" Margin="4,0" />
 
-            <Button Classes="WinCtrlBtn" ToolTip.Tip="Minimize" Click="OnMinimizeClick">
+            <Button Classes="WinCtrlBtn" ToolTip.Tip="Minimize" AutomationProperties.Name="Minimize" Click="OnMinimizeClick">
               <controls:SvgIcon IconName="minus" Width="13" Height="13" />
             </Button>
             <Button x:Name="MaximizeRestoreButton"
@@ -102,7 +102,7 @@
                     Click="OnMaximizeRestoreClick">
               <controls:SvgIcon x:Name="MaximizeRestoreIcon" IconName="square" Width="11" Height="11" />
             </Button>
-            <Button Classes="CloseWinBtn" ToolTip.Tip="Close" Click="OnCloseClick">
+            <Button Classes="CloseWinBtn" ToolTip.Tip="Close" AutomationProperties.Name="Close" Click="OnCloseClick">
               <controls:SvgIcon IconName="close" Width="13" Height="13" />
             </Button>
           </StackPanel>
@@ -111,7 +111,7 @@
           <TextBlock Text="{Binding BreadcrumbText}"
                      IsVisible="{Binding HasBreadcrumb}"
                      FontSize="12"
-                     Foreground="#9a9aa6"
+                     Foreground="{DynamicResource TextSecondaryBrush}"
                      VerticalAlignment="Center"
                      Margin="18,0"
                      TextTrimming="CharacterEllipsis" />
@@ -125,8 +125,8 @@
         <Border Grid.Column="0" Width="{Binding SidebarWidth}"
                 MinWidth="200" MaxWidth="480"
                 IsVisible="{Binding IsSidebarVisible}"
-                Background="#0e0e10"
-                BorderBrush="#1d1d24"
+                Background="{DynamicResource BgSidebarBrush}"
+                BorderBrush="{DynamicResource BgDividerHoverBrush}"
                 BorderThickness="0,0,1,0">
           <Grid RowDefinitions="Auto,*,Auto" Margin="10,10,10,10">
 
@@ -134,20 +134,22 @@
             <StackPanel Grid.Row="0" Spacing="5" Margin="0,0,0,14">
               <Button Classes="OutlineBtn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
                       Padding="11,8" Margin="0,0,0,4"
+                      ToolTip.Tip="New Conversation (Ctrl+N)"
+                      AutomationProperties.Name="New Conversation"
                       Command="{Binding NewConversationCommand}">
                 <StackPanel Orientation="Horizontal" Spacing="9">
-                  <controls:SvgIcon IconName="plus" Width="15" Height="15" Foreground="#e5e7eb" />
-                  <TextBlock Text="New Conversation" FontSize="12.5" FontWeight="Medium" Foreground="#f3f4f6" />
+                  <controls:SvgIcon IconName="plus" Width="15" Height="15" Foreground="{DynamicResource TextBodyBrush}" />
+                  <TextBlock Text="New Conversation" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource TextPrimaryBrush}" />
                 </StackPanel>
               </Button>
 
               <Button Classes="NavItem" Command="{Binding OpenViewCommand}" CommandParameter="Automations">
                 <DockPanel LastChildFill="True">
-                  <Border DockPanel.Dock="Right" Background="#1a1a22" CornerRadius="5" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding EnabledAutomationsCount}" FontSize="10.5" Foreground="#9a9aa6" />
+                  <Border DockPanel.Dock="Right" Background="{DynamicResource BgSubtleSurfaceBrush}" CornerRadius="5" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding EnabledAutomationsCount}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" />
                   </Border>
                   <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
-                    <controls:SvgIcon IconName="clock" Width="15" Height="15" Foreground="#d4d4d8" />
+                    <controls:SvgIcon IconName="clock" Width="15" Height="15" Foreground="{DynamicResource TextContentBrush}" />
                     <TextBlock Text="Automations" FontSize="12.5" TextTrimming="CharacterEllipsis" />
                   </StackPanel>
                 </DockPanel>
@@ -155,11 +157,11 @@
 
               <Button Classes="NavItem" Command="{Binding OpenViewCommand}" CommandParameter="Plugins">
                 <DockPanel LastChildFill="True">
-                  <Border DockPanel.Dock="Right" Background="#1a1a22" CornerRadius="5" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding EnabledPluginsCount}" FontSize="10.5" Foreground="#9a9aa6" />
+                  <Border DockPanel.Dock="Right" Background="{DynamicResource BgSubtleSurfaceBrush}" CornerRadius="5" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding EnabledPluginsCount}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" />
                   </Border>
                   <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
-                    <controls:SvgIcon IconName="grid" Width="15" Height="15" Foreground="#d4d4d8" />
+                    <controls:SvgIcon IconName="grid" Width="15" Height="15" Foreground="{DynamicResource TextContentBrush}" />
                     <TextBlock Text="Plugins" FontSize="12.5" TextTrimming="CharacterEllipsis" />
                   </StackPanel>
                 </DockPanel>
@@ -167,11 +169,11 @@
 
               <Button Classes="NavItem" Command="{Binding OpenViewCommand}" CommandParameter="Swarm">
                 <DockPanel LastChildFill="True">
-                  <Border DockPanel.Dock="Right" Background="#1a1a22" CornerRadius="5" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding ActiveSwarmWorkersCount}" FontSize="10.5" Foreground="#9a9aa6" />
+                  <Border DockPanel.Dock="Right" Background="{DynamicResource BgSubtleSurfaceBrush}" CornerRadius="5" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding ActiveSwarmWorkersCount}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" />
                   </Border>
                   <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
-                    <controls:SvgIcon IconName="git-fork" Width="15" Height="15" Foreground="#d4d4d8" />
+                    <controls:SvgIcon IconName="git-fork" Width="15" Height="15" Foreground="{DynamicResource TextContentBrush}" />
                     <TextBlock Text="Swarm" FontSize="12.5" TextTrimming="CharacterEllipsis" />
                   </StackPanel>
                 </DockPanel>
@@ -184,16 +186,16 @@
                 <!-- Projects Root (Collapsible, matching Conversations) -->
                 <DockPanel Margin="6,2,2,4">
                   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="2">
-                    <Button Classes="IconBtn" ToolTip.Tip="Add project folder" Click="OnAddProjectClick">
-                      <controls:SvgIcon IconName="folder-add" Width="14" Height="14" Foreground="#9a9aa6" />
+                    <Button Classes="IconBtn" ToolTip.Tip="Add project folder" AutomationProperties.Name="Add project folder" Click="OnAddProjectClick">
+                      <controls:SvgIcon IconName="folder-add" Width="14" Height="14" Foreground="{DynamicResource TextSecondaryBrush}" />
                     </Button>
                   </StackPanel>
                   <Button Padding="0" Background="Transparent" BorderThickness="0"
                           HorizontalContentAlignment="Left"
                           Command="{Binding ToggleProjectsSectionCommand}">
                     <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                      <controls:SvgIcon IconName="{Binding ProjectsChevronIcon}" Width="11" Height="11" Foreground="#71717a" />
-                      <TextBlock Text="Projects" FontSize="11.5" FontWeight="Medium" Foreground="#71717a" VerticalAlignment="Center" />
+                      <controls:SvgIcon IconName="{Binding ProjectsChevronIcon}" Width="11" Height="11" Foreground="{DynamicResource TextIconMutedBrush}" />
+                      <TextBlock Text="Projects" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource TextIconMutedBrush}" VerticalAlignment="Center" />
                     </StackPanel>
                   </Button>
                 </DockPanel>
@@ -205,18 +207,18 @@
                   <StackPanel Spacing="2">
                     <DockPanel Margin="2,1,0,1">
                       <Button DockPanel.Dock="Right" Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22"
-                              ToolTip.Tip="Add local project folder" Click="OnAddProjectClick">
-                        <controls:SvgIcon IconName="plus" Width="12" Height="12" Foreground="#71717a" />
+                              ToolTip.Tip="Add local project folder" AutomationProperties.Name="Add local project folder" Click="OnAddProjectClick">
+                        <controls:SvgIcon IconName="plus" Width="12" Height="12" Foreground="{DynamicResource TextIconMutedBrush}" />
                       </Button>
                       <Button Padding="4,3" Background="Transparent" BorderThickness="0"
                               HorizontalContentAlignment="Left"
                               Command="{Binding ToggleLocalProjectsSectionCommand}">
                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                          <controls:SvgIcon IconName="{Binding LocalProjectsChevronIcon}" Width="10" Height="10" Foreground="#71717a" />
-                          <controls:SvgIcon IconName="computer" Width="13" Height="13" Foreground="#9a9aa6" />
+                          <controls:SvgIcon IconName="{Binding LocalProjectsChevronIcon}" Width="10" Height="10" Foreground="{DynamicResource TextIconMutedBrush}" />
+                          <controls:SvgIcon IconName="computer" Width="13" Height="13" Foreground="{DynamicResource TextSecondaryBrush}" />
                           <TextBlock Text="This Computer" FontSize="11.5" FontWeight="Medium" Foreground="#b4b4c0" VerticalAlignment="Center" />
-                          <Border Background="#1a1a22" CornerRadius="4" Padding="5,0" VerticalAlignment="Center">
-                            <TextBlock Text="{Binding LocalProjectsCount}" FontSize="10" Foreground="#71717a" />
+                          <Border Background="{DynamicResource BgSubtleSurfaceBrush}" CornerRadius="4" Padding="5,0" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding LocalProjectsCount}" FontSize="10" Foreground="{DynamicResource TextIconMutedBrush}" />
                           </Border>
                         </StackPanel>
                       </Button>
@@ -226,7 +228,7 @@
                       <TextBlock Text="No local projects"
                                  IsVisible="{Binding !HasLocalProjects}"
                                  FontSize="11"
-                                 Foreground="#52525b"
+                                 Foreground="{DynamicResource TextFaintBrush}"
                                  Margin="8,2,4,3" />
                       <ItemsControl ItemsSource="{Binding LocalProjectGroups}">
                         <ItemsControl.ItemTemplate>
@@ -234,18 +236,18 @@
                             <StackPanel Spacing="2" Margin="0,0,0,3">
                               <DockPanel LastChildFill="True">
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="1" VerticalAlignment="Center" Margin="4,0,0,0">
-                                  <Button Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22" ToolTip.Tip="{Binding PinTooltip}"
+                                  <Button Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22" ToolTip.Tip="{Binding PinTooltip}" AutomationProperties.Name="{Binding PinTooltip}"
                                           Command="{Binding $parent[Window].DataContext.TogglePinProjectCommand}"
                                           CommandParameter="{Binding}">
                                     <controls:SvgIcon IconName="pin" Width="12" Height="12" Foreground="{Binding PinIconBrush}" PreserveExplicitColor="True" />
                                   </Button>
-                                  <Button Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22" ToolTip.Tip="New chat in project"
+                                  <Button Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22" ToolTip.Tip="New chat in project" AutomationProperties.Name="New chat in project"
                                           Command="{Binding $parent[Window].DataContext.NewConversationCommand}"
                                           CommandParameter="{Binding Project}">
-                                    <controls:SvgIcon IconName="plus" Width="12" Height="12" Foreground="#71717a" />
+                                    <controls:SvgIcon IconName="plus" Width="12" Height="12" Foreground="{DynamicResource TextIconMutedBrush}" />
                                   </Button>
-                                  <Button Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22" ToolTip.Tip="Project actions">
-                                    <controls:SvgIcon IconName="more-vertical" Width="12" Height="12" Foreground="#71717a" />
+                                  <Button Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22" ToolTip.Tip="Project actions" AutomationProperties.Name="Project actions">
+                                    <controls:SvgIcon IconName="more-vertical" Width="12" Height="12" Foreground="{DynamicResource TextIconMutedBrush}" />
                                     <Button.Flyout>
                                       <MenuFlyout>
                                         <MenuItem Header="{Binding PinMenuHeader}"
@@ -262,8 +264,8 @@
                                         Command="{Binding $parent[Window].DataContext.ToggleProjectExpandCommand}"
                                         CommandParameter="{Binding}">
                                   <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="6">
-                                    <controls:SvgIcon Grid.Column="0" IconName="{Binding ExpandChevronIcon}" Width="10" Height="10" Foreground="#71717a" />
-                                    <controls:SvgIcon Grid.Column="1" IconName="{Binding FolderIcon}" Width="13" Height="13" Foreground="#9a9aa6" />
+                                    <controls:SvgIcon Grid.Column="0" IconName="{Binding ExpandChevronIcon}" Width="10" Height="10" Foreground="{DynamicResource TextIconMutedBrush}" />
+                                    <controls:SvgIcon Grid.Column="1" IconName="{Binding FolderIcon}" Width="13" Height="13" Foreground="{DynamicResource TextSecondaryBrush}" />
                                     <TextBlock Grid.Column="2" Text="{Binding DisplayHeader}" FontSize="12" Foreground="#c4c4cf" TextTrimming="CharacterEllipsis" />
                                   </Grid>
                                 </Button>
@@ -297,8 +299,8 @@
                                         </ContextMenu>
                                       </Button.ContextMenu>
                                       <DockPanel LastChildFill="True">
-                                        <TextBlock DockPanel.Dock="Right" Text="{Binding RelativeTime}" FontSize="10.5" Foreground="#666672" Margin="8,0,0,0" VerticalAlignment="Center" />
-                                        <TextBlock Text="{Binding Title}" FontSize="12" Foreground="#d4d4d8" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding RelativeTime}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding Title}" FontSize="12" Foreground="{DynamicResource TextContentBrush}" TextTrimming="CharacterEllipsis" />
                                       </DockPanel>
                                     </Button>
                                   </DataTemplate>
@@ -315,19 +317,19 @@
                   <StackPanel Spacing="2">
                     <DockPanel Margin="2,1,0,1">
                       <Button DockPanel.Dock="Right" Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22"
-                              ToolTip.Tip="Manage SSH hosts"
+                              ToolTip.Tip="Manage SSH hosts" AutomationProperties.Name="Manage SSH hosts"
                               Command="{Binding OpenSettingsCommand}" CommandParameter="Ssh">
-                        <controls:SvgIcon IconName="plus" Width="12" Height="12" Foreground="#71717a" />
+                        <controls:SvgIcon IconName="plus" Width="12" Height="12" Foreground="{DynamicResource TextIconMutedBrush}" />
                       </Button>
                       <Button Padding="4,3" Background="Transparent" BorderThickness="0"
                               HorizontalContentAlignment="Left"
                               Command="{Binding ToggleSshProjectsSectionCommand}">
                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                          <controls:SvgIcon IconName="{Binding SshProjectsChevronIcon}" Width="10" Height="10" Foreground="#71717a" />
-                          <controls:SvgIcon IconName="cloud" Width="13" Height="13" Foreground="#60a5fa" />
+                          <controls:SvgIcon IconName="{Binding SshProjectsChevronIcon}" Width="10" Height="10" Foreground="{DynamicResource TextIconMutedBrush}" />
+                          <controls:SvgIcon IconName="cloud" Width="13" Height="13" Foreground="{DynamicResource AccentBlueBrush}" />
                           <TextBlock Text="Clouds/SSH" FontSize="11.5" FontWeight="Medium" Foreground="#b4b4c0" VerticalAlignment="Center" />
-                          <Border Background="#1a1a22" CornerRadius="4" Padding="5,0" VerticalAlignment="Center">
-                            <TextBlock Text="{Binding SshProjectsCount}" FontSize="10" Foreground="#71717a" />
+                          <Border Background="{DynamicResource BgSubtleSurfaceBrush}" CornerRadius="4" Padding="5,0" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding SshProjectsCount}" FontSize="10" Foreground="{DynamicResource TextIconMutedBrush}" />
                           </Border>
                         </StackPanel>
                       </Button>
@@ -337,7 +339,7 @@
                       <TextBlock Text="No cloud/SSH projects"
                                  IsVisible="{Binding !HasSshProjects}"
                                  FontSize="11"
-                                 Foreground="#52525b"
+                                 Foreground="{DynamicResource TextFaintBrush}"
                                  Margin="8,2,4,3" />
                       <ItemsControl ItemsSource="{Binding SshProjectGroups}">
                         <ItemsControl.ItemTemplate>
@@ -345,18 +347,18 @@
                             <StackPanel Spacing="2" Margin="0,0,0,3">
                               <DockPanel LastChildFill="True">
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="1" VerticalAlignment="Center" Margin="4,0,0,0">
-                                  <Button Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22" ToolTip.Tip="{Binding PinTooltip}"
+                                  <Button Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22" ToolTip.Tip="{Binding PinTooltip}" AutomationProperties.Name="{Binding PinTooltip}"
                                           Command="{Binding $parent[Window].DataContext.TogglePinProjectCommand}"
                                           CommandParameter="{Binding}">
                                     <controls:SvgIcon IconName="pin" Width="12" Height="12" Foreground="{Binding PinIconBrush}" PreserveExplicitColor="True" />
                                   </Button>
-                                  <Button Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22" ToolTip.Tip="New chat on SSH host"
+                                  <Button Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22" ToolTip.Tip="New chat on SSH host" AutomationProperties.Name="New chat on SSH host"
                                           Command="{Binding $parent[Window].DataContext.NewConversationCommand}"
                                           CommandParameter="{Binding Project}">
-                                    <controls:SvgIcon IconName="plus" Width="12" Height="12" Foreground="#71717a" />
+                                    <controls:SvgIcon IconName="plus" Width="12" Height="12" Foreground="{DynamicResource TextIconMutedBrush}" />
                                   </Button>
-                                  <Button Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22" ToolTip.Tip="Project actions">
-                                    <controls:SvgIcon IconName="more-vertical" Width="12" Height="12" Foreground="#71717a" />
+                                  <Button Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22" ToolTip.Tip="Project actions" AutomationProperties.Name="Project actions">
+                                    <controls:SvgIcon IconName="more-vertical" Width="12" Height="12" Foreground="{DynamicResource TextIconMutedBrush}" />
                                     <Button.Flyout>
                                       <MenuFlyout>
                                         <MenuItem Header="{Binding PinMenuHeader}"
@@ -373,8 +375,8 @@
                                         Command="{Binding $parent[Window].DataContext.ToggleProjectExpandCommand}"
                                         CommandParameter="{Binding}">
                                   <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="6">
-                                    <controls:SvgIcon Grid.Column="0" IconName="{Binding ExpandChevronIcon}" Width="10" Height="10" Foreground="#71717a" />
-                                    <controls:SvgIcon Grid.Column="1" IconName="terminal" Width="13" Height="13" Foreground="#60a5fa" />
+                                    <controls:SvgIcon Grid.Column="0" IconName="{Binding ExpandChevronIcon}" Width="10" Height="10" Foreground="{DynamicResource TextIconMutedBrush}" />
+                                    <controls:SvgIcon Grid.Column="1" IconName="terminal" Width="13" Height="13" Foreground="{DynamicResource AccentBlueBrush}" />
                                     <TextBlock Grid.Column="2" Text="{Binding DisplayHeader}" FontSize="12" Foreground="#c4c4cf" TextTrimming="CharacterEllipsis" />
                                   </Grid>
                                 </Button>
@@ -408,8 +410,8 @@
                                         </ContextMenu>
                                       </Button.ContextMenu>
                                       <DockPanel LastChildFill="True">
-                                        <TextBlock DockPanel.Dock="Right" Text="{Binding RelativeTime}" FontSize="10.5" Foreground="#666672" Margin="8,0,0,0" VerticalAlignment="Center" />
-                                        <TextBlock Text="{Binding Title}" FontSize="12" Foreground="#d4d4d8" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding RelativeTime}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding Title}" FontSize="12" Foreground="{DynamicResource TextContentBrush}" TextTrimming="CharacterEllipsis" />
                                       </DockPanel>
                                     </Button>
                                   </DataTemplate>
@@ -427,17 +429,17 @@
                 <!-- Conversations Root (Standalone chats without a project) -->
                 <DockPanel Margin="6,12,2,4">
                   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="2">
-                    <Button Classes="IconBtn" ToolTip.Tip="New standalone conversation"
+                    <Button Classes="IconBtn" ToolTip.Tip="New standalone conversation" AutomationProperties.Name="New standalone conversation"
                             Command="{Binding NewStandaloneConversationCommand}">
-                      <controls:SvgIcon IconName="plus" Width="14" Height="14" Foreground="#9a9aa6" />
+                      <controls:SvgIcon IconName="plus" Width="14" Height="14" Foreground="{DynamicResource TextSecondaryBrush}" />
                     </Button>
                   </StackPanel>
                   <Button Padding="0" Background="Transparent" BorderThickness="0"
                           HorizontalContentAlignment="Left"
                           Command="{Binding ToggleConversationsSectionCommand}">
                     <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                      <controls:SvgIcon IconName="{Binding ConversationsChevronIcon}" Width="11" Height="11" Foreground="#71717a" />
-                      <TextBlock Text="Conversations" FontSize="11.5" FontWeight="Medium" Foreground="#71717a" VerticalAlignment="Center" />
+                      <controls:SvgIcon IconName="{Binding ConversationsChevronIcon}" Width="11" Height="11" Foreground="{DynamicResource TextIconMutedBrush}" />
+                      <TextBlock Text="Conversations" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource TextIconMutedBrush}" VerticalAlignment="Center" />
                     </StackPanel>
                   </Button>
                 </DockPanel>
@@ -446,7 +448,7 @@
                   <TextBlock Text="No standalone chats yet"
                              IsVisible="{Binding !HasUnassignedConversations}"
                              FontSize="11"
-                             Foreground="#52525b"
+                             Foreground="{DynamicResource TextFaintBrush}"
                              Margin="8,2,4,4" />
                   <ItemsControl ItemsSource="{Binding UnassignedConversations}">
                     <ItemsControl.ItemTemplate>
@@ -454,7 +456,7 @@
                         <DockPanel LastChildFill="True">
                           <Button DockPanel.Dock="Right" Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22" Margin="2,0,0,0"
                                   VerticalAlignment="Center"
-                                  ToolTip.Tip="{Binding PinTooltip}"
+                                  ToolTip.Tip="{Binding PinTooltip}" AutomationProperties.Name="{Binding PinTooltip}"
                                   Command="{Binding $parent[Window].DataContext.TogglePinConversationCommand}"
                                   CommandParameter="{Binding}">
                             <controls:SvgIcon IconName="pin" Width="12" Height="12" Foreground="{Binding PinIconBrush}" PreserveExplicitColor="True" />
@@ -484,8 +486,8 @@
                               </ContextMenu>
                             </Button.ContextMenu>
                             <DockPanel LastChildFill="True">
-                              <TextBlock DockPanel.Dock="Right" Text="{Binding RelativeTime}" FontSize="10.5" Foreground="#666672" Margin="8,0,0,0" VerticalAlignment="Center" />
-                              <TextBlock Text="{Binding Title}" FontSize="12" Foreground="#d4d4d8" TextTrimming="CharacterEllipsis" />
+                              <TextBlock DockPanel.Dock="Right" Text="{Binding RelativeTime}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Margin="8,0,0,0" VerticalAlignment="Center" />
+                              <TextBlock Text="{Binding Title}" FontSize="12" Foreground="{DynamicResource TextContentBrush}" TextTrimming="CharacterEllipsis" />
                             </DockPanel>
                           </Button>
                         </DockPanel>
@@ -502,13 +504,13 @@
                       Click="OnOpenDonateClick">
                 <StackPanel Orientation="Horizontal" Spacing="9">
                   <controls:SvgIcon IconName="sociabuzz" Width="15" Height="15" />
-                  <TextBlock Text="Donate" FontSize="12.5" Foreground="#f3f4f6" />
+                  <TextBlock Text="Donate" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}" />
                 </StackPanel>
               </Button>
               <Button Classes="NavItem" HorizontalContentAlignment="Left" Command="{Binding OpenSettingsCommand}" CommandParameter="Accounts">
                 <StackPanel Orientation="Horizontal" Spacing="9">
-                  <controls:SvgIcon IconName="settings" Width="15" Height="15" Foreground="#d4d4d8" />
-                  <TextBlock Text="Settings" FontSize="12.5" Foreground="#f3f4f6" />
+                  <controls:SvgIcon IconName="settings" Width="15" Height="15" Foreground="{DynamicResource TextContentBrush}" />
+                  <TextBlock Text="Settings" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}" />
                 </StackPanel>
               </Button>
             </StackPanel>
@@ -528,7 +530,7 @@
                 DoubleTapped="OnSidebarResizeDoubleTapped" />
 
         <!-- CENTER WORKSPACE -->
-        <Grid Grid.Column="2" RowDefinitions="Auto,*" Background="#000000">
+        <Grid Grid.Column="2" RowDefinitions="Auto,*" Background="{DynamicResource BgCanvasBrush}">
           <!-- Monthly BYOK Budget Alert Banner -->
           <Border Grid.Row="0"
                   IsVisible="{Binding IsBudgetAlertActive}"
@@ -537,7 +539,7 @@
                   BorderThickness="0,0,0,1"
                   Padding="14,7">
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-              <controls:SvgIcon Grid.Column="0" IconName="alert" Width="13" Height="13" Foreground="#fbbf24" VerticalAlignment="Center" />
+              <controls:SvgIcon Grid.Column="0" IconName="alert" Width="13" Height="13" Foreground="{DynamicResource AccentAmberBrush}" VerticalAlignment="Center" />
               <TextBlock Grid.Column="1" Text="{Binding BudgetAlertBannerText}" FontSize="11.5" Foreground="#fde68a" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
               <Button Grid.Column="2" Classes="OutlineBtn" Padding="8,3" Command="{Binding OpenSettingsCommand}" CommandParameter="Usage">
                 <TextBlock Text="View Usage" FontSize="11" />
@@ -569,12 +571,12 @@
                 MinWidth="260" MaxWidth="1100"
                 IsVisible="{Binding IsRightPanelVisible}"
                 Background="#0c0c0f"
-                BorderBrush="#1d1d24"
+                BorderBrush="{DynamicResource BgDividerHoverBrush}"
                 BorderThickness="1,0,0,0">
           <Grid RowDefinitions="Auto,*">
-            <Border Grid.Row="0" BorderBrush="#1d1d24" BorderThickness="0,0,0,1" Padding="10,7">
+            <Border Grid.Row="0" BorderBrush="{DynamicResource BgDividerHoverBrush}" BorderThickness="0,0,0,1" Padding="10,7">
               <DockPanel>
-                <Button DockPanel.Dock="Right" Classes="IconBtn" ToolTip.Tip="Close panel"
+                <Button DockPanel.Dock="Right" Classes="IconBtn" ToolTip.Tip="Close panel" AutomationProperties.Name="Close panel"
                         Command="{Binding ToggleRightPanelCommand}" CommandParameter="">
                   <controls:SvgIcon IconName="close" Width="13" Height="13" />
                 </Button>
@@ -618,7 +620,7 @@
               <TextBlock Grid.Row="0" Grid.RowSpan="3"
                          IsVisible="{Binding !HasSessionDiffs}"
                          Text="No file changes recorded yet in this conversation."
-                         FontSize="11.5" Foreground="#666672"
+                         FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
                          TextWrapping="Wrap"
                          HorizontalAlignment="Center"
                          VerticalAlignment="Center"
@@ -639,12 +641,12 @@
               <DockPanel Grid.Row="1" Margin="0,0,0,8"
                          IsVisible="{Binding SelectedDiffFile, Converter={x:Static ObjectConverters.IsNotNull}}">
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                  <TextBlock Text="{Binding SelectedDiffFile.AddedLines, StringFormat='+{0}'}" FontSize="11.5" Foreground="#34d399" />
-                  <TextBlock Text="{Binding SelectedDiffFile.RemovedLines, StringFormat='-{0}'}" FontSize="11.5" Foreground="#f87171" />
+                  <TextBlock Text="{Binding SelectedDiffFile.AddedLines, StringFormat='+{0}'}" FontSize="11.5" Foreground="{DynamicResource AccentGreenBrush}" />
+                  <TextBlock Text="{Binding SelectedDiffFile.RemovedLines, StringFormat='-{0}'}" FontSize="11.5" Foreground="{DynamicResource AccentRedBrush}" />
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" Spacing="6">
                   <Button Classes="OutlineBtn" Padding="9,4" Command="{Binding RevertSelectedDiffCommand}">
-                    <TextBlock Text="Revert File" FontSize="11" Foreground="#f87171" />
+                    <TextBlock Text="Revert File" FontSize="11" Foreground="{DynamicResource AccentRedBrush}" />
                   </Button>
                   <Button Classes="OutlineBtn" Padding="9,4" Command="{Binding OpenInIdeCommand}">
                     <TextBlock Text="Open in IDE" FontSize="11" />
@@ -684,8 +686,8 @@
               <!-- Toolbar -->
               <DockPanel Grid.Row="0">
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4">
-                  <Button Classes="IconBtn" ToolTip.Tip="Refresh Git status" Command="{Binding RefreshGitWorkbenchCommand}">
-                    <controls:SvgIcon IconName="refresh" Width="13" Height="13" Foreground="#60a5fa" />
+                  <Button Classes="IconBtn" ToolTip.Tip="Refresh Git status" AutomationProperties.Name="Refresh Git status" Command="{Binding RefreshGitWorkbenchCommand}">
+                    <controls:SvgIcon IconName="refresh" Width="13" Height="13" Foreground="{DynamicResource AccentBlueBrush}" />
                   </Button>
                   <Button Classes="OutlineBtn" Padding="7,3" Command="{Binding StashGitChangesCommand}">
                     <TextBlock Text="Stash" FontSize="10.5" />
@@ -694,7 +696,7 @@
                     <TextBlock Text="Pop" FontSize="10.5" />
                   </Button>
                 </StackPanel>
-                <TextBlock Text="{Binding GitWorkbenchStatusText}" FontSize="11" Foreground="#9a9aa6"
+                <TextBlock Text="{Binding GitWorkbenchStatusText}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"
                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
               </DockPanel>
 
@@ -708,23 +710,23 @@
                               Command="{Binding UnstageAllGitCommand}">
                         <TextBlock Text="Unstage All" FontSize="10" />
                       </Button>
-                      <TextBlock Text="{Binding GitStagedCount, StringFormat='Staged Changes ({0})'}" FontSize="11" FontWeight="SemiBold" Foreground="#34d399" VerticalAlignment="Center" />
+                      <TextBlock Text="{Binding GitStagedCount, StringFormat='Staged Changes ({0})'}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentGreenBrush}" VerticalAlignment="Center" />
                     </DockPanel>
                     <ItemsControl ItemsSource="{Binding GitStagedFiles}">
                       <ItemsControl.ItemTemplate>
                         <DataTemplate DataType="git:GitFileChange">
-                          <Border Background="#111116" BorderBrush="#1f2924" BorderThickness="1" CornerRadius="6" Padding="6,4" Margin="0,2">
+                          <Border Background="{DynamicResource BgRowSurfaceBrush}" BorderBrush="#1f2924" BorderThickness="1" CornerRadius="6" Padding="6,4" Margin="0,2">
                             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
-                              <TextBlock Grid.Column="0" Text="{Binding DisplayStatus}" FontSize="10.5" FontWeight="Bold" Foreground="#34d399" Width="14" VerticalAlignment="Center" />
-                              <TextBlock Grid.Column="1" Text="{Binding RelativePath}" FontSize="11" Foreground="#e5e7eb" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding RelativePath}" />
+                              <TextBlock Grid.Column="0" Text="{Binding DisplayStatus}" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource AccentGreenBrush}" Width="14" VerticalAlignment="Center" />
+                              <TextBlock Grid.Column="1" Text="{Binding RelativePath}" FontSize="11" Foreground="{DynamicResource TextBodyBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding RelativePath}" />
                               <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
-                                <Button Classes="IconBtn" Padding="3" ToolTip.Tip="View diff"
+                                <Button Classes="IconBtn" Padding="3" ToolTip.Tip="View diff" AutomationProperties.Name="View diff"
                                         Command="{Binding $parent[Window].DataContext.PreviewGitFileDiffCommand}" CommandParameter="{Binding}">
-                                  <controls:SvgIcon IconName="eye" Width="12" Height="12" Foreground="#9a9aa6" />
+                                  <controls:SvgIcon IconName="eye" Width="12" Height="12" Foreground="{DynamicResource TextSecondaryBrush}" />
                                 </Button>
-                                <Button Classes="IconBtn" Padding="3" ToolTip.Tip="Unstage file"
+                                <Button Classes="IconBtn" Padding="3" ToolTip.Tip="Unstage file" AutomationProperties.Name="Unstage file"
                                         Command="{Binding $parent[Window].DataContext.UnstageGitFileCommand}" CommandParameter="{Binding}">
-                                  <controls:SvgIcon IconName="minus" Width="12" Height="12" Foreground="#fbbf24" />
+                                  <controls:SvgIcon IconName="minus" Width="12" Height="12" Foreground="{DynamicResource AccentAmberBrush}" />
                                 </Button>
                               </StackPanel>
                             </Grid>
@@ -741,23 +743,23 @@
                               Command="{Binding StageAllGitCommand}">
                         <TextBlock Text="Stage All" FontSize="10" />
                       </Button>
-                      <TextBlock Text="{Binding GitUnstagedCount, StringFormat='Changes ({0})'}" FontSize="11" FontWeight="SemiBold" Foreground="#fbbf24" VerticalAlignment="Center" />
+                      <TextBlock Text="{Binding GitUnstagedCount, StringFormat='Changes ({0})'}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentAmberBrush}" VerticalAlignment="Center" />
                     </DockPanel>
                     <ItemsControl ItemsSource="{Binding GitUnstagedFiles}">
                       <ItemsControl.ItemTemplate>
                         <DataTemplate DataType="git:GitFileChange">
-                          <Border Background="#111116" BorderBrush="#24242c" BorderThickness="1" CornerRadius="6" Padding="6,4" Margin="0,2">
+                          <Border Background="{DynamicResource BgRowSurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="6" Padding="6,4" Margin="0,2">
                             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
-                              <TextBlock Grid.Column="0" Text="{Binding DisplayStatus}" FontSize="10.5" FontWeight="Bold" Foreground="#fbbf24" Width="14" VerticalAlignment="Center" />
-                              <TextBlock Grid.Column="1" Text="{Binding RelativePath}" FontSize="11" Foreground="#d4d4d8" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding RelativePath}" />
+                              <TextBlock Grid.Column="0" Text="{Binding DisplayStatus}" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource AccentAmberBrush}" Width="14" VerticalAlignment="Center" />
+                              <TextBlock Grid.Column="1" Text="{Binding RelativePath}" FontSize="11" Foreground="{DynamicResource TextContentBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding RelativePath}" />
                               <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
-                                <Button Classes="IconBtn" Padding="3" ToolTip.Tip="View diff"
+                                <Button Classes="IconBtn" Padding="3" ToolTip.Tip="View diff" AutomationProperties.Name="View diff"
                                         Command="{Binding $parent[Window].DataContext.PreviewGitFileDiffCommand}" CommandParameter="{Binding}">
-                                  <controls:SvgIcon IconName="eye" Width="12" Height="12" Foreground="#9a9aa6" />
+                                  <controls:SvgIcon IconName="eye" Width="12" Height="12" Foreground="{DynamicResource TextSecondaryBrush}" />
                                 </Button>
-                                <Button Classes="IconBtn" Padding="3" ToolTip.Tip="Stage file"
+                                <Button Classes="IconBtn" Padding="3" ToolTip.Tip="Stage file" AutomationProperties.Name="Stage file"
                                         Command="{Binding $parent[Window].DataContext.StageGitFileCommand}" CommandParameter="{Binding}">
-                                  <controls:SvgIcon IconName="plus" Width="12" Height="12" Foreground="#34d399" />
+                                  <controls:SvgIcon IconName="plus" Width="12" Height="12" Foreground="{DynamicResource AccentGreenBrush}" />
                                 </Button>
                               </StackPanel>
                             </Grid>
@@ -769,15 +771,15 @@
 
                   <!-- Recent Commits -->
                   <StackPanel Spacing="4" IsVisible="{Binding HasGitCommits}">
-                    <TextBlock Text="Recent Commits" FontSize="11" FontWeight="SemiBold" Foreground="#9a9aa6" />
+                    <TextBlock Text="Recent Commits" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" />
                     <ItemsControl ItemsSource="{Binding GitRecentCommits}">
                       <ItemsControl.ItemTemplate>
                         <DataTemplate DataType="git:GitCommitSummary">
-                          <Border BorderBrush="#1a1a22" BorderThickness="0,1,0,0" Padding="2,5" ToolTip.Tip="{Binding Subject}">
+                          <Border BorderBrush="{DynamicResource BgSubtleSurfaceBrush}" BorderThickness="0,1,0,0" Padding="2,5" ToolTip.Tip="{Binding Subject}">
                             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                              <TextBlock Grid.Column="0" Text="{Binding ShortHash}" FontSize="10.5" Foreground="#60a5fa" VerticalAlignment="Center" />
-                              <TextBlock Grid.Column="1" Text="{Binding Subject}" FontSize="11" Foreground="#d4d4d8" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                              <TextBlock Grid.Column="2" Text="{Binding RelativeDate}" FontSize="10" Foreground="#666672" VerticalAlignment="Center" />
+                              <TextBlock Grid.Column="0" Text="{Binding ShortHash}" FontSize="10.5" Foreground="{DynamicResource AccentBlueBrush}" VerticalAlignment="Center" />
+                              <TextBlock Grid.Column="1" Text="{Binding Subject}" FontSize="11" Foreground="{DynamicResource TextContentBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                              <TextBlock Grid.Column="2" Text="{Binding RelativeDate}" FontSize="10" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
                             </Grid>
                           </Border>
                         </DataTemplate>
@@ -788,7 +790,7 @@
               </ScrollViewer>
 
               <!-- Commit Box -->
-              <Border Grid.Row="2" Background="#111116" BorderBrush="#24242c" BorderThickness="1" CornerRadius="8" Padding="8">
+              <Border Grid.Row="2" Background="{DynamicResource BgRowSurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8" Padding="8">
                 <StackPanel Spacing="7">
                   <TextBox Text="{Binding GitCommitMessage, Mode=TwoWay}"
                            AcceptsReturn="True" TextWrapping="Wrap" MinHeight="48" MaxHeight="96"
@@ -797,14 +799,14 @@
                     <Button Grid.Column="0" Classes="OutlineBtn" Padding="9,5"
                             Command="{Binding GenerateAiCommitMessageCommand}">
                       <StackPanel Orientation="Horizontal" Spacing="5">
-                        <controls:SvgIcon IconName="sparkles" Width="12" Height="12" Foreground="#a78bfa" />
+                        <controls:SvgIcon IconName="sparkles" Width="12" Height="12" Foreground="{DynamicResource AccentPurpleBrush}" />
                         <TextBlock Text="AI Draft" FontSize="11" />
                       </StackPanel>
                     </Button>
                     <Button Grid.Column="1" Classes="PrimaryBtn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="10,5"
                             Command="{Binding CommitGitChangesCommand}">
                       <StackPanel Orientation="Horizontal" Spacing="5">
-                        <controls:SvgIcon IconName="git-commit" Width="12" Height="12" Foreground="#ffffff" />
+                        <controls:SvgIcon IconName="git-commit" Width="12" Height="12" Foreground="{DynamicResource TextPureWhiteBrush}" />
                         <TextBlock Text="Commit Staged" FontSize="11" />
                       </StackPanel>
                     </Button>
@@ -820,7 +822,7 @@
                   <Button Classes="OutlineBtn" Padding="7,3" IsVisible="{Binding HasTerminalOutput}"
                           Command="{Binding SendTerminalOutputToChatCommand}">
                     <StackPanel Orientation="Horizontal" Spacing="4">
-                      <controls:SvgIcon IconName="send" Width="11" Height="11" Foreground="#60a5fa" />
+                      <controls:SvgIcon IconName="send" Width="11" Height="11" Foreground="{DynamicResource AccentBlueBrush}" />
                       <TextBlock Text="Send to Chat" FontSize="10.5" />
                     </StackPanel>
                   </Button>
@@ -828,7 +830,7 @@
                     <TextBlock Text="Clear" FontSize="10.5" />
                   </Button>
                 </StackPanel>
-                <TextBlock Text="{Binding TerminalStatusText}" FontSize="11" Foreground="#9a9aa6"
+                <TextBlock Text="{Binding TerminalStatusText}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"
                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
               </DockPanel>
 
@@ -836,7 +838,7 @@
                 <Grid>
                   <TextBlock IsVisible="{Binding !HasTerminalOutput}"
                              Text="Run PowerShell commands in the active project directory. Live stdout/stderr streams here and can be sent directly to Chat for diagnosis."
-                             FontSize="11.5" Foreground="#666672" TextWrapping="Wrap"
+                             FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
                              HorizontalAlignment="Center" VerticalAlignment="Center" Margin="14" />
                   <ItemsControl ItemsSource="{Binding TerminalLines}" IsVisible="{Binding HasTerminalOutput}">
                     <ItemsControl.ItemsPanel>
@@ -883,8 +885,8 @@
             <Grid Grid.Row="1" RowDefinitions="Auto,Auto,Auto,*,Auto" IsVisible="{Binding IsFilesTab}" Background="#09090c">
               <!-- Multi-tab bar + Explorer Toggle -->
               <Border Grid.Row="0"
-                      Background="#0c0c10"
-                      BorderBrush="#1d1d24"
+                      Background="{DynamicResource BgCodeSurfaceBrush}"
+                      BorderBrush="{DynamicResource BgDividerHoverBrush}"
                       BorderThickness="0,0,0,1"
                       Padding="6,4">
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
@@ -893,9 +895,9 @@
                           Padding="5"
                           MinWidth="24"
                           MinHeight="24"
-                          ToolTip.Tip="Toggle Workspace / SFTP File Browser"
+                          ToolTip.Tip="Toggle Workspace / SFTP File Browser" AutomationProperties.Name="Toggle Workspace / SFTP File Browser"
                           Command="{Binding ToggleFileBrowserCommand}">
-                    <controls:SvgIcon IconName="folder-open" Width="13" Height="13" Foreground="#fbbf24" />
+                    <controls:SvgIcon IconName="folder-open" Width="13" Height="13" Foreground="{DynamicResource AccentAmberBrush}" />
                   </Button>
                   <ScrollViewer Grid.Column="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                     <ItemsControl ItemsSource="{Binding OpenedFileTabs}">
@@ -916,7 +918,7 @@
                                       BorderThickness="0"
                                       Padding="6,3"
                                       CornerRadius="5"
-                                      ToolTip.Tip="{Binding TooltipText}"
+                                      ToolTip.Tip="{Binding TooltipText}" AutomationProperties.Name="{Binding TooltipText}"
                                       Command="{Binding $parent[Window].DataContext.SelectOpenedFileTabCommand}"
                                       CommandParameter="{Binding}">
                                 <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
@@ -937,10 +939,10 @@
                                       Padding="3"
                                       MinWidth="20"
                                       MinHeight="20"
-                                      ToolTip.Tip="Close tab"
+                                      ToolTip.Tip="Close tab" AutomationProperties.Name="Close tab"
                                       Command="{Binding $parent[Window].DataContext.CloseOpenedFileTabCommand}"
                                       CommandParameter="{Binding}">
-                                <controls:SvgIcon IconName="close" Width="10" Height="10" Foreground="#71717a" />
+                                <controls:SvgIcon IconName="close" Width="10" Height="10" Foreground="{DynamicResource TextIconMutedBrush}" />
                               </Button>
                             </StackPanel>
                           </Border>
@@ -954,8 +956,8 @@
               <!-- Collapsible Workspace / Remote SFTP Explorer -->
               <Border Grid.Row="1"
                       IsVisible="{Binding ShowFileBrowserPane}"
-                      Background="#0c0c10"
-                      BorderBrush="#1d1d24"
+                      Background="{DynamicResource BgCodeSurfaceBrush}"
+                      BorderBrush="{DynamicResource BgDividerHoverBrush}"
                       BorderThickness="0,0,0,1"
                       Padding="8,6"
                       MaxHeight="240">
@@ -963,33 +965,33 @@
                   <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                       <controls:SvgIcon IsVisible="{Binding IsFileBrowserRemote}" IconName="cloud" Width="12" Height="12" Foreground="#22d3ee" />
-                      <controls:SvgIcon IsVisible="{Binding !IsFileBrowserRemote}" IconName="folder" Width="12" Height="12" Foreground="#fbbf24" />
-                      <TextBlock Text="{Binding FileBrowserHostLabel}" FontSize="11" FontWeight="SemiBold" Foreground="#e5e7eb" VerticalAlignment="Center" />
+                      <controls:SvgIcon IsVisible="{Binding !IsFileBrowserRemote}" IconName="folder" Width="12" Height="12" Foreground="{DynamicResource AccentAmberBrush}" />
+                      <TextBlock Text="{Binding FileBrowserHostLabel}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextBodyBrush}" VerticalAlignment="Center" />
                     </StackPanel>
                     <TextBlock Grid.Column="1"
                                Text="{Binding FileBrowserCurrentPath}"
                                FontSize="10.5"
-                               Foreground="#71717a"
+                               Foreground="{DynamicResource TextIconMutedBrush}"
                                TextTrimming="CharacterEllipsis"
                                ToolTip.Tip="{Binding FileBrowserCurrentPath}"
                                VerticalAlignment="Center" />
                     <Button Grid.Column="2" Classes="IconBtn" Padding="3" MinWidth="22" MinHeight="22"
                             IsEnabled="{Binding CanNavigateFileBrowserUp}"
-                            ToolTip.Tip="Parent folder"
+                            ToolTip.Tip="Parent folder" AutomationProperties.Name="Parent folder"
                             Command="{Binding NavigateFileBrowserUpCommand}">
-                      <controls:SvgIcon IconName="arrow-up" Width="11" Height="11" Foreground="#9a9aa6" />
+                      <controls:SvgIcon IconName="arrow-up" Width="11" Height="11" Foreground="{DynamicResource TextSecondaryBrush}" />
                     </Button>
                     <Button Grid.Column="3" Classes="IconBtn" Padding="3" MinWidth="22" MinHeight="22"
-                            ToolTip.Tip="Refresh folder"
+                            ToolTip.Tip="Refresh folder" AutomationProperties.Name="Refresh folder"
                             Command="{Binding RefreshFileBrowserCommand}">
-                      <controls:SvgIcon IconName="refresh" Width="11" Height="11" Foreground="#9a9aa6" />
+                      <controls:SvgIcon IconName="refresh" Width="11" Height="11" Foreground="{DynamicResource TextSecondaryBrush}" />
                     </Button>
                   </Grid>
                   <TextBlock Grid.Row="1"
                              IsVisible="{Binding HasFileBrowserStatus}"
                              Text="{Binding FileBrowserStatusText}"
                              FontSize="10.5"
-                             Foreground="#71717a"
+                             Foreground="{DynamicResource TextIconMutedBrush}"
                              TextWrapping="Wrap" />
                   <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <ItemsControl ItemsSource="{Binding FileBrowserEntries}">
@@ -1000,11 +1002,11 @@
                                   CommandParameter="{Binding}">
                             <Grid ColumnDefinitions="18,*,Auto" ColumnSpacing="6" ToolTip.Tip="{Binding FullPath}">
                               <Grid Grid.Column="0" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <controls:SvgIcon IsVisible="{Binding IsDirectory}" IconName="folder" Width="12" Height="12" Foreground="#fbbf24" />
+                                <controls:SvgIcon IsVisible="{Binding IsDirectory}" IconName="folder" Width="12" Height="12" Foreground="{DynamicResource AccentAmberBrush}" />
                                 <TextBlock IsVisible="{Binding HasFileBadge}" Text="{Binding BadgeGlyph}" FontSize="9.5" FontWeight="Bold" Foreground="{Binding BadgeColorBrush}" HorizontalAlignment="Center" />
                               </Grid>
-                              <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="11" Foreground="#d4d4d8" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                              <TextBlock Grid.Column="2" Text="{Binding SizeText}" FontSize="10" Foreground="#666672" VerticalAlignment="Center" />
+                              <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="11" Foreground="{DynamicResource TextContentBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                              <TextBlock Grid.Column="2" Text="{Binding SizeText}" FontSize="10" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
                             </Grid>
                           </Button>
                         </DataTemplate>
@@ -1018,14 +1020,14 @@
               <Border Grid.Row="2"
                       IsVisible="{Binding HasOpenedFiles}"
                       Background="#0e0e12"
-                      BorderBrush="#1d1d24"
+                      BorderBrush="{DynamicResource BgDividerHoverBrush}"
                       BorderThickness="0,0,0,1"
                       Padding="10,5">
                 <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
                   <TextBlock Grid.Column="0"
                              Text="{Binding SelectedOpenedFile.BreadcrumbText}"
                              FontSize="11"
-                             Foreground="#9a9aa6"
+                             Foreground="{DynamicResource TextSecondaryBrush}"
                              TextTrimming="CharacterEllipsis"
                              ToolTip.Tip="{Binding SelectedOpenedFile.TooltipText}"
                              VerticalAlignment="Center" />
@@ -1039,23 +1041,23 @@
                           VerticalAlignment="Center">
                     <TextBlock Text="{Binding SelectedOpenedFile.LineRangeBadge}"
                                FontSize="10"
-                               Foreground="#60a5fa" />
+                               Foreground="{DynamicResource AccentBlueBrush}" />
                   </Border>
                   <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" Margin="4,0,0,0">
                     <Button Classes="IconBtn" Padding="4" MinWidth="24" MinHeight="24"
-                            ToolTip.Tip="Toggle word wrap"
+                            ToolTip.Tip="Toggle word wrap" AutomationProperties.Name="Toggle word wrap"
                             Command="{Binding ToggleFileViewerWordWrapCommand}">
-                      <controls:SvgIcon IconName="code" Width="12" Height="12" Foreground="#9a9aa6" />
+                      <controls:SvgIcon IconName="code" Width="12" Height="12" Foreground="{DynamicResource TextSecondaryBrush}" />
                     </Button>
                     <Button Classes="IconBtn" Padding="4" MinWidth="24" MinHeight="24"
-                            ToolTip.Tip="Refresh file"
+                            ToolTip.Tip="Refresh file" AutomationProperties.Name="Refresh file"
                             Command="{Binding RefreshSelectedOpenedFileCommand}">
-                      <controls:SvgIcon IconName="refresh" Width="12" Height="12" Foreground="#9a9aa6" />
+                      <controls:SvgIcon IconName="refresh" Width="12" Height="12" Foreground="{DynamicResource TextSecondaryBrush}" />
                     </Button>
                     <Button Classes="IconBtn" Padding="4" MinWidth="24" MinHeight="24"
-                            ToolTip.Tip="Open in external IDE"
+                            ToolTip.Tip="Open in external IDE" AutomationProperties.Name="Open in external IDE"
                             Command="{Binding OpenSelectedFileInExternalIdeCommand}">
-                      <controls:SvgIcon IconName="external-link" Width="12" Height="12" Foreground="#9a9aa6" />
+                      <controls:SvgIcon IconName="external-link" Width="12" Height="12" Foreground="{DynamicResource TextSecondaryBrush}" />
                     </Button>
                   </StackPanel>
                 </Grid>
@@ -1076,11 +1078,11 @@
                             HorizontalAlignment="Center"
                             VerticalAlignment="Center"
                             Margin="24">
-                  <controls:SvgIcon IconName="file" Width="28" Height="28" Foreground="#666672" HorizontalAlignment="Center" />
+                  <controls:SvgIcon IconName="file" Width="28" Height="28" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
                   <TextBlock Text="Binary file cannot be previewed as text."
-                             FontSize="12" Foreground="#9a9aa6" HorizontalAlignment="Center" />
+                             FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
                   <TextBlock Text="{Binding SelectedOpenedFile.StatusNote}"
-                             FontSize="11" Foreground="#666672" HorizontalAlignment="Center" />
+                             FontSize="11" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
                   <Button Classes="OutlineBtn" Padding="10,5" HorizontalAlignment="Center"
                           Command="{Binding OpenSelectedFileInExternalIdeCommand}">
                     <TextBlock Text="Open Externally" FontSize="11.5" />
@@ -1091,13 +1093,13 @@
               <!-- Status Footer -->
               <Border Grid.Row="4"
                       IsVisible="{Binding HasOpenedFiles}"
-                      Background="#0c0c10"
-                      BorderBrush="#1d1d24"
+                      Background="{DynamicResource BgCodeSurfaceBrush}"
+                      BorderBrush="{DynamicResource BgDividerHoverBrush}"
                       BorderThickness="0,1,0,0"
                       Padding="10,4">
                 <TextBlock Text="{Binding SelectedOpenedFile.StatusNote}"
                            FontSize="10.5"
-                           Foreground="#666672"
+                           Foreground="{DynamicResource TextMutedBrush}"
                            TextTrimming="CharacterEllipsis" />
               </Border>
             </Grid>
@@ -1108,7 +1110,7 @@
                 <Button DockPanel.Dock="Right" Classes="OutlineBtn" Padding="8,3" Command="{Binding ClearLiveLogsCommand}">
                   <TextBlock Text="Clear" FontSize="11" />
                 </Button>
-                <TextBlock Text="Redacted Runtime Logs" FontSize="11.5" Foreground="#9a9aa6" VerticalAlignment="Center" />
+                <TextBlock Text="Redacted Runtime Logs" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
               </DockPanel>
               <ItemsControl Grid.Row="1" ItemsSource="{Binding LiveLogs}">
                 <ItemsControl.ItemsPanel>
@@ -1127,7 +1129,7 @@
                 </ItemsControl.Template>
                 <ItemsControl.ItemTemplate>
                   <DataTemplate DataType="models:AppLogEntry">
-                    <SelectableTextBlock FontSize="10.8" Foreground="#a1a1aa" TextWrapping="Wrap" Margin="0,0,0,3"
+                    <SelectableTextBlock FontSize="10.8" Foreground="{DynamicResource TextSubtleLightBrush}" TextWrapping="Wrap" Margin="0,0,0,3"
                                          Text="{Binding Message, StringFormat='• {0}'}" />
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
@@ -1150,44 +1152,44 @@
         <Grid ColumnDefinitions="210,*">
 
           <!-- Left Settings Nav -->
-          <Border Grid.Column="0" Background="#0c0c0f" BorderBrush="#22222a" BorderThickness="0,0,1,0" CornerRadius="16,0,0,16" Padding="12">
+          <Border Grid.Column="0" Background="#0c0c0f" BorderBrush="{DynamicResource BorderCardBrush}" BorderThickness="0,0,1,0" CornerRadius="16,0,0,16" Padding="12">
             <ScrollViewer VerticalScrollBarVisibility="Auto">
               <StackPanel Spacing="4">
-              <TextBlock Text="Settings" FontSize="15" FontWeight="SemiBold" Foreground="#f3f4f6" Margin="10,6,0,12" />
+              <TextBlock Text="Settings" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="10,6,0,12" />
               <Button Classes="NavItem" Command="{Binding OpenSettingsCommand}" CommandParameter="Accounts">
                 <StackPanel Orientation="Horizontal" Spacing="9">
-                  <controls:SvgIcon IconName="shield-key" Width="14" Height="14" Foreground="#34d399" />
+                  <controls:SvgIcon IconName="shield-key" Width="14" Height="14" Foreground="{DynamicResource AccentGreenBrush}" />
                   <TextBlock Text="Accounts" FontSize="12" />
                 </StackPanel>
               </Button>
               <Button Classes="NavItem" Command="{Binding OpenSettingsCommand}" CommandParameter="Providers">
                 <StackPanel Orientation="Horizontal" Spacing="9">
-                  <controls:SvgIcon IconName="key" Width="14" Height="14" Foreground="#60a5fa" />
+                  <controls:SvgIcon IconName="key" Width="14" Height="14" Foreground="{DynamicResource AccentBlueBrush}" />
                   <TextBlock Text="API Providers" FontSize="12" />
                 </StackPanel>
               </Button>
               <Button Classes="NavItem" Command="{Binding OpenSettingsCommand}" CommandParameter="Ssh">
                 <StackPanel Orientation="Horizontal" Spacing="9">
-                  <controls:SvgIcon IconName="terminal" Width="14" Height="14" Foreground="#9a9aa6" />
+                  <controls:SvgIcon IconName="terminal" Width="14" Height="14" Foreground="{DynamicResource TextSecondaryBrush}" />
                   <TextBlock Text="SSH Hosts" FontSize="12" />
                 </StackPanel>
               </Button>
               <Button Classes="NavItem" Command="{Binding OpenSettingsCommand}" CommandParameter="General">
                 <StackPanel Orientation="Horizontal" Spacing="9">
-                  <controls:SvgIcon IconName="sliders" Width="14" Height="14" Foreground="#9a9aa6" />
+                  <controls:SvgIcon IconName="sliders" Width="14" Height="14" Foreground="{DynamicResource TextSecondaryBrush}" />
                   <TextBlock Text="General &amp; Agent" FontSize="12" />
                 </StackPanel>
               </Button>
               <Button Classes="NavItem" Command="{Binding OpenSettingsCommand}" CommandParameter="Usage">
                 <StackPanel Orientation="Horizontal" Spacing="9">
-                  <controls:SvgIcon IconName="cpu" Width="14" Height="14" Foreground="#9a9aa6" />
+                  <controls:SvgIcon IconName="cpu" Width="14" Height="14" Foreground="{DynamicResource TextSecondaryBrush}" />
                   <TextBlock Text="Token Usage" FontSize="12" />
                 </StackPanel>
               </Button>
-              <Border Height="1" Background="#22222a" Margin="4,8" />
+              <Border Height="1" Background="{DynamicResource BorderCardBrush}" Margin="4,8" />
               <Button Classes="NavItem" Command="{Binding OpenAboutCommand}">
                 <StackPanel Orientation="Horizontal" Spacing="9">
-                  <controls:SvgIcon IconName="info" Width="14" Height="14" Foreground="#9a9aa6" />
+                  <controls:SvgIcon IconName="info" Width="14" Height="14" Foreground="{DynamicResource TextSecondaryBrush}" />
                   <TextBlock Text="About KryonDesk" FontSize="12" />
                 </StackPanel>
               </Button>
@@ -1198,10 +1200,10 @@
           <!-- Right Settings Content -->
           <Grid Grid.Column="1" RowDefinitions="Auto,*" Margin="20,16">
             <DockPanel Grid.Row="0" Margin="0,0,0,14">
-              <Button DockPanel.Dock="Right" Classes="IconBtn" ToolTip.Tip="Close settings" Command="{Binding CloseSettingsCommand}">
+              <Button DockPanel.Dock="Right" Classes="IconBtn" ToolTip.Tip="Close settings" AutomationProperties.Name="Close settings" Command="{Binding CloseSettingsCommand}">
                 <controls:SvgIcon IconName="close" Width="15" Height="15" />
               </Button>
-              <TextBlock Text="Workspace Configuration" FontSize="16" FontWeight="SemiBold" Foreground="#f3f4f6" VerticalAlignment="Center" />
+              <TextBlock Text="Workspace Configuration" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
             </DockPanel>
 
             <!-- TAB: ACCOUNTS (CLI & PAT Multi-Account, 100% Manual Selection) -->
@@ -1209,26 +1211,26 @@
               <StackPanel Spacing="14" Margin="0,0,6,10">
                 <Border Background="#12141c" BorderBrush="#23293a" BorderThickness="1" CornerRadius="10" Padding="12,9">
                   <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">
-                    <controls:SvgIcon Grid.Column="0" IconName="shield" Width="14" Height="14" Foreground="#60a5fa" VerticalAlignment="Top" Margin="0,2,0,0" />
+                    <controls:SvgIcon Grid.Column="0" IconName="shield" Width="14" Height="14" Foreground="{DynamicResource AccentBlueBrush}" VerticalAlignment="Top" Margin="0,2,0,0" />
                     <TextBlock Grid.Column="1"
                                Text="CLI accounts and PATs are isolated per profile in data/accounts/. Account switching is strictly manual — KryonDesk never auto-rotates accounts on quota limits."
-                               FontSize="11" Foreground="#a1a1aa" TextWrapping="Wrap" VerticalAlignment="Center" />
+                               FontSize="11" Foreground="{DynamicResource TextSubtleLightBrush}" TextWrapping="Wrap" VerticalAlignment="Center" />
                   </Grid>
                 </Border>
 
                 <!-- SECTION 1: ANTIGRAVITY CLI (agy) -->
-                <Border Background="#16161b" BorderBrush="#262630" BorderThickness="1" CornerRadius="12" Padding="14">
+                <Border Background="{DynamicResource BgPopoverBrush}" BorderBrush="{DynamicResource BorderMutedBrush}" BorderThickness="1" CornerRadius="12" Padding="14">
                   <StackPanel Spacing="11">
                     <DockPanel LastChildFill="True">
                       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                         <Border Background="#1d2438" CornerRadius="5" Padding="7,2" VerticalAlignment="Center">
-                          <TextBlock Text="agy acp" FontSize="10.5" Foreground="#60a5fa" />
+                          <TextBlock Text="agy acp" FontSize="10.5" Foreground="{DynamicResource AccentBlueBrush}" />
                         </Border>
                         <ToggleSwitch IsChecked="{Binding IsAgyProviderEnabled, Mode=TwoWay}" OnContent="On" OffContent="Off" />
                       </StackPanel>
                       <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                         <controls:SvgIcon IconName="antigravity" Width="16" Height="16" />
-                        <TextBlock Text="Antigravity CLI" FontSize="13.5" FontWeight="SemiBold" Foreground="#f3f4f6" VerticalAlignment="Center" />
+                        <TextBlock Text="Antigravity CLI" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
                       </StackPanel>
                     </DockPanel>
 
@@ -1237,7 +1239,7 @@
                       <StackPanel Spacing="9">
                         <StackPanel Spacing="2">
                           <TextBlock Text="{Binding AgyCliStatusText}" FontSize="11.5" FontWeight="Medium" Foreground="{Binding AgyCliStatusBrush}" TextWrapping="Wrap" />
-                          <TextBlock Text="Shared portable binary in data/bin/agy.exe (SHA-512 verified)." FontSize="10.5" Foreground="#71717a" TextWrapping="Wrap" />
+                          <TextBlock Text="Shared portable binary in data/bin/agy.exe (SHA-512 verified)." FontSize="10.5" Foreground="{DynamicResource TextIconMutedBrush}" TextWrapping="Wrap" />
                         </StackPanel>
 
                         <WrapPanel Orientation="Horizontal">
@@ -1245,20 +1247,20 @@
                             <TextBlock Text="Install" FontSize="11" />
                           </Button>
                           <Button Classes="OutlineBtn" Padding="10,4" Margin="0,0,6,0" IsEnabled="{Binding CanUpdateAgyCli}" Command="{Binding UpdateAgyCliCommand}">
-                            <TextBlock Text="Update" FontSize="11" Foreground="#34d399" />
+                            <TextBlock Text="Update" FontSize="11" Foreground="{DynamicResource AccentGreenBrush}" />
                           </Button>
                           <Button Classes="OutlineBtn" Padding="10,4" Margin="0,0,6,0" IsEnabled="{Binding CanAddAgyToPath}" Command="{Binding AddAgyToPathCommand}">
                             <TextBlock Text="Add PATH" FontSize="11" />
                           </Button>
                           <Button Classes="OutlineBtn" Padding="10,4" Command="{Binding SyncAgyModelsCommand}">
-                            <TextBlock Text="Sync Models" FontSize="11" Foreground="#60a5fa" />
+                            <TextBlock Text="Sync Models" FontSize="11" Foreground="{DynamicResource AccentBlueBrush}" />
                           </Button>
                         </WrapPanel>
 
                         <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
                           <TextBox Grid.Column="0" Text="{Binding AgyExecutablePath, Mode=TwoWay}" PlaceholderText="Custom agy.exe path (optional)" FontSize="11" />
-                          <CheckBox Grid.Column="1" IsChecked="{Binding AgyUseSandbox, Mode=TwoWay}" Content="Sandbox" FontSize="11" Foreground="#d4d4d8" VerticalAlignment="Center" />
-                          <CheckBox Grid.Column="2" IsChecked="{Binding AgyDisableTelemetry, Mode=TwoWay}" Content="No telemetry" FontSize="11" Foreground="#d4d4d8" VerticalAlignment="Center" />
+                          <CheckBox Grid.Column="1" IsChecked="{Binding AgyUseSandbox, Mode=TwoWay}" Content="Sandbox" FontSize="11" Foreground="{DynamicResource TextContentBrush}" VerticalAlignment="Center" />
+                          <CheckBox Grid.Column="2" IsChecked="{Binding AgyDisableTelemetry, Mode=TwoWay}" Content="No telemetry" FontSize="11" Foreground="{DynamicResource TextContentBrush}" VerticalAlignment="Center" />
                           <Button Grid.Column="3" Classes="OutlineBtn" Padding="9,4" Command="{Binding SaveAgyRuntimeOptionsCommand}">
                             <TextBlock Text="Apply" FontSize="11" />
                           </Button>
@@ -1271,7 +1273,7 @@
                       <TextBox Grid.Column="0" Text="{Binding NewAgyAccountLabel, Mode=TwoWay}" PlaceholderText="New profile label (e.g. Personal, Work)..." FontSize="11.5" />
                       <Button Grid.Column="1" Classes="PrimaryBtn" Padding="12,5" Command="{Binding AddAgyAccountCommand}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
-                          <controls:SvgIcon IconName="plus" Width="12" Height="12" Foreground="#ffffff" />
+                          <controls:SvgIcon IconName="plus" Width="12" Height="12" Foreground="{DynamicResource TextPureWhiteBrush}" />
                           <TextBlock Text="Add Google Profile" FontSize="11.5" />
                         </StackPanel>
                       </Button>
@@ -1279,7 +1281,7 @@
 
                     <TextBlock IsVisible="{Binding !HasAgyAccounts}"
                                Text="No Antigravity profiles yet. Add a profile above and click Sign In to isolate its OAuth session inside data/accounts/agy/."
-                               FontSize="11" Foreground="#71717a" TextWrapping="Wrap" />
+                               FontSize="11" Foreground="{DynamicResource TextIconMutedBrush}" TextWrapping="Wrap" />
 
                     <!-- Multi-Account List -->
                     <ItemsControl ItemsSource="{Binding AgyAccounts}">
@@ -1289,20 +1291,20 @@
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                               <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
                                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
-                                  <TextBlock Grid.Column="0" Text="{Binding DisplayTitle}" FontSize="12.5" FontWeight="SemiBold" Foreground="#f3f4f6" TextTrimming="CharacterEllipsis" />
+                                  <TextBlock Grid.Column="0" Text="{Binding DisplayTitle}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
                                   <TextBlock Grid.Column="1" Text="{Binding StatusText}" FontSize="10.5" Foreground="{Binding StatusBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                 </Grid>
-                                <TextBlock Text="{Binding Subtitle}" FontSize="10.5" Foreground="#71717a" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{Binding Subtitle}" FontSize="10.5" Foreground="{DynamicResource TextIconMutedBrush}" TextTrimming="CharacterEllipsis" />
                               </StackPanel>
                               <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                <Border IsVisible="{Binding IsActive}" Background="#1d3252" BorderBrush="#3b82f6" BorderThickness="1" CornerRadius="5" Padding="7,2" VerticalAlignment="Center">
-                                  <TextBlock Text="Active" FontSize="10.5" FontWeight="SemiBold" Foreground="#60a5fa" />
+                                <Border IsVisible="{Binding IsActive}" Background="#1d3252" BorderBrush="{DynamicResource AccentBlueDarkBrush}" BorderThickness="1" CornerRadius="5" Padding="7,2" VerticalAlignment="Center">
+                                  <TextBlock Text="Active" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBlueBrush}" />
                                 </Border>
                                 <Button Classes="OutlineBtn" Padding="9,4"
                                         IsVisible="{Binding CanSetActive}"
                                         Command="{Binding $parent[Window].DataContext.SetActiveAgyAccountCommand}"
                                         CommandParameter="{Binding}">
-                                  <TextBlock Text="Use" FontSize="11" Foreground="#60a5fa" />
+                                  <TextBlock Text="Use" FontSize="11" Foreground="{DynamicResource AccentBlueBrush}" />
                                 </Button>
                                 <Button Classes="PrimaryBtn" Padding="9,4"
                                         IsVisible="{Binding !IsAuthenticated}"
@@ -1316,13 +1318,13 @@
                                         IsEnabled="{Binding !IsBusy}"
                                         Command="{Binding $parent[Window].DataContext.SignOutAgyAccountCommand}"
                                         CommandParameter="{Binding}">
-                                  <TextBlock Text="Sign Out" FontSize="11" Foreground="#fbbf24" />
+                                  <TextBlock Text="Sign Out" FontSize="11" Foreground="{DynamicResource AccentAmberBrush}" />
                                 </Button>
-                                <Button Classes="IconBtn" ToolTip.Tip="Remove profile"
+                                <Button Classes="IconBtn" ToolTip.Tip="Remove profile" AutomationProperties.Name="Remove profile"
                                         IsEnabled="{Binding !IsBusy}"
                                         Command="{Binding $parent[Window].DataContext.RemoveAgyAccountCommand}"
                                         CommandParameter="{Binding}">
-                                  <controls:SvgIcon IconName="trash" Width="13" Height="13" Foreground="#f87171" />
+                                  <controls:SvgIcon IconName="trash" Width="13" Height="13" Foreground="{DynamicResource AccentRedBrush}" />
                                 </Button>
                               </StackPanel>
                             </Grid>
@@ -1334,18 +1336,18 @@
                 </Border>
 
                 <!-- SECTION 2: GITHUB COPILOT CLI (Multi-Account Fine-Grained PAT) -->
-                <Border Background="#16161b" BorderBrush="#262630" BorderThickness="1" CornerRadius="12" Padding="14">
+                <Border Background="{DynamicResource BgPopoverBrush}" BorderBrush="{DynamicResource BorderMutedBrush}" BorderThickness="1" CornerRadius="12" Padding="14">
                   <StackPanel Spacing="11">
                     <DockPanel LastChildFill="True">
                       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                        <Border Background="#22222c" CornerRadius="5" Padding="7,2" VerticalAlignment="Center">
-                          <TextBlock Text="Copilot CLI" FontSize="10.5" Foreground="#a78bfa" />
+                        <Border Background="{DynamicResource BorderCardBrush}" CornerRadius="5" Padding="7,2" VerticalAlignment="Center">
+                          <TextBlock Text="Copilot CLI" FontSize="10.5" Foreground="{DynamicResource AccentPurpleBrush}" />
                         </Border>
                         <ToggleSwitch IsChecked="{Binding IsCopilotProviderEnabled, Mode=TwoWay}" OnContent="On" OffContent="Off" />
                       </StackPanel>
                       <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                        <controls:SvgIcon IconName="github-copilot" Width="16" Height="16" Foreground="#f3f4f6" />
-                        <TextBlock Text="GitHub Copilot (PAT)" FontSize="13.5" FontWeight="SemiBold" Foreground="#f3f4f6" VerticalAlignment="Center" />
+                        <controls:SvgIcon IconName="github-copilot" Width="16" Height="16" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock Text="GitHub Copilot (PAT)" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
                       </StackPanel>
                     </DockPanel>
 
@@ -1354,7 +1356,7 @@
                       <StackPanel Spacing="9">
                         <StackPanel Spacing="2">
                           <TextBlock Text="{Binding CopilotCliStatusText}" FontSize="11.5" FontWeight="Medium" Foreground="{Binding CopilotCliStatusBrush}" TextWrapping="Wrap" />
-                          <TextBlock Text="Shared portable binary in data/bin/copilot.exe (SHA-256 verified) with DPAPI-encrypted PATs." FontSize="10.5" Foreground="#71717a" TextWrapping="Wrap" />
+                          <TextBlock Text="Shared portable binary in data/bin/copilot.exe (SHA-256 verified) with DPAPI-encrypted PATs." FontSize="10.5" Foreground="{DynamicResource TextIconMutedBrush}" TextWrapping="Wrap" />
                         </StackPanel>
 
                         <WrapPanel Orientation="Horizontal">
@@ -1362,13 +1364,13 @@
                             <TextBlock Text="Install" FontSize="11" />
                           </Button>
                           <Button Classes="OutlineBtn" Padding="10,4" Margin="0,0,6,0" IsEnabled="{Binding CanUpdateCopilotCli}" Command="{Binding UpdateCopilotCliCommand}">
-                            <TextBlock Text="Update" FontSize="11" Foreground="#34d399" />
+                            <TextBlock Text="Update" FontSize="11" Foreground="{DynamicResource AccentGreenBrush}" />
                           </Button>
                           <Button Classes="OutlineBtn" Padding="10,4" Margin="0,0,6,0" IsEnabled="{Binding CanAddCopilotToPath}" Command="{Binding AddCopilotToPathCommand}">
                             <TextBlock Text="Add PATH" FontSize="11" />
                           </Button>
                           <Button Classes="OutlineBtn" Padding="10,4" Command="{Binding SyncCopilotModelsCommand}">
-                            <TextBlock Text="Sync Models" FontSize="11" Foreground="#60a5fa" />
+                            <TextBlock Text="Sync Models" FontSize="11" Foreground="{DynamicResource AccentBlueBrush}" />
                           </Button>
                         </WrapPanel>
                       </StackPanel>
@@ -1380,7 +1382,7 @@
                       <TextBox Grid.Column="1" Text="{Binding NewCopilotAccountPat, Mode=TwoWay}" PasswordChar="*" PlaceholderText="Paste Fine-Grained PAT (github_pat_...)" FontSize="11.5" />
                       <Button Grid.Column="2" Classes="PrimaryBtn" Padding="12,5" Command="{Binding AddCopilotAccountCommand}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
-                          <controls:SvgIcon IconName="plus" Width="12" Height="12" Foreground="#ffffff" />
+                          <controls:SvgIcon IconName="plus" Width="12" Height="12" Foreground="{DynamicResource TextPureWhiteBrush}" />
                           <TextBlock Text="Add PAT" FontSize="11.5" />
                         </StackPanel>
                       </Button>
@@ -1388,7 +1390,7 @@
 
                     <TextBlock IsVisible="{Binding !HasCopilotAccounts}"
                                Text="No GitHub Copilot PAT accounts configured yet. Add a Fine-Grained PAT above."
-                               FontSize="11" Foreground="#71717a" TextWrapping="Wrap" />
+                               FontSize="11" Foreground="{DynamicResource TextIconMutedBrush}" TextWrapping="Wrap" />
 
                     <!-- Multi-Account Copilot PAT List -->
                     <ItemsControl ItemsSource="{Binding CopilotAccounts}">
@@ -1399,26 +1401,26 @@
                               <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                                 <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
                                   <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
-                                    <TextBlock Grid.Column="0" Text="{Binding DisplayTitle}" FontSize="12.5" FontWeight="SemiBold" Foreground="#f3f4f6" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Column="0" Text="{Binding DisplayTitle}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
                                     <TextBlock Grid.Column="1" Text="{Binding StatusText}" FontSize="10.5" Foreground="{Binding StatusBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                   </Grid>
-                                  <TextBlock Text="{Binding Subtitle}" FontSize="10.5" Foreground="#71717a" TextTrimming="CharacterEllipsis" />
+                                  <TextBlock Text="{Binding Subtitle}" FontSize="10.5" Foreground="{DynamicResource TextIconMutedBrush}" TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                  <Border IsVisible="{Binding IsActive}" Background="#1d3252" BorderBrush="#3b82f6" BorderThickness="1" CornerRadius="5" Padding="7,2" VerticalAlignment="Center">
-                                    <TextBlock Text="Active" FontSize="10.5" FontWeight="SemiBold" Foreground="#60a5fa" />
+                                  <Border IsVisible="{Binding IsActive}" Background="#1d3252" BorderBrush="{DynamicResource AccentBlueDarkBrush}" BorderThickness="1" CornerRadius="5" Padding="7,2" VerticalAlignment="Center">
+                                    <TextBlock Text="Active" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBlueBrush}" />
                                   </Border>
                                   <Button Classes="OutlineBtn" Padding="9,4"
                                           IsVisible="{Binding CanSetActive}"
                                           Command="{Binding $parent[Window].DataContext.SetActiveCopilotAccountCommand}"
                                           CommandParameter="{Binding}">
-                                    <TextBlock Text="Use" FontSize="11" Foreground="#60a5fa" />
+                                    <TextBlock Text="Use" FontSize="11" Foreground="{DynamicResource AccentBlueBrush}" />
                                   </Button>
                                   <Button Classes="OutlineBtn" Padding="9,4"
                                           IsEnabled="{Binding !IsBusy}"
                                           Command="{Binding $parent[Window].DataContext.TestCopilotAccountCommand}"
                                           CommandParameter="{Binding}">
-                                    <TextBlock Text="Test" FontSize="11" Foreground="#60a5fa" />
+                                    <TextBlock Text="Test" FontSize="11" Foreground="{DynamicResource AccentBlueBrush}" />
                                   </Button>
                                   <Button Classes="PrimaryBtn" Padding="10,4"
                                           IsEnabled="{Binding !IsBusy}"
@@ -1426,11 +1428,11 @@
                                           CommandParameter="{Binding}">
                                     <TextBlock Text="Save" FontSize="11" />
                                   </Button>
-                                  <Button Classes="IconBtn" ToolTip.Tip="Remove account"
+                                  <Button Classes="IconBtn" ToolTip.Tip="Remove account" AutomationProperties.Name="Remove account"
                                           IsEnabled="{Binding !IsBusy}"
                                           Command="{Binding $parent[Window].DataContext.RemoveCopilotAccountCommand}"
                                           CommandParameter="{Binding}">
-                                    <controls:SvgIcon IconName="trash" Width="13" Height="13" Foreground="#f87171" />
+                                    <controls:SvgIcon IconName="trash" Width="13" Height="13" Foreground="{DynamicResource AccentRedBrush}" />
                                   </Button>
                                 </StackPanel>
                               </Grid>
@@ -1453,10 +1455,10 @@
               <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="14" Margin="0,0,0,12">
                 <TextBlock Grid.Column="0"
                            Text="API keys for OpenAI, OpenRouter, Anthropic, Gemini API, and Custom endpoints are encrypted with Windows DPAPI inside data/providers.json."
-                           FontSize="11.5" Foreground="#9a9aa6" VerticalAlignment="Center" TextWrapping="Wrap" />
+                           FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
                 <Button Grid.Column="1" Classes="PrimaryBtn" Padding="11,6" VerticalAlignment="Center" Command="{Binding AddCustomProviderCommand}">
                   <StackPanel Orientation="Horizontal" Spacing="6">
-                    <controls:SvgIcon IconName="plus" Width="13" Height="13" Foreground="#ffffff" />
+                    <controls:SvgIcon IconName="plus" Width="13" Height="13" Foreground="{DynamicResource TextPureWhiteBrush}" />
                     <TextBlock Text="Add Custom API" FontSize="11.5" />
                   </StackPanel>
                 </Button>
@@ -1466,7 +1468,7 @@
                 <ItemsControl ItemsSource="{Binding ProviderEditors}" Margin="0,0,6,6">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate DataType="vm:ProviderEditorViewModel">
-                      <Border Background="#16161b" BorderBrush="#262630" BorderThickness="1" CornerRadius="12" Padding="14" Margin="0,0,0,10">
+                      <Border Background="{DynamicResource BgPopoverBrush}" BorderBrush="{DynamicResource BorderMutedBrush}" BorderThickness="1" CornerRadius="12" Padding="14" Margin="0,0,0,10">
                         <StackPanel Spacing="9">
                           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                             <Grid Grid.Column="0" ColumnDefinitions="Auto,*" ColumnSpacing="8" VerticalAlignment="Center">
@@ -1474,25 +1476,25 @@
                               <TextBlock Grid.Column="1" Text="{Binding StatusText}" FontSize="11" Foreground="{Binding StatusBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                             </Grid>
                             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                              <Border Background="#22222c" CornerRadius="5" Padding="7,2" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding KindLabel}" FontSize="10.5" Foreground="#a78bfa" />
+                              <Border Background="{DynamicResource BorderCardBrush}" CornerRadius="5" Padding="7,2" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding KindLabel}" FontSize="10.5" Foreground="{DynamicResource AccentPurpleBrush}" />
                               </Border>
                               <ToggleSwitch IsChecked="{Binding Enabled, Mode=TwoWay}" OnContent="On" OffContent="Off" />
-                              <Button Classes="IconBtn" ToolTip.Tip="Delete provider"
+                              <Button Classes="IconBtn" ToolTip.Tip="Delete provider" AutomationProperties.Name="Delete provider"
                                       Command="{Binding $parent[Window].DataContext.DeleteProviderCommand}"
                                       CommandParameter="{Binding}">
-                                <controls:SvgIcon IconName="trash" Width="13" Height="13" Foreground="#f87171" />
+                                <controls:SvgIcon IconName="trash" Width="13" Height="13" Foreground="{DynamicResource AccentRedBrush}" />
                               </Button>
                             </StackPanel>
                           </Grid>
 
                           <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
                             <StackPanel Grid.Column="0" Spacing="3">
-                              <TextBlock Text="Base URL" FontSize="10.5" Foreground="#71717a" />
+                              <TextBlock Text="Base URL" FontSize="10.5" Foreground="{DynamicResource TextIconMutedBrush}" />
                               <TextBox Text="{Binding BaseUrl, Mode=TwoWay}" FontSize="11.5" />
                             </StackPanel>
                             <StackPanel Grid.Column="1" Spacing="3">
-                              <TextBlock Text="API Key" FontSize="10.5" Foreground="#71717a" />
+                              <TextBlock Text="API Key" FontSize="10.5" Foreground="{DynamicResource TextIconMutedBrush}" />
                               <TextBox Text="{Binding ApiKeyInput, Mode=TwoWay}" PasswordChar="*" PlaceholderText="{Binding KeyHint}" FontSize="11.5" />
                             </StackPanel>
                           </Grid>
@@ -1502,7 +1504,7 @@
                               <Button Classes="OutlineBtn" Padding="10,4"
                                       Command="{Binding $parent[Window].DataContext.ClearProviderKeyCommand}"
                                       CommandParameter="{Binding}">
-                                <TextBlock Text="Clear Key" FontSize="11" Foreground="#fbbf24" />
+                                <TextBlock Text="Clear Key" FontSize="11" Foreground="{DynamicResource AccentAmberBrush}" />
                               </Button>
                               <Button Classes="OutlineBtn" Padding="10,4"
                                       Command="{Binding $parent[Window].DataContext.RefreshProviderModelsCommand}"
@@ -1512,7 +1514,7 @@
                               <Button Classes="OutlineBtn" Padding="10,4"
                                       Command="{Binding $parent[Window].DataContext.TestProviderCommand}"
                                       CommandParameter="{Binding}">
-                                <TextBlock Text="Test" FontSize="11" Foreground="#60a5fa" />
+                                <TextBlock Text="Test" FontSize="11" Foreground="{DynamicResource AccentBlueBrush}" />
                               </Button>
                               <Button Classes="PrimaryBtn" Padding="12,4"
                                       Command="{Binding $parent[Window].DataContext.SaveProviderCommand}"
@@ -1520,7 +1522,7 @@
                                 <TextBlock Text="Save" FontSize="11" />
                               </Button>
                             </StackPanel>
-                            <TextBlock Text="{Binding ModelCount, StringFormat='{}{0} cached models'}" FontSize="11" Foreground="#71717a" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding ModelCount, StringFormat='{}{0} cached models'}" FontSize="11" Foreground="{DynamicResource TextIconMutedBrush}" VerticalAlignment="Center" />
                           </DockPanel>
                         </StackPanel>
                       </Border>
@@ -1532,20 +1534,20 @@
 
             <!-- TAB: SSH HOSTS -->
             <Grid Grid.Row="1" RowDefinitions="Auto,*" IsVisible="{Binding IsSettingsSsh}">
-              <Border Grid.Row="0" Background="#16161b" BorderBrush="#262630" BorderThickness="1" CornerRadius="12" Padding="14" Margin="0,0,0,12">
+              <Border Grid.Row="0" Background="{DynamicResource BgPopoverBrush}" BorderBrush="{DynamicResource BorderMutedBrush}" BorderThickness="1" CornerRadius="12" Padding="14" Margin="0,0,0,12">
                 <StackPanel Spacing="10">
-                  <TextBlock Text="Add SSH Host" FontSize="13" FontWeight="SemiBold" Foreground="#f3f4f6" />
+                  <TextBlock Text="Add SSH Host" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
                   <Grid ColumnDefinitions="*,*,148" ColumnSpacing="8">
                     <StackPanel Grid.Column="0" Spacing="3">
-                      <TextBlock Text="Alias" FontSize="10.5" Foreground="#71717a" />
+                      <TextBlock Text="Alias" FontSize="10.5" Foreground="{DynamicResource TextIconMutedBrush}" />
                       <TextBox Text="{Binding NewSshName, Mode=TwoWay}" PlaceholderText="e.g. prod-vps" />
                     </StackPanel>
                     <StackPanel Grid.Column="1" Spacing="3">
-                      <TextBlock Text="Host / IP" FontSize="10.5" Foreground="#71717a" />
+                      <TextBlock Text="Host / IP" FontSize="10.5" Foreground="{DynamicResource TextIconMutedBrush}" />
                       <TextBox Text="{Binding NewSshHost, Mode=TwoWay}" PlaceholderText="192.168.1.10" />
                     </StackPanel>
                     <StackPanel Grid.Column="2" Spacing="3">
-                      <TextBlock Text="Port" FontSize="10.5" Foreground="#71717a" />
+                      <TextBlock Text="Port" FontSize="10.5" Foreground="{DynamicResource TextIconMutedBrush}" />
                       <NumericUpDown Value="{Binding NewSshPort, Mode=TwoWay}"
                                      Minimum="1"
                                      Maximum="65535"
@@ -1556,15 +1558,15 @@
                   </Grid>
                   <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
                     <StackPanel Grid.Column="0" Spacing="3">
-                      <TextBlock Text="Username" FontSize="10.5" Foreground="#71717a" />
+                      <TextBlock Text="Username" FontSize="10.5" Foreground="{DynamicResource TextIconMutedBrush}" />
                       <TextBox Text="{Binding NewSshUser, Mode=TwoWay}" PlaceholderText="root / ubuntu" />
                     </StackPanel>
                     <StackPanel Grid.Column="1" Spacing="3">
-                      <TextBlock Text="Identity Key (Optional)" FontSize="10.5" Foreground="#71717a" />
+                      <TextBlock Text="Identity Key (Optional)" FontSize="10.5" Foreground="{DynamicResource TextIconMutedBrush}" />
                       <TextBox Text="{Binding NewSshKeyFile, Mode=TwoWay}" PlaceholderText="~/.ssh/id_ed25519" />
                     </StackPanel>
                     <StackPanel Grid.Column="2" Spacing="3">
-                      <TextBlock Text="Remote Path" FontSize="10.5" Foreground="#71717a" />
+                      <TextBlock Text="Remote Path" FontSize="10.5" Foreground="{DynamicResource TextIconMutedBrush}" />
                       <TextBox Text="{Binding NewSshRemotePath, Mode=TwoWay}" PlaceholderText="~" />
                     </StackPanel>
                   </Grid>
@@ -1577,15 +1579,15 @@
                 <ItemsControl ItemsSource="{Binding SshHostsList}">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate DataType="models:SshHostConfig">
-                      <Border Background="#16161b" BorderBrush="#262630" BorderThickness="1" CornerRadius="10" Padding="12" Margin="0,0,0,8">
+                      <Border Background="{DynamicResource BgPopoverBrush}" BorderBrush="{DynamicResource BorderMutedBrush}" BorderThickness="1" CornerRadius="10" Padding="12" Margin="0,0,0,8">
                         <DockPanel>
-                          <Button DockPanel.Dock="Right" Classes="IconBtn" ToolTip.Tip="Delete SSH host"
+                          <Button DockPanel.Dock="Right" Classes="IconBtn" ToolTip.Tip="Delete SSH host" AutomationProperties.Name="Delete SSH host"
                                   Command="{Binding $parent[Window].DataContext.DeleteSshHostCommand}" CommandParameter="{Binding}">
-                            <controls:SvgIcon IconName="trash" Width="14" Height="14" Foreground="#f87171" />
+                            <controls:SvgIcon IconName="trash" Width="14" Height="14" Foreground="{DynamicResource AccentRedBrush}" />
                           </Button>
                           <StackPanel>
-                            <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" Foreground="#f3f4f6" />
-                            <TextBlock Text="{Binding Host, StringFormat='Host: {0}'}" FontSize="11.5" Foreground="#9a9aa6" />
+                            <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                            <TextBlock Text="{Binding Host, StringFormat='Host: {0}'}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" />
                           </StackPanel>
                         </DockPanel>
                       </Border>
@@ -1599,11 +1601,11 @@
             <ScrollViewer Grid.Row="1" IsVisible="{Binding IsSettingsGeneral}" VerticalScrollBarVisibility="Auto">
               <StackPanel Spacing="14" MaxWidth="580" HorizontalAlignment="Left">
                 <StackPanel Spacing="4">
-                  <TextBlock Text="Greeting Display Name" FontSize="12" Foreground="#9a9aa6" />
+                  <TextBlock Text="Greeting Display Name" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
                   <TextBox Text="{Binding DisplayName, Mode=TwoWay}" />
                 </StackPanel>
                 <StackPanel Spacing="6">
-                  <TextBlock Text="Application Font (Applied Live)" FontSize="12" Foreground="#9a9aa6" />
+                  <TextBlock Text="Application Font (Applied Live)" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
                   <ComboBox ItemsSource="{Binding AvailableFonts}"
                             SelectedItem="{Binding SelectedFontOption, Mode=TwoWay}"
                             HorizontalAlignment="Stretch">
@@ -1613,36 +1615,36 @@
                           <TextBlock DockPanel.Dock="Right"
                                      Text="{Binding Subtitle}"
                                      FontSize="10.5"
-                                     Foreground="#71717a"
+                                     Foreground="{DynamicResource TextIconMutedBrush}"
                                      VerticalAlignment="Center"
                                      Margin="12,0,0,0" />
                           <TextBlock Text="{Binding DisplayName}"
                                      FontFamily="{Binding PreviewFontFamily}"
                                      FontSize="12.5"
-                                     Foreground="#f3f4f6"
+                                     Foreground="{DynamicResource TextPrimaryBrush}"
                                      VerticalAlignment="Center" />
                         </DockPanel>
                       </DataTemplate>
                     </ComboBox.ItemTemplate>
                   </ComboBox>
-                  <Border Background="#121217" BorderBrush="#24242c" BorderThickness="1" CornerRadius="8" Padding="11,8">
+                  <Border Background="#121217" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8" Padding="11,8">
                     <StackPanel Spacing="3">
                       <TextBlock Text="Aa Bb Cc 0123456789 · != === => -> { [ ] }"
                                  FontFamily="{Binding SelectedFontPreviewFamily}"
                                  FontSize="12.5"
-                                 Foreground="#e5e7eb" />
+                                 Foreground="{DynamicResource TextBodyBrush}" />
                       <TextBlock Text="The quick brown fox jumps over the lazy dog — Italic &amp; Bold preview"
                                  FontFamily="{Binding SelectedFontPreviewFamily}"
                                  FontStyle="Italic"
                                  FontSize="11.5"
-                                 Foreground="#9a9aa6" />
+                                 Foreground="{DynamicResource TextSecondaryBrush}" />
                     </StackPanel>
                   </Border>
                 </StackPanel>
                 <StackPanel Spacing="6">
                   <DockPanel>
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                      <TextBlock Text="{Binding ChatFontSizeText}" FontSize="11.5" Foreground="#60a5fa" VerticalAlignment="Center" />
+                      <TextBlock Text="{Binding ChatFontSizeText}" FontSize="11.5" Foreground="{DynamicResource AccentBlueBrush}" VerticalAlignment="Center" />
                       <Button Classes="OutlineBtn"
                               Padding="7,2"
                               IsVisible="{Binding IsCustomChatFontSize}"
@@ -1650,72 +1652,72 @@
                         <TextBlock Text="Reset" FontSize="10.5" />
                       </Button>
                     </StackPanel>
-                    <TextBlock Text="Chat View Font Size (Applied Live)" FontSize="12" Foreground="#9a9aa6" VerticalAlignment="Center" />
+                    <TextBlock Text="Chat View Font Size (Applied Live)" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
                   </DockPanel>
                   <Slider Minimum="10"
                           Maximum="22"
                           TickFrequency="1"
                           IsSnapToTickEnabled="True"
                           Value="{Binding ChatFontSize, Mode=TwoWay}" />
-                  <Border Background="#121217" BorderBrush="#24242c" BorderThickness="1" CornerRadius="8" Padding="11,8">
+                  <Border Background="#121217" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8" Padding="11,8">
                     <StackPanel Spacing="4">
                       <TextBlock Text="Sample chat reply: KryonDesk renders inline code and prose cleanly."
                                  FontFamily="{Binding SelectedFontPreviewFamily}"
                                  FontSize="{Binding ChatFontSize}"
-                                 Foreground="#e5e7eb"
+                                 Foreground="{DynamicResource TextBodyBrush}"
                                  TextWrapping="Wrap" />
                       <TextBlock Text="Applies only to Chat View messages, Markdown, and code blocks (sidebar, titlebar &amp; settings stay unchanged)."
                                  FontSize="10.5"
-                                 Foreground="#71717a"
+                                 Foreground="{DynamicResource TextIconMutedBrush}"
                                  TextWrapping="Wrap" />
                     </StackPanel>
                   </Border>
                 </StackPanel>
                 <StackPanel Spacing="6">
-                  <TextBlock Text="Icon Color Style (Applied Live)" FontSize="12" Foreground="#9a9aa6" />
+                  <TextBlock Text="Icon Color Style (Applied Live)" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
                   <ComboBox ItemsSource="{Binding AvailableIconColorModes}"
                             SelectedItem="{Binding SelectedIconColorModeOption, Mode=TwoWay}"
                             HorizontalAlignment="Stretch">
                     <ComboBox.ItemTemplate>
                       <DataTemplate DataType="vm:IconColorModeOptionViewModel">
                         <StackPanel Spacing="1">
-                          <TextBlock Text="{Binding DisplayName}" FontSize="12" Foreground="#f3f4f6" />
-                          <TextBlock Text="{Binding Subtitle}" FontSize="10.5" Foreground="#71717a" />
+                          <TextBlock Text="{Binding DisplayName}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" />
+                          <TextBlock Text="{Binding Subtitle}" FontSize="10.5" Foreground="{DynamicResource TextIconMutedBrush}" />
                         </StackPanel>
                       </DataTemplate>
                     </ComboBox.ItemTemplate>
                   </ComboBox>
-                  <Border Background="#121217" BorderBrush="#24242c" BorderThickness="1" CornerRadius="8" Padding="11,9">
+                  <Border Background="#121217" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8" Padding="11,9">
                     <StackPanel Spacing="7">
                       <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                        <controls:SvgIcon IconName="folder-open" Width="16" Height="16" Foreground="#9a9aa6" ToolTip.Tip="Folders &amp; Files" />
-                        <controls:SvgIcon IconName="file" Width="16" Height="16" Foreground="#9a9aa6" ToolTip.Tip="File" />
-                        <controls:SvgIcon IconName="plus" Width="16" Height="16" Foreground="#9a9aa6" ToolTip.Tip="Create / Add" />
-                        <controls:SvgIcon IconName="trash" Width="16" Height="16" Foreground="#9a9aa6" ToolTip.Tip="Delete / Destructive" />
-                        <controls:SvgIcon IconName="git-branch" Width="16" Height="16" Foreground="#9a9aa6" ToolTip.Tip="Git Branch" />
-                        <controls:SvgIcon IconName="sparkles" Width="16" Height="16" Foreground="#9a9aa6" ToolTip.Tip="AI / Reasoning" />
-                        <controls:SvgIcon IconName="terminal" Width="16" Height="16" Foreground="#9a9aa6" ToolTip.Tip="Terminal / Code" />
-                        <controls:SvgIcon IconName="shield" Width="16" Height="16" Foreground="#9a9aa6" ToolTip.Tip="Security / Permissions" />
-                        <controls:SvgIcon IconName="clock" Width="16" Height="16" Foreground="#9a9aa6" ToolTip.Tip="Automations / Time" />
-                        <controls:SvgIcon IconName="settings" Width="16" Height="16" Foreground="#9a9aa6" ToolTip.Tip="Settings" />
+                        <controls:SvgIcon IconName="folder-open" Width="16" Height="16" Foreground="{DynamicResource TextSecondaryBrush}" ToolTip.Tip="Folders &amp; Files" />
+                        <controls:SvgIcon IconName="file" Width="16" Height="16" Foreground="{DynamicResource TextSecondaryBrush}" ToolTip.Tip="File" />
+                        <controls:SvgIcon IconName="plus" Width="16" Height="16" Foreground="{DynamicResource TextSecondaryBrush}" ToolTip.Tip="Create / Add" />
+                        <controls:SvgIcon IconName="trash" Width="16" Height="16" Foreground="{DynamicResource TextSecondaryBrush}" ToolTip.Tip="Delete / Destructive" />
+                        <controls:SvgIcon IconName="git-branch" Width="16" Height="16" Foreground="{DynamicResource TextSecondaryBrush}" ToolTip.Tip="Git Branch" />
+                        <controls:SvgIcon IconName="sparkles" Width="16" Height="16" Foreground="{DynamicResource TextSecondaryBrush}" ToolTip.Tip="AI / Reasoning" />
+                        <controls:SvgIcon IconName="terminal" Width="16" Height="16" Foreground="{DynamicResource TextSecondaryBrush}" ToolTip.Tip="Terminal / Code" />
+                        <controls:SvgIcon IconName="shield" Width="16" Height="16" Foreground="{DynamicResource TextSecondaryBrush}" ToolTip.Tip="Security / Permissions" />
+                        <controls:SvgIcon IconName="clock" Width="16" Height="16" Foreground="{DynamicResource TextSecondaryBrush}" ToolTip.Tip="Automations / Time" />
+                        <controls:SvgIcon IconName="settings" Width="16" Height="16" Foreground="{DynamicResource TextSecondaryBrush}" ToolTip.Tip="Settings" />
                       </StackPanel>
                       <TextBlock Text="Live preview — Brand icons and white icons on primary buttons stay preserved for contrast."
                                  FontSize="10.5"
-                                 Foreground="#71717a"
+                                 Foreground="{DynamicResource TextIconMutedBrush}"
                                  TextWrapping="Wrap" />
                     </StackPanel>
                   </Border>
                 </StackPanel>
                 <StackPanel Spacing="4">
-                  <TextBlock Text="Preferred IDE Command (for Open IDE)" FontSize="12" Foreground="#9a9aa6" />
+                  <TextBlock Text="Preferred IDE Command (for Open IDE)" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
                   <TextBox Text="{Binding PreferredIdeCommand, Mode=TwoWay}" PlaceholderText="zed, code, cursor, rider..." />
                 </StackPanel>
                 <StackPanel Spacing="4">
-                  <TextBlock Text="Max Agent Tool Steps per Turn" FontSize="12" Foreground="#9a9aa6" />
+                  <TextBlock Text="Max Agent Tool Steps per Turn" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
                   <NumericUpDown Value="{Binding MaxAgentSteps, Mode=TwoWay}" Minimum="1" Maximum="30" />
                 </StackPanel>
                 <StackPanel Spacing="4">
-                  <TextBlock Text="Custom System Prompt Addendum" FontSize="12" Foreground="#9a9aa6" />
+                  <TextBlock Text="Custom System Prompt Addendum" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
                   <TextBox Text="{Binding SystemPromptOverride, Mode=TwoWay}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="84" />
                 </StackPanel>
                 <ToggleSwitch IsChecked="{Binding ForceSmoothAnimations, Mode=TwoWay}" Content="Force Smooth Animations (override Windows Animation effects Off)" />
@@ -1723,12 +1725,12 @@
                 <ToggleSwitch IsChecked="{Binding AutoCheckUpdates, Mode=TwoWay}" Content="Auto-check GitHub Releases for updates" />
                 <ToggleSwitch IsChecked="{Binding AutoGenerateTitles, Mode=TwoWay}" Content="Auto-generate conversation titles" />
 
-                <Border Height="1" Background="#24242a" Margin="0,4" />
-                <TextBlock Text="Windows Notifications" FontSize="13.5" FontWeight="SemiBold" Foreground="#f3f4f6" />
+                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="0,4" />
+                <TextBlock Text="Windows Notifications" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
                 <ToggleSwitch IsChecked="{Binding EnableDesktopNotifications, Mode=TwoWay}" Content="Enable Windows Notifications (with KryonDesk logo)" />
                 <ToggleSwitch IsChecked="{Binding EnableNotificationSound, Mode=TwoWay}" Content="Play Notification Sound" />
                 <StackPanel Spacing="6">
-                  <TextBlock Text="Notification Sound" FontSize="12" Foreground="#9a9aa6" />
+                  <TextBlock Text="Notification Sound" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
                   <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                     <ComboBox Grid.Column="0"
                               ItemsSource="{Binding AvailableNotificationSounds}"
@@ -1737,8 +1739,8 @@
                       <ComboBox.ItemTemplate>
                         <DataTemplate DataType="vm:NotificationSoundOptionViewModel">
                           <StackPanel Spacing="1">
-                            <TextBlock Text="{Binding DisplayName}" FontSize="12" Foreground="#f3f4f6" />
-                            <TextBlock Text="{Binding Subtitle}" FontSize="10.5" Foreground="#71717a" />
+                            <TextBlock Text="{Binding DisplayName}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" />
+                            <TextBlock Text="{Binding Subtitle}" FontSize="10.5" Foreground="{DynamicResource TextIconMutedBrush}" />
                           </StackPanel>
                         </DataTemplate>
                       </ComboBox.ItemTemplate>
@@ -1749,10 +1751,10 @@
                   </Grid>
                 </StackPanel>
                 <StackPanel IsVisible="{Binding IsCustomNotificationSoundSelected}" Spacing="6">
-                  <TextBlock Text="Custom WAV File (copied to data/sounds/)" FontSize="12" Foreground="#9a9aa6" />
+                  <TextBlock Text="Custom WAV File (copied to data/sounds/)" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
                   <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                    <Border Grid.Column="0" Background="#141417" BorderBrush="#24242a" BorderThickness="1" CornerRadius="6" Padding="10,6">
-                      <TextBlock Text="{Binding CustomNotificationSoundDisplay}" FontSize="12" Foreground="#d4d4d8" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    <Border Grid.Column="0" Background="{DynamicResource BgCardBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="6" Padding="10,6">
+                      <TextBlock Text="{Binding CustomNotificationSoundDisplay}" FontSize="12" Foreground="{DynamicResource TextContentBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                     </Border>
                     <Button Grid.Column="1" Classes="OutlineBtn" Padding="10,6" Click="OnBrowseNotificationSoundClick">
                       <TextBlock Text="Browse .wav" FontSize="12" />
@@ -1761,8 +1763,8 @@
                 </StackPanel>
                 <StackPanel Spacing="4">
                   <DockPanel>
-                    <TextBlock DockPanel.Dock="Right" Text="{Binding NotificationVolumeText}" FontSize="11.5" Foreground="#60a5fa" />
-                    <TextBlock Text="Notification Volume" FontSize="12" Foreground="#9a9aa6" />
+                    <TextBlock DockPanel.Dock="Right" Text="{Binding NotificationVolumeText}" FontSize="11.5" Foreground="{DynamicResource AccentBlueBrush}" />
+                    <TextBlock Text="Notification Volume" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
                   </DockPanel>
                   <Slider Minimum="0" Maximum="100" Value="{Binding NotificationVolume, Mode=TwoWay}" />
                 </StackPanel>
@@ -1773,49 +1775,49 @@
                   </Button>
                   <Button Classes="OutlineBtn" Command="{Binding TestDesktopNotificationCommand}">
                     <StackPanel Orientation="Horizontal" Spacing="7">
-                      <controls:SvgIcon IconName="sparkles" Width="13" Height="13" Foreground="#60a5fa" />
+                      <controls:SvgIcon IconName="sparkles" Width="13" Height="13" Foreground="{DynamicResource AccentBlueBrush}" />
                       <TextBlock Text="Test Notification" FontSize="12" />
                     </StackPanel>
                   </Button>
                 </StackPanel>
 
-                <Border Height="1" Background="#24242a" Margin="0,6" />
+                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="0,6" />
 
                 <!-- Encrypted Portable Backup & Restore Card -->
-                <Border Background="#14141b" BorderBrush="#2a2a38" BorderThickness="1" CornerRadius="11" Padding="14">
+                <Border Background="{DynamicResource BgChipSurfaceBrush}" BorderBrush="{DynamicResource BorderInteractiveBrush}" BorderThickness="1" CornerRadius="11" Padding="14">
                   <StackPanel Spacing="10">
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                      <controls:SvgIcon IconName="lock" Width="15" Height="15" Foreground="#a78bfa" />
-                      <TextBlock Text="Encrypted Portable Backup &amp; Restore" FontSize="13.5" FontWeight="SemiBold" Foreground="#f3f4f6" />
+                      <controls:SvgIcon IconName="lock" Width="15" Height="15" Foreground="{DynamicResource AccentPurpleBrush}" />
+                      <TextBlock Text="Encrypted Portable Backup &amp; Restore" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
                     </StackPanel>
                     <TextBlock Text="End-to-end encrypted (AES-256-GCM + PBKDF2-SHA256) archive of data/. DPAPI secrets are securely re-encrypted for the destination PC on restore."
-                               FontSize="11.5" Foreground="#9a9aa6" TextWrapping="Wrap" />
+                               FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
                     <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
                       <StackPanel Grid.Column="0" Spacing="3">
-                        <TextBlock Text="Passphrase (min 8 chars)" FontSize="11" Foreground="#9a9aa6" />
+                        <TextBlock Text="Passphrase (min 8 chars)" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
                         <TextBox Text="{Binding BackupPassphrase, Mode=TwoWay}" PasswordChar="•" PlaceholderText="Enter backup passphrase..." />
                       </StackPanel>
                       <StackPanel Grid.Column="1" Spacing="3">
-                        <TextBlock Text="Confirm Passphrase (Export)" FontSize="11" Foreground="#9a9aa6" />
+                        <TextBlock Text="Confirm Passphrase (Export)" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
                         <TextBox Text="{Binding BackupPassphraseConfirm, Mode=TwoWay}" PasswordChar="•" PlaceholderText="Re-enter passphrase..." />
                       </StackPanel>
                     </Grid>
                     <StackPanel Orientation="Horizontal" Spacing="10">
                       <Button Classes="PrimaryBtn" Command="{Binding RequestExportBackupCommand}">
                         <StackPanel Orientation="Horizontal" Spacing="7">
-                          <controls:SvgIcon IconName="download" Width="13" Height="13" Foreground="#ffffff" />
+                          <controls:SvgIcon IconName="download" Width="13" Height="13" Foreground="{DynamicResource TextPureWhiteBrush}" />
                           <TextBlock Text="Export Backup (.kryonbackup)" FontSize="12" />
                         </StackPanel>
                       </Button>
                       <Button Classes="OutlineBtn" Command="{Binding RequestRestoreBackupCommand}">
                         <StackPanel Orientation="Horizontal" Spacing="7">
-                          <controls:SvgIcon IconName="refresh" Width="13" Height="13" Foreground="#60a5fa" />
+                          <controls:SvgIcon IconName="refresh" Width="13" Height="13" Foreground="{DynamicResource AccentBlueBrush}" />
                           <TextBlock Text="Restore Backup..." FontSize="12" />
                         </StackPanel>
                       </Button>
                     </StackPanel>
                     <TextBlock Text="{Binding BackupStatusMessage}" IsVisible="{Binding HasBackupStatusMessage}"
-                               FontSize="11" Foreground="#34d399" TextWrapping="Wrap" />
+                               FontSize="11" Foreground="{DynamicResource AccentGreenBrush}" TextWrapping="Wrap" />
                   </StackPanel>
                 </Border>
               </StackPanel>
@@ -1825,16 +1827,16 @@
             <ScrollViewer Grid.Row="1" IsVisible="{Binding IsSettingsUsage}" VerticalScrollBarVisibility="Auto">
               <StackPanel Spacing="12" Margin="0,0,4,10">
                 <!-- Display Currency Card -->
-                <Border Background="#14141b" BorderBrush="#2a2a38" BorderThickness="1" CornerRadius="11" Padding="14">
+                <Border Background="{DynamicResource BgChipSurfaceBrush}" BorderBrush="{DynamicResource BorderInteractiveBrush}" BorderThickness="1" CornerRadius="11" Padding="14">
                   <StackPanel Spacing="8">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                       <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                        <controls:SvgIcon IconName="globe" Width="15" Height="15" Foreground="#60a5fa" />
-                        <TextBlock Text="Display Currency" FontSize="13" FontWeight="SemiBold" Foreground="#f3f4f6" VerticalAlignment="Center" />
+                        <controls:SvgIcon IconName="globe" Width="15" Height="15" Foreground="{DynamicResource AccentBlueBrush}" />
+                        <TextBlock Text="Display Currency" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
                       </StackPanel>
                       <Button Grid.Column="1" Classes="OutlineBtn" Padding="10,4" Command="{Binding RefreshCurrencyRatesCommand}" IsEnabled="{Binding !IsRefreshingCurrencyRates}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
-                          <controls:SvgIcon IconName="refresh" Width="12" Height="12" Foreground="#60a5fa" />
+                          <controls:SvgIcon IconName="refresh" Width="12" Height="12" Foreground="{DynamicResource AccentBlueBrush}" />
                           <TextBlock Text="Refresh Rates" FontSize="11" />
                         </StackPanel>
                       </Button>
@@ -1846,32 +1848,32 @@
                                 HorizontalAlignment="Stretch">
                         <ComboBox.ItemTemplate>
                           <DataTemplate DataType="vm:CurrencyOptionViewModel">
-                            <TextBlock Text="{Binding DisplayName}" FontSize="12" Foreground="#f3f4f6" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding DisplayName}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
                           </DataTemplate>
                         </ComboBox.ItemTemplate>
                       </ComboBox>
-                      <TextBlock Grid.Column="1" Text="{Binding CurrencyRateStatusText}" FontSize="10.5" Foreground="#9a9aa6" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="1" Text="{Binding CurrencyRateStatusText}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
                     </Grid>
                   </StackPanel>
                 </Border>
 
                 <Grid ColumnDefinitions="*,*,*,Auto" ColumnSpacing="10" IsVisible="{Binding HasByokUsageSummary}">
-                  <Border Grid.Column="0" Background="#16161b" BorderBrush="#262630" BorderThickness="1" CornerRadius="10" Padding="12">
+                  <Border Grid.Column="0" Background="{DynamicResource BgPopoverBrush}" BorderBrush="{DynamicResource BorderMutedBrush}" BorderThickness="1" CornerRadius="10" Padding="12">
                     <StackPanel>
-                      <TextBlock Text="Total Requests" FontSize="10.5" Foreground="#71717a" />
-                      <TextBlock Text="{Binding TotalUsageRequests}" FontSize="18" FontWeight="SemiBold" Foreground="#f3f4f6" />
+                      <TextBlock Text="Total Requests" FontSize="10.5" Foreground="{DynamicResource TextIconMutedBrush}" />
+                      <TextBlock Text="{Binding TotalUsageRequests}" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
                     </StackPanel>
                   </Border>
-                  <Border Grid.Column="1" Background="#16161b" BorderBrush="#262630" BorderThickness="1" CornerRadius="10" Padding="12">
+                  <Border Grid.Column="1" Background="{DynamicResource BgPopoverBrush}" BorderBrush="{DynamicResource BorderMutedBrush}" BorderThickness="1" CornerRadius="10" Padding="12">
                     <StackPanel>
-                      <TextBlock Text="Total Tokens" FontSize="10.5" Foreground="#71717a" />
-                      <TextBlock Text="{Binding TotalUsageTokens, StringFormat='{}{0:N0}'}" FontSize="18" FontWeight="SemiBold" Foreground="#60a5fa" />
+                      <TextBlock Text="Total Tokens" FontSize="10.5" Foreground="{DynamicResource TextIconMutedBrush}" />
+                      <TextBlock Text="{Binding TotalUsageTokens, StringFormat='{}{0:N0}'}" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource AccentBlueBrush}" />
                     </StackPanel>
                   </Border>
-                  <Border Grid.Column="2" Background="#16161b" BorderBrush="#262630" BorderThickness="1" CornerRadius="10" Padding="12">
+                  <Border Grid.Column="2" Background="{DynamicResource BgPopoverBrush}" BorderBrush="{DynamicResource BorderMutedBrush}" BorderThickness="1" CornerRadius="10" Padding="12">
                     <StackPanel>
-                      <TextBlock Text="{Binding UsageCostHeaderText}" FontSize="10.5" Foreground="#71717a" />
-                      <TextBlock Text="{Binding TotalUsageCostText}" FontSize="18" FontWeight="SemiBold" Foreground="#34d399" />
+                      <TextBlock Text="{Binding UsageCostHeaderText}" FontSize="10.5" Foreground="{DynamicResource TextIconMutedBrush}" />
+                      <TextBlock Text="{Binding TotalUsageCostText}" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource AccentGreenBrush}" />
                     </StackPanel>
                   </Border>
                   <Button Grid.Column="3" Classes="DangerBtn" VerticalAlignment="Center" Command="{Binding ResetUsageStatsCommand}">
@@ -1880,18 +1882,18 @@
                 </Grid>
 
                 <!-- Live Antigravity CLI Quota Card -->
-                <Border Background="#14141b" BorderBrush="#2a2a38" BorderThickness="1" CornerRadius="11" Padding="14">
+                <Border Background="{DynamicResource BgChipSurfaceBrush}" BorderBrush="{DynamicResource BorderInteractiveBrush}" BorderThickness="1" CornerRadius="11" Padding="14">
                   <StackPanel Spacing="8">
                     <DockPanel LastChildFill="True">
                       <Button DockPanel.Dock="Right" Classes="OutlineBtn" Padding="10,4" Command="{Binding RefreshAgyQuotaCommand}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
-                          <controls:SvgIcon IconName="refresh" Width="12" Height="12" Foreground="#60a5fa" />
+                          <controls:SvgIcon IconName="refresh" Width="12" Height="12" Foreground="{DynamicResource AccentBlueBrush}" />
                           <TextBlock Text="Refresh Agy" FontSize="11" />
                         </StackPanel>
                       </Button>
                       <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                         <controls:SvgIcon IconName="antigravity" Width="16" Height="16" />
-                        <TextBlock Text="Antigravity CLI Live Quota" FontSize="13" FontWeight="SemiBold" Foreground="#f3f4f6" VerticalAlignment="Center" />
+                        <TextBlock Text="Antigravity CLI Live Quota" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
                       </StackPanel>
                     </DockPanel>
 
@@ -1899,7 +1901,7 @@
                       <ItemsControl.ItemTemplate>
                         <DataTemplate DataType="vm:AgyQuotaGroupViewModel">
                           <StackPanel Spacing="5" Margin="0,2,0,6">
-                            <TextBlock Text="{Binding Name}" FontSize="11.5" FontWeight="SemiBold" Foreground="#d4d4d8" />
+                            <TextBlock Text="{Binding Name}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextContentBrush}" />
                             <ItemsControl ItemsSource="{Binding Buckets}">
                               <ItemsControl.ItemTemplate>
                                 <DataTemplate DataType="vm:AgyQuotaBucketViewModel">
@@ -1909,8 +1911,8 @@
                                       <controls:ContextRingControl Width="15" Height="15" Ratio="{Binding RemainingRatio}" ArcBrush="{Binding RingBrush}" VerticalAlignment="Center" />
                                     </StackPanel>
                                     <StackPanel Spacing="1" VerticalAlignment="Center">
-                                      <TextBlock Text="{Binding Label}" FontSize="11.5" Foreground="#9a9aa6" />
-                                      <TextBlock Text="{Binding ResetLabel}" IsVisible="{Binding HasResetLabel}" FontSize="10.5" Foreground="#71717a" />
+                                      <TextBlock Text="{Binding Label}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                      <TextBlock Text="{Binding ResetLabel}" IsVisible="{Binding HasResetLabel}" FontSize="10.5" Foreground="{DynamicResource TextIconMutedBrush}" />
                                     </StackPanel>
                                   </DockPanel>
                                 </DataTemplate>
@@ -1924,45 +1926,45 @@
                     <TextBlock IsVisible="{Binding !HasAgyQuotaGroups}"
                                Text="{Binding AgyQuotaSummary}"
                                FontSize="11"
-                               Foreground="#71717a"
+                               Foreground="{DynamicResource TextIconMutedBrush}"
                                TextWrapping="Wrap" />
                   </StackPanel>
                 </Border>
 
                 <!-- Live GitHub Copilot Quota (%) Card -->
-                <Border Background="#14141b" BorderBrush="#2a2a38" BorderThickness="1" CornerRadius="11" Padding="14">
+                <Border Background="{DynamicResource BgChipSurfaceBrush}" BorderBrush="{DynamicResource BorderInteractiveBrush}" BorderThickness="1" CornerRadius="11" Padding="14">
                   <StackPanel Spacing="7">
                     <DockPanel LastChildFill="True">
                       <Button DockPanel.Dock="Right" Classes="OutlineBtn" Padding="10,4" Command="{Binding RefreshCopilotQuotaCommand}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
-                          <controls:SvgIcon IconName="refresh" Width="12" Height="12" Foreground="#60a5fa" />
+                          <controls:SvgIcon IconName="refresh" Width="12" Height="12" Foreground="{DynamicResource AccentBlueBrush}" />
                           <TextBlock Text="Refresh Copilot" FontSize="11" />
                         </StackPanel>
                       </Button>
                       <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                        <controls:SvgIcon IconName="github-copilot" Width="16" Height="16" Foreground="#f3f4f6" />
-                        <TextBlock Text="{Binding CopilotPlanLabel}" FontSize="13" FontWeight="SemiBold" Foreground="#f3f4f6" VerticalAlignment="Center" />
+                        <controls:SvgIcon IconName="github-copilot" Width="16" Height="16" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock Text="{Binding CopilotPlanLabel}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
                         <Border Background="#1d2438" CornerRadius="5" Padding="7,1" VerticalAlignment="Center">
-                          <TextBlock Text="{Binding CopilotCreditsPercentText}" FontSize="11" FontWeight="SemiBold" Foreground="#60a5fa" />
+                          <TextBlock Text="{Binding CopilotCreditsPercentText}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentBlueBrush}" />
                         </Border>
                       </StackPanel>
                     </DockPanel>
-                    <ProgressBar Minimum="0" Maximum="100" Value="{Binding CopilotCreditsProgressValue}" Height="6" Foreground="#3b82f6" Background="#22222c" CornerRadius="3" />
+                    <ProgressBar Minimum="0" Maximum="100" Value="{Binding CopilotCreditsProgressValue}" Height="6" Foreground="{DynamicResource AccentBlueDarkBrush}" Background="{DynamicResource BorderCardBrush}" CornerRadius="3" />
                     <DockPanel LastChildFill="True">
-                      <TextBlock DockPanel.Dock="Right" Text="{Binding CopilotResetLabel}" FontSize="11" Foreground="#71717a" />
-                      <TextBlock Text="{Binding CopilotCreditsDetail}" FontSize="11" Foreground="#9a9aa6" />
+                      <TextBlock DockPanel.Dock="Right" Text="{Binding CopilotResetLabel}" FontSize="11" Foreground="{DynamicResource TextIconMutedBrush}" />
+                      <TextBlock Text="{Binding CopilotCreditsDetail}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
                     </DockPanel>
-                    <TextBlock Text="{Binding CopilotCreditsSummary}" FontSize="10.5" Foreground="#666672" IsVisible="{Binding !HasCopilotQuota}" />
+                    <TextBlock Text="{Binding CopilotCreditsSummary}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" IsVisible="{Binding !HasCopilotQuota}" />
                   </StackPanel>
                 </Border>
 
                 <!-- Monthly BYOK Budget & Alert Card -->
-                <Border Background="#14141b" BorderBrush="#2a2a38" BorderThickness="1" CornerRadius="11" Padding="14">
+                <Border Background="{DynamicResource BgChipSurfaceBrush}" BorderBrush="{DynamicResource BorderInteractiveBrush}" BorderThickness="1" CornerRadius="11" Padding="14">
                   <StackPanel Spacing="9">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                       <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                        <controls:SvgIcon IconName="sliders" Width="15" Height="15" Foreground="#60a5fa" />
-                        <TextBlock Text="Monthly BYOK Budget &amp; Alert" FontSize="13" FontWeight="SemiBold" Foreground="#f3f4f6" VerticalAlignment="Center" />
+                        <controls:SvgIcon IconName="sliders" Width="15" Height="15" Foreground="{DynamicResource AccentBlueBrush}" />
+                        <TextBlock Text="Monthly BYOK Budget &amp; Alert" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
                       </StackPanel>
                       <Border Grid.Column="1" Background="{Binding BudgetBadgeBackground}" CornerRadius="5" Padding="8,2" VerticalAlignment="Center">
                         <TextBlock Text="{Binding BudgetStatusText}" FontSize="10.5" FontWeight="SemiBold" Foreground="{Binding BudgetBadgeForeground}" />
@@ -1970,15 +1972,15 @@
                     </Grid>
                     <ProgressBar Minimum="0" Maximum="100" Value="{Binding BudgetProgressValue}" Height="6"
                                  IsVisible="{Binding HasMonthlyBudgetConfigured}"
-                                 Foreground="{Binding BudgetBarBrush}" Background="#22222c" CornerRadius="3" />
-                    <TextBlock Text="{Binding BudgetDetailText}" FontSize="11" Foreground="#9a9aa6" TextWrapping="Wrap" />
+                                 Foreground="{Binding BudgetBarBrush}" Background="{DynamicResource BorderCardBrush}" CornerRadius="3" />
+                    <TextBlock Text="{Binding BudgetDetailText}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
                     <Grid ColumnDefinitions="*,110,Auto" ColumnSpacing="8">
                       <StackPanel Grid.Column="0" Spacing="3">
-                        <TextBlock Text="{Binding MonthlyBudgetInputLabel}" FontSize="10.5" Foreground="#71717a" />
+                        <TextBlock Text="{Binding MonthlyBudgetInputLabel}" FontSize="10.5" Foreground="{DynamicResource TextIconMutedBrush}" />
                         <TextBox Text="{Binding MonthlyByokBudgetText, Mode=TwoWay}" PlaceholderText="e.g. 25 (or 0 to disable)" />
                       </StackPanel>
                       <StackPanel Grid.Column="1" Spacing="3">
-                        <TextBlock Text="Alert at (%)" FontSize="10.5" Foreground="#71717a" />
+                        <TextBlock Text="Alert at (%)" FontSize="10.5" Foreground="{DynamicResource TextIconMutedBrush}" />
                         <NumericUpDown Value="{Binding BudgetAlertThresholdPercent, Mode=TwoWay}" Minimum="10" Maximum="100" Increment="5" FormatString="0" />
                       </StackPanel>
                       <Button Grid.Column="2" Classes="PrimaryBtn" VerticalAlignment="Bottom" Padding="14,7" Command="{Binding SaveByokBudgetCommand}">
@@ -1989,22 +1991,22 @@
                 </Border>
 
                 <!-- BYOK Cost Breakdown by Project -->
-                <Border IsVisible="{Binding HasProjectCostBreakdowns}" Background="#14141b" BorderBrush="#2a2a38" BorderThickness="1" CornerRadius="11" Padding="14">
+                <Border IsVisible="{Binding HasProjectCostBreakdowns}" Background="{DynamicResource BgChipSurfaceBrush}" BorderBrush="{DynamicResource BorderInteractiveBrush}" BorderThickness="1" CornerRadius="11" Padding="14">
                   <StackPanel Spacing="8">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                      <TextBlock Grid.Column="0" Text="BYOK Cost by Project" FontSize="13" FontWeight="SemiBold" Foreground="#f3f4f6" VerticalAlignment="Center" />
-                      <TextBlock Grid.Column="1" Text="{Binding CurrentMonthByokCostText, StringFormat='This month: {0}'}" FontSize="11" Foreground="#34d399" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="0" Text="BYOK Cost by Project" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="1" Text="{Binding CurrentMonthByokCostText, StringFormat='This month: {0}'}" FontSize="11" Foreground="{DynamicResource AccentGreenBrush}" VerticalAlignment="Center" />
                     </Grid>
                     <ItemsControl ItemsSource="{Binding ProjectCostBreakdowns}">
                       <ItemsControl.ItemTemplate>
                         <DataTemplate DataType="vm:ProjectCostBreakdownViewModel">
                           <StackPanel Spacing="4" Margin="0,2,0,8">
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                              <TextBlock Grid.Column="0" Text="{Binding ProjectName}" FontSize="12" FontWeight="Medium" Foreground="#f3f4f6" TextTrimming="CharacterEllipsis" />
-                              <TextBlock Grid.Column="1" Text="{Binding TotalCostText}" FontSize="12" FontWeight="SemiBold" Foreground="#34d399" />
+                              <TextBlock Grid.Column="0" Text="{Binding ProjectName}" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                              <TextBlock Grid.Column="1" Text="{Binding TotalCostText}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AccentGreenBrush}" />
                             </Grid>
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                              <TextBlock Grid.Column="0" FontSize="10.5" Foreground="#71717a" TextTrimming="CharacterEllipsis">
+                              <TextBlock Grid.Column="0" FontSize="10.5" Foreground="{DynamicResource TextIconMutedBrush}" TextTrimming="CharacterEllipsis">
                                 <TextBlock.Text>
                                   <MultiBinding StringFormat="{}{0} · {1} · {2}">
                                     <Binding Path="RequestsText" />
@@ -2013,9 +2015,9 @@
                                   </MultiBinding>
                                 </TextBlock.Text>
                               </TextBlock>
-                              <TextBlock Grid.Column="1" Text="{Binding SharePercentText}" FontSize="10.5" Foreground="#60a5fa" />
+                              <TextBlock Grid.Column="1" Text="{Binding SharePercentText}" FontSize="10.5" Foreground="{DynamicResource AccentBlueBrush}" />
                             </Grid>
-                            <ProgressBar Minimum="0" Maximum="100" Value="{Binding ShareRatio}" Height="4" Foreground="#3b82f6" Background="#22222c" CornerRadius="2" />
+                            <ProgressBar Minimum="0" Maximum="100" Value="{Binding ShareRatio}" Height="4" Foreground="{DynamicResource AccentBlueDarkBrush}" Background="{DynamicResource BorderCardBrush}" CornerRadius="2" />
                           </StackPanel>
                         </DataTemplate>
                       </ItemsControl.ItemTemplate>
@@ -2027,11 +2029,11 @@
                 <ItemsControl ItemsSource="{Binding DisplayUsageEntries}">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate DataType="vm:UsageEntryDisplayViewModel">
-                      <Border Background="#16161b" BorderBrush="#262630" BorderThickness="1" CornerRadius="9" Padding="12,9" Margin="0,0,0,7">
+                      <Border Background="{DynamicResource BgPopoverBrush}" BorderBrush="{DynamicResource BorderMutedBrush}" BorderThickness="1" CornerRadius="9" Padding="12,9" Margin="0,0,0,7">
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                           <StackPanel Grid.Column="0" Spacing="2">
-                            <TextBlock Text="{Binding ModelId}" FontSize="12.5" FontWeight="SemiBold" Foreground="#f3f4f6" TextTrimming="CharacterEllipsis" />
-                            <TextBlock FontSize="11" Foreground="#71717a" TextTrimming="CharacterEllipsis">
+                            <TextBlock Text="{Binding ModelId}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock FontSize="11" Foreground="{DynamicResource TextIconMutedBrush}" TextTrimming="CharacterEllipsis">
                               <TextBlock.Text>
                                 <MultiBinding StringFormat="Provider: {0} · {1}">
                                   <Binding Path="ProviderName" />
@@ -2040,7 +2042,7 @@
                               </TextBlock.Text>
                             </TextBlock>
                           </StackPanel>
-                          <TextBlock Grid.Column="1" Text="{Binding CostText}" FontSize="12" FontWeight="SemiBold" Foreground="#34d399" VerticalAlignment="Center" />
+                          <TextBlock Grid.Column="1" Text="{Binding CostText}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AccentGreenBrush}" VerticalAlignment="Center" />
                         </Grid>
                       </Border>
                     </DataTemplate>
@@ -2061,25 +2063,25 @@
         <ScrollViewer VerticalScrollBarVisibility="Auto">
           <StackPanel Spacing="16" Margin="0,0,4,0">
             <DockPanel>
-              <Button DockPanel.Dock="Right" Classes="IconBtn" ToolTip.Tip="Close about" Command="{Binding CloseAboutCommand}" VerticalAlignment="Top">
+              <Button DockPanel.Dock="Right" Classes="IconBtn" ToolTip.Tip="Close about" AutomationProperties.Name="Close about" Command="{Binding CloseAboutCommand}" VerticalAlignment="Top">
                 <controls:SvgIcon IconName="close" Width="15" Height="15" />
               </Button>
               <StackPanel Orientation="Horizontal" Spacing="14">
                 <Image Source="avares://KryonDesk/Assets/appicon.png" Width="54" Height="54" />
                 <StackPanel VerticalAlignment="Center" Spacing="3">
                   <StackPanel Orientation="Horizontal" Spacing="8">
-                    <TextBlock Text="KryonDesk" FontSize="20" FontWeight="SemiBold" Foreground="#f3f4f6" />
-                    <Border Background="#22222c" BorderBrush="#333342" BorderThickness="1" CornerRadius="6" Padding="7,2" VerticalAlignment="Center">
-                      <TextBlock Text="{Binding AppVersion, StringFormat='v{0}'}" FontSize="11" Foreground="#60a5fa" />
+                    <TextBlock Text="KryonDesk" FontSize="20" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                    <Border Background="{DynamicResource BorderCardBrush}" BorderBrush="#333342" BorderThickness="1" CornerRadius="6" Padding="7,2" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding AppVersion, StringFormat='v{0}'}" FontSize="11" Foreground="{DynamicResource AccentBlueBrush}" />
                     </Border>
                   </StackPanel>
-                  <TextBlock Text="Portable Multi-API AI Workspace · .NET 10 + Avalonia 12" FontSize="11.5" Foreground="#9a9aa6" TextWrapping="Wrap" />
+                  <TextBlock Text="Portable Multi-API AI Workspace · .NET 10 + Avalonia 12" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
                 </StackPanel>
               </StackPanel>
             </DockPanel>
 
             <!-- Application Update Card -->
-            <Border Background="#0f0f13" BorderBrush="#24242d" BorderThickness="1" CornerRadius="11" Padding="14">
+            <Border Background="{DynamicResource BgCardAltBrush}" BorderBrush="{DynamicResource BgSelectedBrush}" BorderThickness="1" CornerRadius="11" Padding="14">
               <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                   <Button Classes="PrimaryBtn" Padding="11,5" IsVisible="{Binding IsUpdateAvailable}"
@@ -2091,42 +2093,42 @@
                   </Button>
                 </StackPanel>
                 <StackPanel Spacing="2" VerticalAlignment="Center">
-                  <TextBlock Text="Application Update" FontSize="12.5" FontWeight="SemiBold" Foreground="#f3f4f6" />
-                  <TextBlock Text="{Binding UpdateStatusText}" FontSize="11" Foreground="#9a9aa6" TextWrapping="Wrap" />
+                  <TextBlock Text="Application Update" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                  <TextBlock Text="{Binding UpdateStatusText}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
                 </StackPanel>
               </DockPanel>
             </Border>
 
             <!-- Smooth Animation Preference Card -->
-            <Border Background="#0f0f13" BorderBrush="#24242d" BorderThickness="1" CornerRadius="11" Padding="14,10">
+            <Border Background="{DynamicResource BgCardAltBrush}" BorderBrush="{DynamicResource BgSelectedBrush}" BorderThickness="1" CornerRadius="11" Padding="14,10">
               <ToggleSwitch IsChecked="{Binding ForceSmoothAnimations, Mode=TwoWay}"
                             Content="Force Smooth Animations (override Windows Animation effects Off)"
                             FontSize="11.5" />
             </Border>
 
             <!-- Metadata Table -->
-            <Border Background="#0f0f13" BorderBrush="#24242d" BorderThickness="1" CornerRadius="11" Padding="14">
+            <Border Background="{DynamicResource BgCardAltBrush}" BorderBrush="{DynamicResource BgSelectedBrush}" BorderThickness="1" CornerRadius="11" Padding="14">
               <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnDefinitions="120,*" RowSpacing="5">
-                <TextBlock Grid.Row="0" Grid.Column="0" Text="Version" FontSize="11.5" Foreground="#71717a" />
-                <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding AppVersion}" FontSize="11.5" Foreground="#e5e7eb" />
-                <TextBlock Grid.Row="1" Grid.Column="0" Text="Developer" FontSize="11.5" Foreground="#71717a" />
-                <TextBlock Grid.Row="1" Grid.Column="1" Text="Aozora Kenzu" FontSize="11.5" Foreground="#e5e7eb" />
-                <TextBlock Grid.Row="2" Grid.Column="0" Text="Organization" FontSize="11.5" Foreground="#71717a" />
-                <TextBlock Grid.Row="2" Grid.Column="1" Text="AKZ Team" FontSize="11.5" Foreground="#e5e7eb" />
-                <TextBlock Grid.Row="3" Grid.Column="0" Text="Email" FontSize="11.5" Foreground="#71717a" />
-                <TextBlock Grid.Row="3" Grid.Column="1" Text="aozora@botsec.dev" FontSize="11.5" Foreground="#e5e7eb" />
-                <TextBlock Grid.Row="4" Grid.Column="0" Text="Website" FontSize="11.5" Foreground="#71717a" />
-                <TextBlock Grid.Row="4" Grid.Column="1" Text="https://botsec.dev" FontSize="11.5" Foreground="#60a5fa" />
-                <TextBlock Grid.Row="5" Grid.Column="0" Text="Telegram" FontSize="11.5" Foreground="#71717a" />
-                <TextBlock Grid.Row="5" Grid.Column="1" Text="@AozoraKZ" FontSize="11.5" Foreground="#60a5fa" />
-                <TextBlock Grid.Row="6" Grid.Column="0" Text="GitHub" FontSize="11.5" Foreground="#71717a" />
-                <TextBlock Grid.Row="6" Grid.Column="1" Text="aozora-kenzu/KryonDesk" FontSize="11.5" Foreground="#60a5fa" />
-                <TextBlock Grid.Row="7" Grid.Column="0" Text="License" FontSize="11.5" Foreground="#71717a" />
-                <TextBlock Grid.Row="7" Grid.Column="1" Text="MIT License (2026)" FontSize="11.5" Foreground="#e5e7eb" />
-                <TextBlock Grid.Row="8" Grid.Column="0" Text="App Folder" FontSize="11.5" Foreground="#71717a" />
-                <TextBlock Grid.Row="8" Grid.Column="1" Text="{Binding AppFolder}" FontSize="10.8" Foreground="#9a9aa6" TextTrimming="CharacterEllipsis" />
-                <TextBlock Grid.Row="9" Grid.Column="0" Text="Data Folder" FontSize="11.5" Foreground="#71717a" />
-                <TextBlock Grid.Row="9" Grid.Column="1" Text="{Binding DataFolder}" FontSize="10.8" Foreground="#9a9aa6" TextTrimming="CharacterEllipsis" />
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="Version" FontSize="11.5" Foreground="{DynamicResource TextIconMutedBrush}" />
+                <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding AppVersion}" FontSize="11.5" Foreground="{DynamicResource TextBodyBrush}" />
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="Developer" FontSize="11.5" Foreground="{DynamicResource TextIconMutedBrush}" />
+                <TextBlock Grid.Row="1" Grid.Column="1" Text="Aozora Kenzu" FontSize="11.5" Foreground="{DynamicResource TextBodyBrush}" />
+                <TextBlock Grid.Row="2" Grid.Column="0" Text="Organization" FontSize="11.5" Foreground="{DynamicResource TextIconMutedBrush}" />
+                <TextBlock Grid.Row="2" Grid.Column="1" Text="AKZ Team" FontSize="11.5" Foreground="{DynamicResource TextBodyBrush}" />
+                <TextBlock Grid.Row="3" Grid.Column="0" Text="Email" FontSize="11.5" Foreground="{DynamicResource TextIconMutedBrush}" />
+                <TextBlock Grid.Row="3" Grid.Column="1" Text="aozora@botsec.dev" FontSize="11.5" Foreground="{DynamicResource TextBodyBrush}" />
+                <TextBlock Grid.Row="4" Grid.Column="0" Text="Website" FontSize="11.5" Foreground="{DynamicResource TextIconMutedBrush}" />
+                <TextBlock Grid.Row="4" Grid.Column="1" Text="https://botsec.dev" FontSize="11.5" Foreground="{DynamicResource AccentBlueBrush}" />
+                <TextBlock Grid.Row="5" Grid.Column="0" Text="Telegram" FontSize="11.5" Foreground="{DynamicResource TextIconMutedBrush}" />
+                <TextBlock Grid.Row="5" Grid.Column="1" Text="@AozoraKZ" FontSize="11.5" Foreground="{DynamicResource AccentBlueBrush}" />
+                <TextBlock Grid.Row="6" Grid.Column="0" Text="GitHub" FontSize="11.5" Foreground="{DynamicResource TextIconMutedBrush}" />
+                <TextBlock Grid.Row="6" Grid.Column="1" Text="aozora-kenzu/KryonDesk" FontSize="11.5" Foreground="{DynamicResource AccentBlueBrush}" />
+                <TextBlock Grid.Row="7" Grid.Column="0" Text="License" FontSize="11.5" Foreground="{DynamicResource TextIconMutedBrush}" />
+                <TextBlock Grid.Row="7" Grid.Column="1" Text="MIT License (2026)" FontSize="11.5" Foreground="{DynamicResource TextBodyBrush}" />
+                <TextBlock Grid.Row="8" Grid.Column="0" Text="App Folder" FontSize="11.5" Foreground="{DynamicResource TextIconMutedBrush}" />
+                <TextBlock Grid.Row="8" Grid.Column="1" Text="{Binding AppFolder}" FontSize="10.8" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Grid.Row="9" Grid.Column="0" Text="Data Folder" FontSize="11.5" Foreground="{DynamicResource TextIconMutedBrush}" />
+                <TextBlock Grid.Row="9" Grid.Column="1" Text="{Binding DataFolder}" FontSize="10.8" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
               </Grid>
             </Border>
 
@@ -2139,7 +2141,7 @@
               </Button>
               <Button Classes="OutlineBtn" Click="OnOpenGitHubClick">
                 <StackPanel Orientation="Horizontal" Spacing="7">
-                  <controls:SvgIcon IconName="github" Width="14" Height="14" Foreground="#e5e7eb" />
+                  <controls:SvgIcon IconName="github" Width="14" Height="14" Foreground="{DynamicResource TextBodyBrush}" />
                   <TextBlock Text="GitHub Profile" FontSize="12" VerticalAlignment="Center" />
                 </StackPanel>
               </Button>
@@ -2157,11 +2159,11 @@
 
     <!-- ==================== OVERLAY 3: QUICK SEARCH PALETTE (Ctrl+K) ==================== -->
     <Grid IsVisible="{Binding IsSearchOpen}" Background="#90000000">
-      <Border Width="520" MaxHeight="440" Background="#16161b" BorderBrush="#2f2f38" BorderThickness="1" CornerRadius="14"
+      <Border Width="520" MaxHeight="440" Background="{DynamicResource BgPopoverBrush}" BorderBrush="{DynamicResource BorderMainBrush}" BorderThickness="1" CornerRadius="14"
               HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,90,0,0" Padding="12">
         <StackPanel Spacing="10">
           <DockPanel>
-            <Button DockPanel.Dock="Right" Classes="IconBtn" ToolTip.Tip="Close search" Command="{Binding ToggleSearchCommand}">
+            <Button DockPanel.Dock="Right" Classes="IconBtn" ToolTip.Tip="Close search" AutomationProperties.Name="Close search" Command="{Binding ToggleSearchCommand}">
               <controls:SvgIcon IconName="close" Width="14" Height="14" />
             </Button>
             <TextBox x:Name="QuickSearchBox" Text="{Binding SearchQuery, Mode=TwoWay}" PlaceholderText="Search conversations..." />
@@ -2174,9 +2176,9 @@
                           Command="{Binding $parent[Window].DataContext.OpenConversationCommand}"
                           CommandParameter="{Binding}">
                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" ToolTip.Tip="{Binding Title}">
-                      <controls:SvgIcon Grid.Column="0" IconName="chat" Width="14" Height="14" Foreground="#60a5fa" VerticalAlignment="Center" />
-                      <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="12.5" Foreground="#f3f4f6" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                      <TextBlock Grid.Column="2" Text="{Binding RelativeTime}" FontSize="11" Foreground="#666672" VerticalAlignment="Center" />
+                      <controls:SvgIcon Grid.Column="0" IconName="chat" Width="14" Height="14" Foreground="{DynamicResource AccentBlueBrush}" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="2" Text="{Binding RelativeTime}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
                     </Grid>
                   </Button>
                 </DataTemplate>
@@ -2189,11 +2191,11 @@
 
     <!-- ==================== OVERLAY 4: CUSTOM CONFIRMATION MODAL ==================== -->
     <Grid IsVisible="{Binding IsConfirmOpen}" Background="#A5000000">
-      <Border Width="420" Background="#16161b" BorderBrush="#2f2f38" BorderThickness="1" CornerRadius="14"
+      <Border Width="420" Background="{DynamicResource BgPopoverBrush}" BorderBrush="{DynamicResource BorderMainBrush}" BorderThickness="1" CornerRadius="14"
               HorizontalAlignment="Center" VerticalAlignment="Center" Padding="20">
         <StackPanel Spacing="14">
-          <TextBlock Text="{Binding ConfirmTitle}" FontSize="15" FontWeight="SemiBold" Foreground="#f3f4f6" />
-          <TextBlock Text="{Binding ConfirmMessage}" FontSize="12.5" Foreground="#9a9aa6" TextWrapping="Wrap" />
+          <TextBlock Text="{Binding ConfirmTitle}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
+          <TextBlock Text="{Binding ConfirmMessage}" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
           <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
             <Button Classes="OutlineBtn" Command="{Binding CancelConfirmCommand}">
               <TextBlock Text="Cancel" FontSize="12" />
@@ -2208,10 +2210,10 @@
 
     <!-- ==================== OVERLAY 5: RENAME CONVERSATION MODAL ==================== -->
     <Grid IsVisible="{Binding IsRenameModalOpen}" Background="#A5000000">
-      <Border Width="420" Background="#16161b" BorderBrush="#2f2f38" BorderThickness="1" CornerRadius="14"
+      <Border Width="420" Background="{DynamicResource BgPopoverBrush}" BorderBrush="{DynamicResource BorderMainBrush}" BorderThickness="1" CornerRadius="14"
               HorizontalAlignment="Center" VerticalAlignment="Center" Padding="20">
         <StackPanel Spacing="14">
-          <TextBlock Text="Rename Conversation" FontSize="15" FontWeight="SemiBold" Foreground="#f3f4f6" />
+          <TextBlock Text="Rename Conversation" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
           <TextBox x:Name="RenameTitleBox"
                    Text="{Binding RenameConversationTitle, Mode=TwoWay}"
                    PlaceholderText="Enter conversation title..."
@@ -2230,20 +2232,20 @@
 
     <!-- ==================== OVERLAY 6: REWIND / UNDO CONVERSATION MODAL (/rewind, /undo, Esc×2) ==================== -->
     <Grid IsVisible="{Binding IsRewindModalOpen}" Background="#A5000000">
-      <Border Width="540" MaxHeight="560" Background="#16161b" BorderBrush="#2f2f38" BorderThickness="1" CornerRadius="14"
+      <Border Width="540" MaxHeight="560" Background="{DynamicResource BgPopoverBrush}" BorderBrush="{DynamicResource BorderMainBrush}" BorderThickness="1" CornerRadius="14"
               HorizontalAlignment="Center" VerticalAlignment="Center" Padding="20">
         <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="12">
           <DockPanel Grid.Row="0" LastChildFill="True">
-            <Button DockPanel.Dock="Right" Classes="IconBtn" ToolTip.Tip="Close" Command="{Binding CancelRewindCommand}" VerticalAlignment="Top">
+            <Button DockPanel.Dock="Right" Classes="IconBtn" ToolTip.Tip="Close" AutomationProperties.Name="Close" Command="{Binding CancelRewindCommand}" VerticalAlignment="Top">
               <controls:SvgIcon IconName="close" Width="14" Height="14" />
             </Button>
             <StackPanel Spacing="3">
               <StackPanel Orientation="Horizontal" Spacing="8">
-                <controls:SvgIcon IconName="refresh" Width="16" Height="16" Foreground="#60a5fa" />
-                <TextBlock Text="Rewind Conversation" FontSize="15" FontWeight="SemiBold" Foreground="#f3f4f6" />
+                <controls:SvgIcon IconName="refresh" Width="16" Height="16" Foreground="{DynamicResource AccentBlueBrush}" />
+                <TextBlock Text="Rewind Conversation" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
               </StackPanel>
               <TextBlock Text="Select a turn to return to. The selected prompt will be restored to the composer for editing."
-                         FontSize="11.5" Foreground="#9a9aa6" TextWrapping="Wrap" />
+                         FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
             </StackPanel>
           </DockPanel>
 
@@ -2260,15 +2262,15 @@
                           CommandParameter="{Binding}">
                     <Grid RowDefinitions="Auto,Auto" RowSpacing="4">
                       <DockPanel Grid.Row="0" LastChildFill="True">
-                        <TextBlock DockPanel.Dock="Right" Text="{Binding RelativeTimeText}" FontSize="10.5" Foreground="#666672" Margin="8,0,0,0" VerticalAlignment="Center" />
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding RelativeTimeText}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Margin="8,0,0,0" VerticalAlignment="Center" />
                         <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
                           <Border Background="#1f2433" BorderBrush="#2e364f" BorderThickness="1" CornerRadius="5" Padding="5,1">
-                            <TextBlock Text="{Binding TurnBadge}" FontSize="10.5" FontWeight="SemiBold" Foreground="#60a5fa" />
+                            <TextBlock Text="{Binding TurnBadge}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBlueBrush}" />
                           </Border>
-                          <TextBlock Text="{Binding PromptPreview}" FontSize="12" Foreground="#f3f4f6" TextTrimming="CharacterEllipsis" MaxWidth="360" />
+                          <TextBlock Text="{Binding PromptPreview}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" MaxWidth="360" />
                         </StackPanel>
                       </DockPanel>
-                      <TextBlock Grid.Row="1" Text="{Binding FileImpactSummary}" FontSize="10.8" Foreground="#9a9aa6" Margin="2,0,0,0" />
+                      <TextBlock Grid.Row="1" Text="{Binding FileImpactSummary}" FontSize="10.8" Foreground="{DynamicResource TextSecondaryBrush}" Margin="2,0,0,0" />
                     </Grid>
                   </Button>
                 </DataTemplate>
@@ -2276,11 +2278,11 @@
             </ItemsControl>
           </ScrollViewer>
 
-          <Border Grid.Row="2" Background="#101015" BorderBrush="#24242c" BorderThickness="1" CornerRadius="9" Padding="11,8">
+          <Border Grid.Row="2" Background="#101015" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="9" Padding="11,8">
             <CheckBox IsChecked="{Binding RewindRestoreFiles, Mode=TwoWay}"
                       IsEnabled="{Binding SelectedRewindHasRevertibleFiles}"
                       Content="{Binding RewindRestoreFilesLabel}"
-                      FontSize="11.5" Foreground="#d4d4d8" />
+                      FontSize="11.5" Foreground="{DynamicResource TextContentBrush}" />
           </Border>
 
           <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
@@ -2303,16 +2305,16 @@
                   IsHitTestVisible="True">
       <ItemsControl.ItemTemplate>
         <DataTemplate DataType="vm:ToastItem">
-          <Border Background="#18181f" BorderBrush="#2f2f3a" BorderThickness="1" CornerRadius="10"
+          <Border Background="#18181f" BorderBrush="{DynamicResource BorderMainBrush}" BorderThickness="1" CornerRadius="10"
                   Padding="12,9" Margin="0,6,0,0" MinWidth="260" MaxWidth="380">
             <DockPanel>
-              <Button DockPanel.Dock="Right" Classes="IconBtn" Padding="2" MinWidth="20" MinHeight="20" ToolTip.Tip="Dismiss"
+              <Button DockPanel.Dock="Right" Classes="IconBtn" Padding="2" MinWidth="20" MinHeight="20" ToolTip.Tip="Dismiss" AutomationProperties.Name="Dismiss"
                       Command="{Binding $parent[Window].DataContext.DismissToastCommand}" CommandParameter="{Binding}">
-                <controls:SvgIcon IconName="close" Width="11" Height="11" Foreground="#71717a" />
+                <controls:SvgIcon IconName="close" Width="11" Height="11" Foreground="{DynamicResource TextIconMutedBrush}" />
               </Button>
               <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
                 <controls:SvgIcon IconName="{Binding IconName}" Width="15" Height="15" Foreground="{Binding AccentBrush}" PreserveExplicitColor="True" />
-                <TextBlock Text="{Binding Message}" FontSize="12" Foreground="#f3f4f6" TextWrapping="Wrap" MaxWidth="300" />
+                <TextBlock Text="{Binding Message}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" MaxWidth="300" />
               </StackPanel>
             </DockPanel>
           </Border>

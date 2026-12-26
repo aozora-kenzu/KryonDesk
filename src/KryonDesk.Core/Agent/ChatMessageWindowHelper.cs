@@ -88,4 +88,67 @@ public static class ChatMessageWindowHelper
 
         return offsetDeltaY < -0.5 && offsetY <= topThresholdPx;
     }
+
+    // Lepas seluruh item dari koleksi UI lebih dulu sebelum memanggil Dispose agar binding (seperti Bitmap) tidak mengakses resource disposed
+    public static int ClearAndDispose<T>(IList<T> items) where T : IDisposable
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        if (items.Count == 0)
+        {
+            return 0;
+        }
+
+        var snapshot = new List<T>(items);
+        items.Clear();
+
+        var disposedCount = 0;
+        for (var i = 0; i < snapshot.Count; i++)
+        {
+            try
+            {
+                snapshot[i].Dispose();
+                disposedCount++;
+            }
+            catch
+            {
+                // Lanjutkan membersihkan sisa item meski satu item gagal dispose
+            }
+        }
+
+        return disposedCount;
+    }
+
+    // Hapus N item teratas dari koleksi dan dispose setelah dilepas dari visual tree
+    public static int RemoveLeadingAndDispose<T>(IList<T> items, int count) where T : IDisposable
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        var toRemove = Math.Min(Math.Max(0, count), items.Count);
+        if (toRemove <= 0)
+        {
+            return 0;
+        }
+
+        var removed = new List<T>(toRemove);
+        for (var i = 0; i < toRemove; i++)
+        {
+            removed.Add(items[0]);
+            items.RemoveAt(0);
+        }
+
+        var disposedCount = 0;
+        for (var i = 0; i < removed.Count; i++)
+        {
+            try
+            {
+                removed[i].Dispose();
+                disposedCount++;
+            }
+            catch
+            {
+                // Lanjutkan membersihkan sisa item meski satu item gagal dispose
+            }
+        }
+
+        return disposedCount;
+    }
 }

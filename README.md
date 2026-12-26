@@ -2,7 +2,7 @@
   <img src="src/KryonDesk.App/Assets/appicon.png" width="96" alt="KryonDesk Icon" />
 </p>
 
-<h1 align="center">KryonDesk v2 (v2.1.7)</h1>
+<h1 align="center">KryonDesk v2 (v2.1.8)</h1>
 
 <p align="center">
   Portable Windows desktop multi-provider AI agentic workspace built with .NET 10, Avalonia UI 12, and CommunityToolkit.Mvvm.
@@ -69,14 +69,14 @@
 - Local or SSH built-in tools (`read_file`, `write_file`, `edit_file`, `list_directory`, `search_files`, `run_command`, `git_status`, `git_diff`) constrained to the active workspace root (blocking symlinks, directory junctions, and escaping NTFS hard links)
 - `@` workspace file & active `@Connector` mentions, `/` slash commands (`/compact`, `/remember`, `/memory`, `/rules`, `/workbench`, `/terminal`, `/swarm`, `/export`, `/rewind`, `/undo`, `/clear`, `/diff`, `/git`, `/usage`, `/settings`, `/review`, `/help`, plus `/<portable-skill>`), and double-`Esc` rewind picker
 - **Portable Skills, Project Rules, Context Compaction & Persistent Memory:** Auto-injects workspace rules (`AGENTS.md`, `.kryonrules`, `.cursorrules`, with parent `AGENTS.md` fallback) and persistent project memory (`data/memory/<project>.md` via `/remember` & `/memory`) across all 7 providers, supports reusable Markdown skills (`data/skills/*.md` & `.kryondesk/skills/*.md` via `/<skill>` & `/rules`), and compacts long threads with `/compact [N]`.
-- Native CommonMark & GFM Markdown rendering powered by **Markdig** with recursive in-place streaming updates, GitHub-style HTML comment hiding outside code blocks, inline file-type glyph badges, clickable local `file:///` links (opening in the Side Panel File Viewer), clickable external web links (`http`/`https`/`mailto`), rounded inline code pills with full text selection, live plan/task checklists (`update_plan` & ACP `plan`), **`AvaloniaEdit 12`** read-only code blocks (line numbers, padded gutter/viewport, `O(1)` incremental streaming append, smart `640px` height cap), background **TextMateSharp** syntax highlighting (60+ languages), live-switchable monospace fonts (including **Monaspace Neon Frozen** ligatures), and **Live Mermaid & SVG Vector Preview** (`Preview` / `Code` toggle + SVG copy)
+- Native CommonMark & GFM Markdown rendering powered by **Markdig** with recursive in-place streaming updates, responsive fit-and-wrap Markdown tables (falling back to non-overlay horizontal scroll + `Shift+Wheel` for extra-wide tables), GitHub-style HTML comment hiding outside code blocks, inline file-type glyph badges, clickable local `file:///` links (opening in the Side Panel File Viewer), clickable external web links (`http`/`https`/`mailto`), rounded inline code pills with full text selection, live plan/task checklists (`update_plan` & ACP `plan`), **`AvaloniaEdit 12`** read-only code blocks (line numbers, padded gutter/viewport, non-overlay horizontal scrollbars, per-block `Wrap` toggle, `O(1)` incremental streaming append, smart `640px` height cap), background **TextMateSharp** syntax highlighting (60+ languages), live-switchable monospace fonts (including **Monaspace Neon Frozen** ligatures), and **Live Mermaid & SVG Vector Preview** (`Preview` / `Code` toggle + SVG copy)
 - Multimodal vision & screenshot paste (`Ctrl+V` / `Shift+Insert`, drag-and-drop, PNG/JPG/WebP/GIF/BMP with auto BMP-to-PNG conversion) stored portably in `data/attachments/` and sent via OpenAI `image_url`, Anthropic `image`, Gemini `inlineData`, Antigravity ACP `image`, and Copilot ACP `image` content blocks
 - 5-tab resizable Side Panel (**`Files`** | **`Diff`** | **`Git`** | **`Terminal`** | **`Logs`**): multi-tab **File Viewer** with `#L10-L20` auto-selection & **`Quote Ctrl+L`**, turn-scoped **DiffPlex** word-level diffs & multi-turn `/rewind` rollback, **Interactive Git Workbench** (stage/unstage, diff preview, stash/pop, commit + AI Draft, recent commits), and **Built-in PowerShell Terminal** with live streaming and **Send to Chat**
 - **Polly** idempotency-aware HTTP auto-retry with `Retry-After` handling, **Microsoft.ML.Tokenizers** (`o200k_base`) token counting, **Cronos** 5-field cron scheduling, persistent **SSH.NET** SFTP/SSH sessions, and **SQLite FTS5** instant conversation search (`data/search-index.db`)
 
 ## Portable Setup & Directory Layout
 
-Download `KryonDesk.exe` (or extract `KryonDesk-v2.1.7-win-x64-portable.zip`) into any writable folder and run it directly:
+Download `KryonDesk.exe` (or extract `KryonDesk-v2.1.8-win-x64-portable.zip`) into any writable folder and run it directly:
 
 ```text
 KryonDesk/
