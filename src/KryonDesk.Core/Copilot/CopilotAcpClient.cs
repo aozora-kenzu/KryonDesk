@@ -344,7 +344,9 @@ public sealed class CopilotAcpClient
                 return SelectOptionId(optionsJson, ToolApprovalDecision.Deny);
             }
 
-            var risk = PermissionPolicy.Classify("run_command", $"{toolTitle} {argsPreview}");
+            // Kirim argsPreview apa adanya saat tersedia agar JSON argumen & Unicode escape terdekode utuh oleh PermissionPolicy
+            var commandInput = string.IsNullOrWhiteSpace(argsPreview) ? toolTitle : argsPreview;
+            var risk = PermissionPolicy.Classify("run_command", commandInput);
             // Blokir persetujuan sesi untuk perintah ShellSensitive agar selalu dikonfirmasi setiap kali dijalankan
             var canUseSessionApproval = PermissionPolicy.CanUseSessionApproval(risk);
             bool alreadyApproved;

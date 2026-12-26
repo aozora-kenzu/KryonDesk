@@ -95,6 +95,8 @@ public sealed class AdvancedLibrariesTests : IDisposable
         {
             Content = new StringContent("{\"prompt\":\"hello\"}", Encoding.UTF8, "application/json")
         };
+        // Opt-in eksplisit untuk retry POST pada status pre-eksekusi (429/503)
+        req.Options.Set(ResilientHttpHandler.AllowRetryKey, true);
 
         using var resp = await client.SendAsync(req);
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);

@@ -5,13 +5,17 @@ using Polly.Retry;
 
 namespace KryonDesk.Core.Providers;
 
-// DelegatingHandler berbasis Polly v8 dengan auto-retry exponential backoff + jitter & dukungan header Retry-After
+// DelegatingHandler berbasis Polly v8 dengan auto-retry yang aman terhadap idempotency HTTP method
 public sealed class ResilientHttpHandler : DelegatingHandler
 {
-    // Opsi per-request untuk menonaktifkan auto-retry (mis. pemanggilan MCP tools/call yang non-idempoten)
+    // Opsi per-request untuk mengaktifkan/menonaktifkan retry (default: aktif hanya untuk method read-only idempoten seperti GET/HEAD/OPTIONS)
     public static readonly HttpRequestOptionsKey<bool> AllowRetryKey = new("KryonDesk.AllowRetry");
 
-    private readonly ResiliencePipeline<HttpResponseMessage> _pipeline;
+    // Opsi per-request untuk mengizinkan retry saat kegagalan transport (HttpRequestException) & 500/502/504 pada method non-idempoten
+    public static readonly HttpRequestOptionsKey<bool> AllowTransportRetryKey = new("KryonDesk.AllowTransportRetry");
+
+    private readonly ResiliencePipeline<HttpResponseMessage> _fullRetryPipeline;
+    private readonly ResiliencePipeline<HttpResponseMessage> _safeStatusRetryPipeline;
     private readonly AppLogService? _log;
     private readonly TimeSpan _maxRetryAfter = TimeSpan.FromSeconds(15);
 
@@ -24,11 +28,78 @@ public sealed class ResilientHttpHandler : DelegatingHandler
     {
         _log = log;
         var initialDelay = baseDelay ?? TimeSpan.FromSeconds(1);
+        var attempts = Math.Max(0, maxRetryAttempts);
 
-        _pipeline = new ResiliencePipelineBuilder<HttpResponseMessage>()
+        _fullRetryPipeline = BuildPipeline(
+            attempts,
+            initialDelay,
+            allowTransportRetry: true);
+
+        _safeStatusRetryPipeline = BuildPipeline(
+            attempts,
+            initialDelay,
+            allowTransportRetry: false);
+    }
+
+    // Method HTTP yang aman/idempoten untuk di-retry otomatis secara default
+    public static bool IsSafeIdempotentMethod(HttpMethod method) =>
+        method.Method.ToUpperInvariant() is "GET" or "HEAD" or "OPTIONS";
+
+    public static bool IsTransientStatusCode(HttpStatusCode code) => code is
+        HttpStatusCode.RequestTimeout or          // 408
+        HttpStatusCode.TooManyRequests or         // 429
+        HttpStatusCode.InternalServerError or     // 500
+        HttpStatusCode.BadGateway or              // 502
+        HttpStatusCode.ServiceUnavailable or      // 503
+        HttpStatusCode.GatewayTimeout;            // 504
+
+    // Status penolakan eksplisit sebelum eksekusi/billing (rate limit / overload / request timeout) yang aman di-retry pada POST opt-in
+    public static bool IsSafePreExecutionRetryStatusCode(HttpStatusCode code) => code is
+        HttpStatusCode.RequestTimeout or          // 408
+        HttpStatusCode.TooManyRequests or         // 429
+        HttpStatusCode.ServiceUnavailable;        // 503
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var isSafeMethod = IsSafeIdempotentMethod(request.Method);
+        var allowRetry = request.Options.TryGetValue(AllowRetryKey, out var explicitAllowRetry)
+            ? explicitAllowRetry
+            : isSafeMethod;
+
+        // Default fail-safe: POST/PUT/PATCH/DELETE tidak pernah di-retry otomatis tanpa opt-in eksplisit
+        if (!allowRetry)
+        {
+            return await base.SendAsync(request, cancellationToken);
+        }
+
+        // Pada method non-idempoten yang opt-in retry, kegagalan transport (HttpRequestException) tetap tidak di-retry kecuali diizinkan eksplisit
+        var allowTransportRetry = request.Options.TryGetValue(AllowTransportRetryKey, out var explicitTransportRetry)
+            ? explicitTransportRetry
+            : isSafeMethod;
+
+        byte[]? bufferedContent = null;
+        if (request.Content is not null)
+        {
+            bufferedContent = await request.Content.ReadAsByteArrayAsync(cancellationToken);
+        }
+
+        var pipeline = allowTransportRetry ? _fullRetryPipeline : _safeStatusRetryPipeline;
+        return await pipeline.ExecuteAsync(async ct =>
+        {
+            using var attemptReq = CloneRequest(request, bufferedContent);
+            return await base.SendAsync(attemptReq, ct);
+        }, cancellationToken);
+    }
+
+    private ResiliencePipeline<HttpResponseMessage> BuildPipeline(
+        int maxRetryAttempts,
+        TimeSpan initialDelay,
+        bool allowTransportRetry)
+    {
+        return new ResiliencePipelineBuilder<HttpResponseMessage>()
             .AddRetry(new RetryStrategyOptions<HttpResponseMessage>
             {
-                MaxRetryAttempts = Math.Max(0, maxRetryAttempts),
+                MaxRetryAttempts = maxRetryAttempts,
                 BackoffType = DelayBackoffType.Exponential,
                 Delay = initialDelay,
                 UseJitter = true,
@@ -36,12 +107,15 @@ public sealed class ResilientHttpHandler : DelegatingHandler
                 {
                     if (args.Outcome.Exception is HttpRequestException)
                     {
-                        return ValueTask.FromResult(true);
+                        return ValueTask.FromResult(allowTransportRetry);
                     }
 
                     if (args.Outcome.Result is { } resp)
                     {
-                        return ValueTask.FromResult(IsTransientStatusCode(resp.StatusCode));
+                        var shouldRetry = allowTransportRetry
+                            ? IsTransientStatusCode(resp.StatusCode)
+                            : IsSafePreExecutionRetryStatusCode(resp.StatusCode);
+                        return ValueTask.FromResult(shouldRetry);
                     }
 
                     return ValueTask.FromResult(false);
@@ -82,35 +156,6 @@ public sealed class ResilientHttpHandler : DelegatingHandler
                 }
             })
             .Build();
-    }
-
-    public static bool IsTransientStatusCode(HttpStatusCode code) => code is
-        HttpStatusCode.RequestTimeout or          // 408
-        HttpStatusCode.TooManyRequests or         // 429
-        HttpStatusCode.InternalServerError or     // 500
-        HttpStatusCode.BadGateway or              // 502
-        HttpStatusCode.ServiceUnavailable or      // 503
-        HttpStatusCode.GatewayTimeout;            // 504
-
-    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-    {
-        // Patuhi opt-out retry eksplisit untuk operasi non-idempoten
-        if (request.Options.TryGetValue(AllowRetryKey, out var allowRetry) && !allowRetry)
-        {
-            return await base.SendAsync(request, cancellationToken);
-        }
-
-        byte[]? bufferedContent = null;
-        if (request.Content is not null)
-        {
-            bufferedContent = await request.Content.ReadAsByteArrayAsync(cancellationToken);
-        }
-
-        return await _pipeline.ExecuteAsync(async ct =>
-        {
-            using var attemptReq = CloneRequest(request, bufferedContent);
-            return await base.SendAsync(attemptReq, ct);
-        }, cancellationToken);
     }
 
     private static HttpRequestMessage CloneRequest(HttpRequestMessage original, byte[]? bufferedContent)

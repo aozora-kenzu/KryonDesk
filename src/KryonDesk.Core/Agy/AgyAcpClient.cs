@@ -453,8 +453,10 @@ public sealed class AgyAcpClient
                 }
 
                 var policyToolName = ClassifyAcpToolName(toolKind, toolTitle);
-                var risk = PermissionPolicy.Classify(policyToolName, $"{toolTitle} {argsPreview}");
-                var canUseSessionApproval = risk != ToolRiskLevel.ShellSensitive;
+                // Kirim argsPreview apa adanya saat tersedia agar JSON argumen & Unicode escape terdekode utuh oleh PermissionPolicy
+                var commandInput = string.IsNullOrWhiteSpace(argsPreview) ? toolTitle : argsPreview;
+                var risk = PermissionPolicy.Classify(policyToolName, commandInput);
+                var canUseSessionApproval = PermissionPolicy.CanUseSessionApproval(risk);
                 bool alreadyApproved;
                 lock (ctx.SessionApprovedTools)
                 {

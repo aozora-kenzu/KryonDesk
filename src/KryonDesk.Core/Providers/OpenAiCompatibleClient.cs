@@ -30,6 +30,8 @@ public sealed class OpenAiCompatibleClient : IAiProviderClient
         {
             Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json")
         };
+        // Opt-in retry hanya untuk penolakan pre-eksekusi (408/429/503); kegagalan transport tidak di-retry agar bebas double-billing
+        httpReq.Options.Set(ResilientHttpHandler.AllowRetryKey, true);
         ApplyHeaders(httpReq, provider, apiKey);
 
         HttpResponseMessage? resp = null;

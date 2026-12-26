@@ -531,7 +531,13 @@ public sealed class McpClientService : IDisposable
         {
             Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json")
         };
-        if (!allowRetry)
+        if (allowRetry)
+        {
+            // Operasi MCP read-only/handshake (initialize, tools/list) bersifat idempoten sehingga opt-in penuh aman
+            req.Options.Set(ResilientHttpHandler.AllowRetryKey, true);
+            req.Options.Set(ResilientHttpHandler.AllowTransportRetryKey, true);
+        }
+        else
         {
             req.Options.Set(ResilientHttpHandler.AllowRetryKey, false);
         }

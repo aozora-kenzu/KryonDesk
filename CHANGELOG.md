@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.7] - 2026-12-26
+Harden fail-closed shell permissions & idempotent HTTP retry safety.
+
+### Security
+- **Fail-Closed Shell Command Classification & ACP Argument Parsing (`PermissionPolicy`, `AgyAcpClient`, `CopilotAcpClient`):** Replaced the fail-open regex denylist in `PermissionPolicy.Classify` with a strict fail-closed tokenizer and read-only command allowlist (`IsSafeCommand`) that requires explicit approval for shell metacharacters, piping/chaining/redirection, subshell/variable expansion, unsafe flags (e.g., `git -c`, `rg --pre`, `dotnet build -p:...`), interpreter execution (`python -c`, `node -e`, `pwsh -c`), scripts, and malformed or empty JSON payloads; updated `AgyAcpClient` and `CopilotAcpClient` to pass raw `argsPreview` JSON directly so Unicode-escaped payloads are decoded before risk evaluation.
+
+### Fixed
+- **Idempotency-Aware HTTP Retry Policy (`ResilientHttpHandler`, `OpenAiCompatibleClient`, `AnthropicClient`, `GeminiClient`, `McpClientService`):** Scoped default Polly HTTP retries to safe idempotent read-only methods (`GET`, `HEAD`, `OPTIONS`) so non-idempotent requests (`POST`, `PUT`, `PATCH`, `DELETE`) are never auto-retried without explicit opt-in (`AllowRetryKey`); restricted non-idempotent opt-in AI provider requests to pre-execution rejections (`408`, `429`, `503`) without retrying transport errors (`HttpRequestException`) to prevent duplicate side effects or double-billing, while opting idempotent MCP handshake/discovery calls (`initialize`, `tools/list`) into full transport retry (`AllowTransportRetryKey`).
+
 ## [2.1.6] - 2026-12-26
 Fix file-viewer crash, grouped turn pills, inline pills & ACP labels.
 
