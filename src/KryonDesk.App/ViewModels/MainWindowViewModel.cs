@@ -348,6 +348,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     public bool IsAutomationsView => ActiveView == "Automations";
     public bool IsPluginsView => ActiveView == "Plugins";
     public bool IsSwarmView => ActiveView == "Swarm";
+    public bool IsEditorView => ActiveView == "Editor";
     public bool HasProjects => ProjectGroups.Count > 0;
     public bool HasLocalProjects => LocalProjectGroups.Count > 0;
     public bool HasSshProjects => SshProjectGroups.Count > 0;
@@ -530,6 +531,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     public bool IsSettingsSsh => SettingsTab == "Ssh";
     public bool IsSettingsAgent => SettingsTab == "Agent";
     public bool IsSettingsGeneral => SettingsTab == "General";
+    public bool IsSettingsAppearance => SettingsTab == "Appearance";
     public bool IsSettingsUsage => SettingsTab == "Usage";
 
     public bool IsRequestReviewMode => SelectedPermissionMode == PermissionMode.RequestReview;
@@ -654,6 +656,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsAutomationsView));
         OnPropertyChanged(nameof(IsPluginsView));
         OnPropertyChanged(nameof(IsSwarmView));
+        OnPropertyChanged(nameof(IsEditorView));
+        OnPropertyChanged(nameof(ShowSidePanelFileEditor));
+        OnPropertyChanged(nameof(ShowFullEditorControl));
     }
 
     partial void OnRightPanelTabChanged(string value)
@@ -691,6 +696,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsSettingsSsh));
         OnPropertyChanged(nameof(IsSettingsAgent));
         OnPropertyChanged(nameof(IsSettingsGeneral));
+        OnPropertyChanged(nameof(IsSettingsAppearance));
         OnPropertyChanged(nameof(IsSettingsUsage));
         if (value == "Usage")
         {
@@ -1124,6 +1130,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             _suppressIconColorPersist = false;
         }
+
+        InitializeChatAppearanceFromSettings();
 
         DisplayName = string.IsNullOrWhiteSpace(_settings.DisplayName) ? "AKZ" : _settings.DisplayName;
         PreferredIdeCommand = string.IsNullOrWhiteSpace(_settings.PreferredIdeCommand) ? "zed" : _settings.PreferredIdeCommand;
@@ -1746,6 +1754,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _log.LogAdded -= _onLogAdded;
 
         StopGeneration();
+        _terminal.Dispose();
         var cts = Interlocked.Exchange(ref _generationCts, null);
         try
         {

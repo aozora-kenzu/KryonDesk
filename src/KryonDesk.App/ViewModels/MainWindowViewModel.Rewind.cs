@@ -14,7 +14,7 @@ public sealed partial class MainWindowViewModel
     [ObservableProperty] private RewindCheckpointViewModel? _selectedRewindCheckpoint;
     public ObservableCollection<RewindCheckpointViewModel> RewindCheckpoints { get; } = [];
 
-    public bool CanRevertRewindWorkspaceFiles => SelectedHostMode == HostMode.Local;
+    public bool CanRevertRewindWorkspaceFiles => _activeConversation.HostMode == HostMode.Local;
     public bool SelectedRewindHasRevertibleFiles => CanRevertRewindWorkspaceFiles && SelectedRewindCheckpoint is { RevertibleFileCount: > 0 };
     public bool CanConfirmRewind => SelectedRewindCheckpoint is not null && !IsGenerating;
     public string RewindRestoreFilesLabel
@@ -31,8 +31,29 @@ public sealed partial class MainWindowViewModel
                 return $"Workspace file rollback is Local-only (SSH chat history will still rewind)";
             }
 
-            return $"Also revert {cp.RevertibleFileCount} modified {(cp.RevertibleFileCount == 1 ? "file" : "files")} in workspace";
+            return $"Also revert/remove {cp.RevertibleFileCount} changed {(cp.RevertibleFileCount == 1 ? "file" : "files")} in workspace";
         }
+    }
+
+    private string? ResolveActiveConversationWorkspaceRoot()
+    {
+        if (!string.IsNullOrWhiteSpace(_activeConversation.WorktreePath) && Directory.Exists(_activeConversation.WorktreePath))
+        {
+            return _activeConversation.WorktreePath;
+        }
+        if (!string.IsNullOrWhiteSpace(SelectedProject?.LocalPath) && Directory.Exists(SelectedProject.LocalPath))
+        {
+            return SelectedProject.LocalPath;
+        }
+        if (!string.IsNullOrWhiteSpace(_activeConversation.ProjectId))
+        {
+            var matchedProject = _projects.FirstOrDefault(p => p.Id == _activeConversation.ProjectId);
+            if (!string.IsNullOrWhiteSpace(matchedProject?.LocalPath) && Directory.Exists(matchedProject.LocalPath))
+            {
+                return matchedProject.LocalPath;
+            }
+        }
+        return null;
     }
 
     partial void OnSelectedRewindCheckpointChanged(RewindCheckpointViewModel? value)
@@ -87,10 +108,10 @@ public sealed partial class MainWindowViewModel
             preselected = RewindCheckpoints[idx];
         }
 
+        OnPropertyChanged(nameof(CanRevertRewindWorkspaceFiles));
         SelectedRewindCheckpoint = preselected;
         RewindRestoreFiles = CanRevertRewindWorkspaceFiles && preselected.RevertibleFileCount > 0;
         IsRewindModalOpen = true;
-        OnPropertyChanged(nameof(CanRevertRewindWorkspaceFiles));
         OnPropertyChanged(nameof(SelectedRewindHasRevertibleFiles));
         OnPropertyChanged(nameof(RewindRestoreFilesLabel));
         OnPropertyChanged(nameof(CanConfirmRewind));
@@ -101,10 +122,8 @@ public sealed partial class MainWindowViewModel
     {
         if (item is null) return;
         SelectedRewindCheckpoint = item;
-        if (!CanRevertRewindWorkspaceFiles || item.RevertibleFileCount == 0)
-        {
-            RewindRestoreFiles = false;
-        }
+        // Selalu sinkronkan ulang checkbox saat pindah checkpoint agar memilih turn lebih awal dengan perubahan file kembali mengaktifkan rollback
+        RewindRestoreFiles = CanRevertRewindWorkspaceFiles && item.RevertibleFileCount > 0;
     }
 
     [RelayCommand]
@@ -130,9 +149,7 @@ public sealed partial class MainWindowViewModel
 
         var previousDraft = PromptText;
         var shouldRestoreFiles = CanRevertRewindWorkspaceFiles && RewindRestoreFiles && selected.RevertibleFileCount > 0;
-        var workspaceRoot = !string.IsNullOrWhiteSpace(_activeConversation.WorktreePath) && Directory.Exists(_activeConversation.WorktreePath)
-            ? _activeConversation.WorktreePath
-            : SelectedProject?.LocalPath;
+        var workspaceRoot = ResolveActiveConversationWorkspaceRoot();
 
         var result = ConversationRewindHelper.Rewind(
             _activeConversation,
@@ -149,6 +166,11 @@ public sealed partial class MainWindowViewModel
         }
 
         IsRewindModalOpen = false;
+
+        if (result.RestoredFilesCount > 0 || result.DeletedFilesCount > 0)
+        {
+            SyncWorkspaceViewsAfterFileRollback(result.RestoredFilePaths, result.DeletedFilePaths);
+        }
 
         // Sinkronkan ulang koleksi UI pesan (dengan sliding window) & diff sesi
         PopulateWindowedMessages(_activeConversation);

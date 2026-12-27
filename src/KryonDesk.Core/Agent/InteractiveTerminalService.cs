@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using KryonDesk.Core.Security;
 
@@ -17,6 +18,8 @@ public sealed class InteractiveTerminalService : IDisposable
     private readonly SecretRedactor _redactor;
     private readonly object _procLock = new();
     private Process? _activeProcess;
+    private int _activePid;
+    private WindowsProcessJob? _activeJob;
     private CancellationTokenSource? _activeCts;
 
     public InteractiveTerminalService(SecretRedactor redactor)
@@ -103,21 +106,24 @@ public sealed class InteractiveTerminalService : IDisposable
         var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
 
         CancellationTokenSource? prevCts;
+        WindowsProcessJob? prevJob;
         Process? prevProc;
+        int prevPid;
         lock (_procLock)
         {
             prevCts = _activeCts;
+            prevJob = _activeJob;
             prevProc = _activeProcess;
+            prevPid = _activePid;
             _activeCts = linkedCts;
+            _activeJob = null;
             _activeProcess = null;
+            _activePid = 0;
         }
 
         // Batalkan proses sebelumnya di luar _procLock agar tidak menahan lock saat kill
         try { prevCts?.Cancel(); } catch { }
-        if (prevProc is not null)
-        {
-            TryKillProcessTree(prevProc, waitForExit: false);
-        }
+        TerminateProcessGroup(prevJob, prevProc, prevPid, waitForExit: false);
 
         void AppendLine(string? raw, bool isError)
         {
@@ -160,6 +166,8 @@ public sealed class InteractiveTerminalService : IDisposable
         var wasCancelled = false;
         var exitCode = -1;
         var readingStarted = false;
+        var pid = 0;
+        WindowsProcessJob? job = null;
         try
         {
             if (linkedCts.IsCancellationRequested)
@@ -172,6 +180,16 @@ public sealed class InteractiveTerminalService : IDisposable
             }
             else
             {
+                try { pid = proc.Id; } catch { }
+
+                // Masukkan proses ke Windows Job Object agar seluruh child/grandchild server (mis. npm -> node) ikut mati saat Stop
+                job = WindowsProcessJob.TryCreate();
+                if (job is not null && !job.TryAssign(proc))
+                {
+                    job.Dispose();
+                    job = null;
+                }
+
                 // Set _activeProcess hanya SETELAH proc.Start() berhasil agar IsRunning tidak melempar InvalidOperationException
                 bool cancelledDuringStart;
                 lock (_procLock)
@@ -180,13 +198,15 @@ public sealed class InteractiveTerminalService : IDisposable
                     if (!cancelledDuringStart)
                     {
                         _activeProcess = proc;
+                        _activePid = pid;
+                        _activeJob = job;
                     }
                 }
 
                 if (cancelledDuringStart)
                 {
                     wasCancelled = true;
-                    TryKillProcessTree(proc, waitForExit: true);
+                    TerminateProcessGroup(job, proc, pid, waitForExit: true);
                 }
                 else
                 {
@@ -199,22 +219,32 @@ public sealed class InteractiveTerminalService : IDisposable
                         await proc.WaitForExitAsync(linkedCts.Token).ConfigureAwait(false);
                         exitCode = proc.ExitCode;
 
-                        // Tunggu EOF stdout & stderr dengan batas waktu singkat pasca-exit agar tidak deadlock bila child mewarisi pipe
-                        var allEof = Task.WhenAll(stdoutEof.Task, stderrEof.Task);
-                        using var flushCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-                        try
+                        if (linkedCts.IsCancellationRequested)
                         {
-                            await allEof.WaitAsync(flushCts.Token).ConfigureAwait(false);
-                        }
-                        catch (OperationCanceledException)
-                        {
+                            // Antisipasi race ketika TerminateJobObject mematikan proses sesaat sebelum WaitForExitAsync melempar cancel
+                            wasCancelled = true;
+                            TerminateProcessGroup(job, proc, pid, waitForExit: false);
                             TryCancelAsyncReads(proc, !stdoutEof.Task.IsCompleted, !stderrEof.Task.IsCompleted);
+                        }
+                        else
+                        {
+                            // Tunggu EOF stdout & stderr dengan batas waktu singkat pasca-exit agar tidak deadlock bila child mewarisi pipe
+                            var allEof = Task.WhenAll(stdoutEof.Task, stderrEof.Task);
+                            using var flushCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                            try
+                            {
+                                await allEof.WaitAsync(flushCts.Token).ConfigureAwait(false);
+                            }
+                            catch (OperationCanceledException)
+                            {
+                                TryCancelAsyncReads(proc, !stdoutEof.Task.IsCompleted, !stderrEof.Task.IsCompleted);
+                            }
                         }
                     }
                     catch (OperationCanceledException)
                     {
                         wasCancelled = true;
-                        TryKillProcessTree(proc, waitForExit: true);
+                        TerminateProcessGroup(job, proc, pid, waitForExit: true);
                         TryCancelAsyncReads(proc, !stdoutEof.Task.IsCompleted, !stderrEof.Task.IsCompleted);
                     }
                 }
@@ -237,11 +267,18 @@ public sealed class InteractiveTerminalService : IDisposable
             }
             stdoutEof.TrySetResult(false);
             stderrEof.TrySetResult(false);
+            // Pastikan Job Object ditutup & seluruh proses turunan dihentikan
+            job?.TerminateAndClose();
             lock (_procLock)
             {
                 if (ReferenceEquals(_activeProcess, proc))
                 {
                     _activeProcess = null;
+                    _activePid = 0;
+                }
+                if (ReferenceEquals(_activeJob, job))
+                {
+                    _activeJob = null;
                 }
                 if (ReferenceEquals(_activeCts, linkedCts))
                 {
@@ -263,19 +300,20 @@ public sealed class InteractiveTerminalService : IDisposable
     public void CancelRunning()
     {
         CancellationTokenSource? cts;
+        WindowsProcessJob? job;
         Process? proc;
+        int pid;
         lock (_procLock)
         {
             cts = _activeCts;
+            job = _activeJob;
             proc = _activeProcess;
+            pid = _activePid;
         }
 
-        // Lepas _procLock sebelum membatalkan dan kill proses agar tidak memblokir UI thread
+        // Batalkan token LEBIH DULU agar RunCommandAsync selalu tahu exit disebabkan oleh Stop
         try { cts?.Cancel(); } catch { }
-        if (proc is not null)
-        {
-            TryKillProcessTree(proc, waitForExit: false);
-        }
+        TerminateProcessGroup(job, proc, pid, waitForExit: false);
     }
 
     public static string FormatOutputForChat(string command, int exitCode, string output, int maxChars = 6000)
@@ -310,6 +348,46 @@ public sealed class InteractiveTerminalService : IDisposable
         }
     }
 
+    private static void TerminateProcessGroup(WindowsProcessJob? job, Process? proc, int pid, bool waitForExit)
+    {
+        // 1. Bunuh pohon proses berdasarkan PPID lebih dulu (menangkap child yang breakaway dari Job Object seperti Start-Process / npm)
+        if (pid > 0)
+        {
+            TryTaskKillTree(pid);
+        }
+
+        // 2. Tutup Job Object agar seluruh proses yatim (orphan) di dalam job ikut berhenti
+        job?.TerminateAndClose();
+
+        // 3. Jaring pengaman terakhir untuk objek Process root
+        if (proc is not null)
+        {
+            TryKillProcessTree(proc, waitForExit);
+        }
+    }
+
+    private static void TryTaskKillTree(int pid)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo("taskkill.exe")
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            psi.ArgumentList.Add("/PID");
+            psi.ArgumentList.Add(pid.ToString());
+            psi.ArgumentList.Add("/T");
+            psi.ArgumentList.Add("/F");
+
+            using var killer = Process.Start(psi);
+            killer?.WaitForExit(2000);
+        }
+        catch { }
+    }
+
     private static void TryKillProcessTree(Process proc, bool waitForExit = true)
     {
         try
@@ -324,6 +402,151 @@ public sealed class InteractiveTerminalService : IDisposable
             }
         }
         catch { }
+    }
+
+    // Wrapper Windows Job Object agar seluruh child/grandchild proses server berhenti tuntas saat Stop/exit
+    private sealed class WindowsProcessJob : IDisposable
+    {
+        private const int JobObjectExtendedLimitInformation = 9;
+        private const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000;
+
+        private IntPtr _handle;
+
+        private WindowsProcessJob(IntPtr handle) => _handle = handle;
+
+        public static WindowsProcessJob? TryCreate()
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                return null;
+            }
+
+            try
+            {
+                var handle = CreateJobObject(IntPtr.Zero, null);
+                if (handle == IntPtr.Zero)
+                {
+                    return null;
+                }
+
+                var info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+                {
+                    BasicLimitInformation = new JOBOBJECT_BASIC_LIMIT_INFORMATION
+                    {
+                        LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                    }
+                };
+
+                var size = (uint)Marshal.SizeOf<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>();
+                if (!SetInformationJobObject(handle, JobObjectExtendedLimitInformation, ref info, size))
+                {
+                    CloseHandle(handle);
+                    return null;
+                }
+
+                return new WindowsProcessJob(handle);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        public bool TryAssign(Process proc)
+        {
+            var handle = Volatile.Read(ref _handle);
+            if (handle == IntPtr.Zero)
+            {
+                return false;
+            }
+
+            try
+            {
+                return AssignProcessToJobObject(handle, proc.Handle);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public bool TerminateAndClose()
+        {
+            var handle = Interlocked.Exchange(ref _handle, IntPtr.Zero);
+            if (handle == IntPtr.Zero)
+            {
+                return false;
+            }
+
+            var terminated = false;
+            try
+            {
+                terminated = TerminateJobObject(handle, 1);
+            }
+            catch { }
+            finally
+            {
+                try { CloseHandle(handle); } catch { }
+            }
+            return terminated;
+        }
+
+        public void Dispose() => TerminateAndClose();
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct JOBOBJECT_BASIC_LIMIT_INFORMATION
+        {
+            public long PerProcessUserTimeLimit;
+            public long PerJobUserTimeLimit;
+            public uint LimitFlags;
+            public UIntPtr MinimumWorkingSetSize;
+            public UIntPtr MaximumWorkingSetSize;
+            public uint ActiveProcessLimit;
+            public UIntPtr Affinity;
+            public uint PriorityClass;
+            public uint SchedulingClass;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct IO_COUNTERS
+        {
+            public ulong ReadOperationCount;
+            public ulong WriteOperationCount;
+            public ulong OtherOperationCount;
+            public ulong ReadTransferCount;
+            public ulong WriteTransferCount;
+            public ulong OtherTransferCount;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+        {
+            public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation;
+            public IO_COUNTERS IoInfo;
+            public UIntPtr ProcessMemoryLimit;
+            public UIntPtr JobMemoryLimit;
+            public UIntPtr PeakProcessMemoryUsed;
+            public UIntPtr PeakJobMemoryUsed;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr CreateJobObject(IntPtr lpJobAttributes, string? lpName);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetInformationJobObject(
+            IntPtr hJob,
+            int jobObjectInfoClass,
+            ref JOBOBJECT_EXTENDED_LIMIT_INFORMATION lpJobObjectInfo,
+            uint cbJobObjectInfoLength);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool AssignProcessToJobObject(IntPtr hJob, IntPtr hProcess);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool TerminateJobObject(IntPtr hJob, uint uExitCode);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr hObject);
     }
 
     public void Dispose()

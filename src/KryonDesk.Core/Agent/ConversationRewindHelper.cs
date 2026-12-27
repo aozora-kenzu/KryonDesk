@@ -25,7 +25,19 @@ public sealed record RewindResult(
     int DeletedFilesCount,
     int SkippedBinaryCount,
     List<string> FailedFiles,
-    string Error);
+    string Error)
+{
+    public List<string> RestoredFilePaths { get; init; } = [];
+    public List<string> DeletedFilePaths { get; init; } = [];
+}
+
+public sealed record SingleFileRevertResult(
+    bool Success,
+    bool DeletedFile,
+    bool RestoredFile,
+    bool SkippedBinary,
+    string ResolvedFullPath,
+    string Message);
 
 // Mesin /rewind & /undo percakapan untuk seluruh provider: mengembalikan riwayat ke sebelum pesan user pilihan serta (opsional) memulihkan file workspace lokal
 public static class ConversationRewindHelper
@@ -57,7 +69,8 @@ public static class ConversationRewindHelper
             foreach (var diff in earliestDiffs.Values)
             {
                 affected.Add(diff.RelativePath);
-                if (IsBinaryDiff(diff))
+                // File biner baru tetap bisa dihapus saat rewind; hanya file biner lama yang dimodifikasi yang tidak bisa di-rollback
+                if (IsBinaryDiff(diff) && !diff.IsNewFile)
                 {
                     binary++;
                 }
@@ -113,56 +126,43 @@ public static class ConversationRewindHelper
         var deletedFiles = 0;
         var skippedBinary = 0;
         var failedFiles = new List<string>();
+        var restoredPaths = new List<string>();
+        var deletedPaths = new List<string>();
 
         if (revertWorkspaceFiles)
         {
             var earliestDiffs = CollectEarliestFileStatesFrom(conversation.Messages, targetUserMessageIndex);
-            var hasValidRoot = !string.IsNullOrWhiteSpace(workspaceRoot) && Directory.Exists(workspaceRoot);
 
             foreach (var diff in earliestDiffs.Values)
             {
-                if (IsBinaryDiff(diff))
+                var single = RevertSingleDiff(diff, workspaceRoot);
+                if (single.SkippedBinary)
                 {
                     skippedBinary++;
                     continue;
                 }
 
-                if (!hasValidRoot)
+                if (!single.Success)
                 {
-                    failedFiles.Add($"{diff.RelativePath} (workspace folder unavailable)");
+                    failedFiles.Add($"{diff.RelativePath} ({single.Message})");
                     continue;
                 }
 
-                if (!WorkspaceTools.TryResolveWithinWorkspace(workspaceRoot!, diff.RelativePath, out var fullPath, out var pathErr))
+                if (single.DeletedFile)
                 {
-                    failedFiles.Add($"{diff.RelativePath} ({pathErr})");
-                    continue;
-                }
-
-                try
-                {
-                    if (diff.IsNewFile)
+                    deletedFiles++;
+                    if (!string.IsNullOrWhiteSpace(single.ResolvedFullPath))
                     {
-                        if (File.Exists(fullPath))
-                        {
-                            File.Delete(fullPath);
-                            deletedFiles++;
-                        }
-                    }
-                    else
-                    {
-                        var dir = Path.GetDirectoryName(fullPath);
-                        if (!string.IsNullOrWhiteSpace(dir))
-                        {
-                            Directory.CreateDirectory(dir);
-                        }
-                        File.WriteAllText(fullPath, diff.BeforeContent ?? string.Empty, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-                        restoredFiles++;
+                        deletedPaths.Add(single.ResolvedFullPath);
                     }
                 }
-                catch (Exception ex)
+                else if (single.RestoredFile)
                 {
-                    failedFiles.Add($"{diff.RelativePath} ({ex.Message})");
+                    restoredFiles++;
+                    if (!string.IsNullOrWhiteSpace(single.ResolvedFullPath))
+                    {
+                        restoredPaths.Add(single.ResolvedFullPath);
+                    }
                 }
             }
         }
@@ -181,7 +181,147 @@ public static class ConversationRewindHelper
             DeletedFilesCount: deletedFiles,
             SkippedBinaryCount: skippedBinary,
             FailedFiles: failedFiles,
-            Error: string.Empty);
+            Error: string.Empty)
+        {
+            RestoredFilePaths = restoredPaths,
+            DeletedFilePaths = deletedPaths
+        };
+    }
+
+    // Rollback satu FileDiffRecord secara aman (mendukung penghapusan file baru teks/biner + cleanup folder kosong, serta pemulihan atomik file lama)
+    public static SingleFileRevertResult RevertSingleDiff(FileDiffRecord diff, string? workspaceRoot)
+    {
+        if (IsBinaryDiff(diff) && !diff.IsNewFile)
+        {
+            return new SingleFileRevertResult(false, false, false, true, string.Empty, "binary file cannot be reverted without Git");
+        }
+
+        if (string.IsNullOrWhiteSpace(workspaceRoot) || !Directory.Exists(workspaceRoot))
+        {
+            return new SingleFileRevertResult(false, false, false, false, string.Empty, "workspace folder unavailable");
+        }
+
+        if (!WorkspaceTools.TryResolveWithinWorkspace(workspaceRoot, diff.RelativePath, out var fullPath, out var pathErr))
+        {
+            return new SingleFileRevertResult(false, false, false, false, string.Empty, pathErr);
+        }
+
+        try
+        {
+            if (diff.IsNewFile)
+            {
+                var deleted = false;
+                if (File.Exists(fullPath))
+                {
+                    ClearReadOnlyAttribute(fullPath);
+                    File.Delete(fullPath);
+                    deleted = true;
+                }
+
+                PruneEmptyParentDirectories(fullPath, workspaceRoot);
+                return new SingleFileRevertResult(true, deleted, false, false, fullPath, deleted ? $"Removed {diff.RelativePath}" : $"{diff.RelativePath} was already removed");
+            }
+            else
+            {
+                var dir = Path.GetDirectoryName(fullPath);
+                if (!string.IsNullOrWhiteSpace(dir))
+                {
+                    Directory.CreateDirectory(dir);
+                }
+
+                var emitBom = false;
+                if (File.Exists(fullPath))
+                {
+                    emitBom = FileHasUtf8Bom(fullPath);
+                    ClearReadOnlyAttribute(fullPath);
+                }
+
+                var encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: emitBom);
+                var tmpPath = fullPath + ".kryon-rewind.tmp";
+                try
+                {
+                    File.WriteAllText(tmpPath, diff.BeforeContent ?? string.Empty, encoding);
+                    File.Move(tmpPath, fullPath, overwrite: true);
+                }
+                catch
+                {
+                    try
+                    {
+                        if (File.Exists(tmpPath)) File.Delete(tmpPath);
+                    }
+                    catch { }
+                    throw;
+                }
+
+                return new SingleFileRevertResult(true, false, true, false, fullPath, $"Restored {diff.RelativePath}");
+            }
+        }
+        catch (Exception ex)
+        {
+            return new SingleFileRevertResult(false, false, false, false, fullPath, ex.Message);
+        }
+    }
+
+    private static void ClearReadOnlyAttribute(string fullPath)
+    {
+        try
+        {
+            var attrs = File.GetAttributes(fullPath);
+            if ((attrs & FileAttributes.ReadOnly) != 0)
+            {
+                File.SetAttributes(fullPath, attrs & ~FileAttributes.ReadOnly);
+            }
+        }
+        catch { }
+    }
+
+    private static bool FileHasUtf8Bom(string fullPath)
+    {
+        try
+        {
+            using var fs = File.OpenRead(fullPath);
+            if (fs.Length < 3) return false;
+            Span<byte> bom = stackalloc byte[3];
+            var read = fs.Read(bom);
+            return read == 3 && bom[0] == 0xEF && bom[1] == 0xBB && bom[2] == 0xBF;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static void PruneEmptyParentDirectories(string deletedFilePath, string workspaceRoot)
+    {
+        try
+        {
+            var rootNormalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspaceRoot));
+            var dir = Path.GetDirectoryName(Path.GetFullPath(deletedFilePath));
+            while (!string.IsNullOrWhiteSpace(dir))
+            {
+                var dirNormalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(dir));
+                if (string.Equals(dirNormalized, rootNormalized, StringComparison.OrdinalIgnoreCase))
+                {
+                    break;
+                }
+                if (!dirNormalized.StartsWith(rootNormalized + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                {
+                    break;
+                }
+                if (!Directory.Exists(dirNormalized))
+                {
+                    dir = Path.GetDirectoryName(dirNormalized);
+                    continue;
+                }
+                if (Directory.EnumerateFileSystemEntries(dirNormalized).Any())
+                {
+                    break;
+                }
+                Directory.Delete(dirNormalized);
+                dir = Path.GetDirectoryName(dirNormalized);
+            }
+        }
+        catch { }
     }
 
     public static int FindPrecedingUserMessageIndex(ConversationRecord? conversation, string? messageId)

@@ -51,6 +51,8 @@ public static class IconColorModeCatalog
             ["check-circle"] = "#34d399",
             ["play"] = "#4ade80",
             ["download"] = "#34d399",
+            ["upload"] = "#60a5fa",
+            ["save"] = "#34d399",
             ["thumbs-up"] = "#34d399",
             ["github"] = "#e5e7eb",
             ["telegram"] = "#38bdf8",
@@ -61,6 +63,7 @@ public static class IconColorModeCatalog
             ["close"] = "#fb7185",
             ["thumbs-down"] = "#f87171",
             ["alert"] = "#f87171",
+            ["notification"] = "#fbbf24",
             ["pause"] = "#fbbf24",
 
             // Git & Version Control
@@ -76,6 +79,7 @@ public static class IconColorModeCatalog
             ["clock"] = "#facc15",
             ["flash"] = "#facc15",
             ["cpu"] = "#818cf8",
+            ["chart-column"] = "#818cf8",
 
             // Terminal, Code, Host & Network
             ["terminal"] = "#22d3ee",
@@ -99,6 +103,8 @@ public static class IconColorModeCatalog
             ["info"] = "#60a5fa",
             ["search"] = "#38bdf8",
             ["refresh"] = "#38bdf8",
+            ["undo"] = "#60a5fa",
+            ["text-wrap"] = "#38bdf8",
             ["copy"] = "#60a5fa",
             ["edit"] = "#60a5fa",
             ["eye"] = "#2dd4bf",
@@ -106,6 +112,7 @@ public static class IconColorModeCatalog
             ["filter"] = "#60a5fa",
             ["sliders"] = "#818cf8",
             ["settings"] = "#818cf8",
+            ["paint-board"] = "#c084fc",
 
             // Navigation, Layout & Window Chrome
             ["sidebar-left"] = "#7dd3fc",
@@ -121,6 +128,7 @@ public static class IconColorModeCatalog
             ["more-vertical"] = "#94a3b8",
             ["minus"] = "#fbbf24",
             ["square"] = "#34d399",
+            ["full-screen"] = "#93c5fd",
             ["window-restore"] = "#34d399"
         }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 

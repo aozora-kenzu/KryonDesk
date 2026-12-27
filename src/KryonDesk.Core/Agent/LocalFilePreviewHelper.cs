@@ -64,10 +64,20 @@ public static class LocalFilePreviewHelper
         out string statusNote,
         out bool isBinary,
         int maxBytes = MaxPreviewBytes)
+        => TryReadTextPreview(fullPath, out content, out statusNote, out isBinary, out _, maxBytes);
+
+    public static bool TryReadTextPreview(
+        string fullPath,
+        out string content,
+        out string statusNote,
+        out bool isBinary,
+        out bool isTruncated,
+        int maxBytes = MaxPreviewBytes)
     {
         content = string.Empty;
         statusNote = string.Empty;
         isBinary = false;
+        isTruncated = false;
 
         if (string.IsNullOrWhiteSpace(fullPath) || !File.Exists(fullPath))
         {
@@ -95,6 +105,7 @@ public static class LocalFilePreviewHelper
             }
 
             var truncated = totalRead > limit || totalBytes > limit;
+            isTruncated = truncated;
             var effectiveLen = truncated ? Math.Min(totalRead, limit) : totalRead;
 
             var hasUtf16LeBom = effectiveLen >= 2 && buffer[0] == 0xFF && buffer[1] == 0xFE;
@@ -133,6 +144,86 @@ public static class LocalFilePreviewHelper
             statusNote = $"Unable to read file: {ex.Message}";
             return false;
         }
+    }
+
+    // Simpan perubahan file secara atomik dengan mempertahankan encoding/BOM dan line ending asli
+    public static bool TrySaveTextFile(string fullPath, string content, out string statusNote)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath))
+        {
+            statusNote = "Invalid file path.";
+            return false;
+        }
+
+        if (Directory.Exists(fullPath))
+        {
+            statusNote = "Cannot save to a directory path.";
+            return false;
+        }
+
+        if (!File.Exists(fullPath))
+        {
+            statusNote = "File no longer exists on disk.";
+            return false;
+        }
+
+        var safeContent = content ?? string.Empty;
+        var tempPath = $"{fullPath}.{Guid.NewGuid():N}.kryontmp";
+        try
+        {
+            var encoding = DetectExistingEncoding(fullPath);
+            using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var writer = new StreamWriter(fs, encoding))
+            {
+                writer.Write(safeContent);
+            }
+
+            File.Move(tempPath, fullPath, overwrite: true);
+            var savedBytes = new FileInfo(fullPath).Length;
+            statusNote = FormatPreviewStatus(safeContent, savedBytes, truncated: false);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            statusNote = $"Unable to save file: {ex.Message}";
+            return false;
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(tempPath))
+                {
+                    File.Delete(tempPath);
+                }
+            }
+            catch { }
+        }
+    }
+
+    private static Encoding DetectExistingEncoding(string fullPath)
+    {
+        try
+        {
+            var bom = new byte[3];
+            using var fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var read = fs.Read(bom, 0, bom.Length);
+            if (read >= 2 && bom[0] == 0xFF && bom[1] == 0xFE)
+            {
+                return Encoding.Unicode;
+            }
+            if (read >= 2 && bom[0] == 0xFE && bom[1] == 0xFF)
+            {
+                return Encoding.BigEndianUnicode;
+            }
+            if (read >= 3 && bom[0] == 0xEF && bom[1] == 0xBB && bom[2] == 0xBF)
+            {
+                return new UTF8Encoding(encoderShouldEmitUTF8Identifier: true);
+            }
+        }
+        catch { }
+
+        return new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
     }
 
     public static bool IsBinaryBytes(ReadOnlySpan<byte> bytes)

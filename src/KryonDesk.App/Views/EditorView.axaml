@@ -1,0 +1,321 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="using:KryonDesk.App.Controls"
+             xmlns:vm="using:KryonDesk.App.ViewModels"
+             x:Class="KryonDesk.App.Views.EditorView">
+
+  <Grid RowDefinitions="Auto,*" Background="{DynamicResource BgCanvasBrush}">
+
+    <!-- Top Multi-Tab & Action Toolbar -->
+    <Border Grid.Row="0"
+            Background="#0e0e12"
+            BorderBrush="{DynamicResource BgDividerHoverBrush}"
+            BorderThickness="0,0,0,1"
+            Padding="10,6">
+      <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="6">
+
+        <Button Grid.Column="0"
+                Classes="OutlineBtn"
+                Padding="8,4"
+                ToolTip.Tip="Back to Chat &amp; dock tabs to Side Panel"
+                AutomationProperties.Name="Back to Chat"
+                Command="{Binding CloseFullEditorViewCommand}">
+          <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+            <controls:SvgIcon IconName="arrow-left" Width="12" Height="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+            <TextBlock Text="Chat" FontSize="11.5" Foreground="{DynamicResource TextBodyBrush}" />
+          </StackPanel>
+        </Button>
+
+        <Button Grid.Column="1"
+                Classes="IconBtn"
+                Padding="5"
+                MinWidth="26"
+                MinHeight="26"
+                ToolTip.Tip="Toggle Workspace / SFTP File Browser"
+                AutomationProperties.Name="Toggle Workspace / SFTP File Browser"
+                Command="{Binding ToggleFileBrowserCommand}">
+          <controls:SvgIcon IconName="folder-open" Width="13" Height="13" Foreground="{DynamicResource AccentAmberBrush}" />
+        </Button>
+
+        <ScrollViewer Grid.Column="2" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+          <ItemsControl ItemsSource="{Binding OpenedFileTabs}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <StackPanel Orientation="Horizontal" Spacing="4" />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate DataType="vm:OpenedFileTabViewModel">
+                <Border Background="{Binding TabBackgroundBrush}"
+                        BorderBrush="{Binding TabBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        Padding="2,1">
+                  <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                    <Button Background="Transparent"
+                            BorderThickness="0"
+                            Padding="6,3"
+                            CornerRadius="5"
+                            ToolTip.Tip="{Binding TooltipText}"
+                            AutomationProperties.Name="{Binding TooltipText}"
+                            Command="{Binding $parent[UserControl].DataContext.SelectOpenedFileTabCommand}"
+                            CommandParameter="{Binding}">
+                      <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding BadgeGlyph}"
+                                   FontSize="10"
+                                   FontWeight="Bold"
+                                   Foreground="{Binding BadgeColorBrush}"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding FileName}"
+                                   FontSize="11.5"
+                                   Foreground="{Binding TabForegroundBrush}"
+                                   MaxWidth="190"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" />
+                        <Ellipse IsVisible="{Binding IsDirty}"
+                                 Width="6"
+                                 Height="6"
+                                 Fill="{DynamicResource AccentAmberBrush}"
+                                 VerticalAlignment="Center" />
+                      </StackPanel>
+                    </Button>
+                    <Button Classes="IconBtn"
+                            Padding="3"
+                            MinWidth="20"
+                            MinHeight="20"
+                            ToolTip.Tip="Close tab"
+                            AutomationProperties.Name="Close tab"
+                            Command="{Binding $parent[UserControl].DataContext.CloseOpenedFileTabCommand}"
+                            CommandParameter="{Binding}">
+                      <controls:SvgIcon IconName="close" Width="10" Height="10" Foreground="{DynamicResource TextIconMutedBrush}" />
+                    </Button>
+                  </StackPanel>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+
+        <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center" IsVisible="{Binding HasOpenedFiles}">
+          <Button Classes="OutlineBtn"
+                  Padding="8,4"
+                  ToolTip.Tip="{Binding SelectedOpenedFile.EditModeTooltip}"
+                  AutomationProperties.Name="{Binding SelectedOpenedFile.EditModeTooltip}"
+                  Command="{Binding ToggleSelectedFileEditModeCommand}">
+            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+              <controls:SvgIcon IconName="edit" Width="12" Height="12" Foreground="{Binding SelectedOpenedFile.EditToggleForeground}" PreserveExplicitColor="True" />
+              <TextBlock Text="{Binding SelectedOpenedFile.EditModeLabel}" FontSize="11" Foreground="{Binding SelectedOpenedFile.EditToggleForeground}" />
+            </StackPanel>
+          </Button>
+          <Button Classes="OutlineBtn"
+                  Padding="8,4"
+                  IsVisible="{Binding SelectedOpenedFile.IsDirty}"
+                  Command="{Binding RevertSelectedOpenedFileCommand}">
+            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+              <controls:SvgIcon IconName="undo" Width="12" Height="12" Foreground="{DynamicResource AccentAmberBrush}" />
+              <TextBlock Text="Revert" FontSize="11" Foreground="{DynamicResource AccentAmberBrush}" />
+            </StackPanel>
+          </Button>
+          <Button Classes="PrimaryBtn"
+                  Padding="10,4"
+                  IsVisible="{Binding SelectedOpenedFile.IsDirty}"
+                  Command="{Binding SaveSelectedOpenedFileCommand}">
+            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+              <controls:SvgIcon IconName="save" Width="12" Height="12" Foreground="{DynamicResource TextPureWhiteBrush}" />
+              <TextBlock Text="Save" FontSize="11" Foreground="{DynamicResource TextPureWhiteBrush}" />
+            </StackPanel>
+          </Button>
+          <Button Classes="IconBtn"
+                  Padding="5"
+                  MinWidth="26"
+                  MinHeight="26"
+                  ToolTip.Tip="Dock back to Side Panel"
+                  AutomationProperties.Name="Dock back to Side Panel"
+                  Command="{Binding CloseFullEditorViewCommand}">
+            <controls:SvgIcon IconName="window-restore" Width="12" Height="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+          </Button>
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <!-- Body: Collapsible File Browser | Full Editor Pane -->
+    <Grid Grid.Row="1" ColumnDefinitions="Auto,*">
+
+      <!-- Left Workspace / Remote SFTP Browser -->
+      <Border Grid.Column="0"
+              Width="240"
+              IsVisible="{Binding ShowFileBrowserPane}"
+              Background="#0c0c10"
+              BorderBrush="{DynamicResource BgDividerHoverBrush}"
+              BorderThickness="0,0,1,0"
+              Padding="8,8">
+        <Grid RowDefinitions="Auto,Auto,*" RowSpacing="6">
+          <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+              <controls:SvgIcon IsVisible="{Binding IsFileBrowserRemote}" IconName="cloud" Width="12" Height="12" Foreground="#22d3ee" />
+              <controls:SvgIcon IsVisible="{Binding !IsFileBrowserRemote}" IconName="folder" Width="12" Height="12" Foreground="{DynamicResource AccentAmberBrush}" />
+              <TextBlock Text="{Binding FileBrowserHostLabel}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextBodyBrush}" VerticalAlignment="Center" />
+            </StackPanel>
+            <TextBlock Grid.Column="1"
+                       Text="{Binding FileBrowserCurrentPath}"
+                       FontSize="10"
+                       Foreground="{DynamicResource TextIconMutedBrush}"
+                       TextTrimming="CharacterEllipsis"
+                       ToolTip.Tip="{Binding FileBrowserCurrentPath}"
+                       VerticalAlignment="Center" />
+            <Button Grid.Column="2" Classes="IconBtn" Padding="3" MinWidth="22" MinHeight="22"
+                    IsEnabled="{Binding CanNavigateFileBrowserUp}"
+                    ToolTip.Tip="Parent folder" AutomationProperties.Name="Parent folder"
+                    Command="{Binding NavigateFileBrowserUpCommand}">
+              <controls:SvgIcon IconName="arrow-up" Width="11" Height="11" Foreground="{DynamicResource TextSecondaryBrush}" />
+            </Button>
+            <Button Grid.Column="3" Classes="IconBtn" Padding="3" MinWidth="22" MinHeight="22"
+                    ToolTip.Tip="Refresh folder" AutomationProperties.Name="Refresh folder"
+                    Command="{Binding RefreshFileBrowserCommand}">
+              <controls:SvgIcon IconName="refresh" Width="11" Height="11" Foreground="{DynamicResource TextSecondaryBrush}" />
+            </Button>
+          </Grid>
+          <TextBlock Grid.Row="1"
+                     IsVisible="{Binding HasFileBrowserStatus}"
+                     Text="{Binding FileBrowserStatusText}"
+                     FontSize="10.5"
+                     Foreground="{DynamicResource TextIconMutedBrush}"
+                     TextWrapping="Wrap" />
+          <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl ItemsSource="{Binding FileBrowserEntries}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate DataType="vm:FileBrowserEntryViewModel">
+                  <Button Classes="ListRow" Padding="6,4"
+                          Command="{Binding $parent[UserControl].DataContext.OpenFileBrowserEntryCommand}"
+                          CommandParameter="{Binding}">
+                    <Grid ColumnDefinitions="18,*,Auto" ColumnSpacing="6" ToolTip.Tip="{Binding FullPath}">
+                      <Grid Grid.Column="0" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <controls:SvgIcon IsVisible="{Binding IsDirectory}" IconName="folder" Width="12" Height="12" Foreground="{DynamicResource AccentAmberBrush}" />
+                        <TextBlock IsVisible="{Binding HasFileBadge}" Text="{Binding BadgeGlyph}" FontSize="9.5" FontWeight="Bold" Foreground="{Binding BadgeColorBrush}" HorizontalAlignment="Center" />
+                      </Grid>
+                      <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="11" Foreground="{DynamicResource TextContentBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="2" Text="{Binding SizeText}" FontSize="10" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                    </Grid>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </Grid>
+      </Border>
+
+      <!-- Right Full Editor Surface -->
+      <Grid Grid.Column="1" RowDefinitions="Auto,*,Auto">
+
+        <!-- Empty State when all tabs closed -->
+        <StackPanel Grid.Row="1"
+                    IsVisible="{Binding !HasOpenedFiles}"
+                    Spacing="10"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center">
+          <controls:SvgIcon IconName="code" Width="32" Height="32" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+          <TextBlock Text="No file open in Editor." FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
+          <TextBlock Text="Select a file from the workspace browser or click a file link in chat." FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+        </StackPanel>
+
+        <!-- Breadcrumb & View Toolbar -->
+        <Border Grid.Row="0"
+                IsVisible="{Binding HasOpenedFiles}"
+                Background="#0e0e12"
+                BorderBrush="{DynamicResource BgDividerHoverBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="12,5">
+          <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+            <TextBlock Grid.Column="0"
+                       Text="{Binding SelectedOpenedFile.BreadcrumbText}"
+                       FontSize="11"
+                       Foreground="{DynamicResource TextSecondaryBrush}"
+                       TextTrimming="CharacterEllipsis"
+                       ToolTip.Tip="{Binding SelectedOpenedFile.TooltipText}"
+                       VerticalAlignment="Center" />
+            <Border Grid.Column="1"
+                    IsVisible="{Binding SelectedOpenedFile.HasLineRangeBadge}"
+                    Background="#182032"
+                    BorderBrush="#2a3a58"
+                    BorderThickness="1"
+                    CornerRadius="4"
+                    Padding="5,1"
+                    VerticalAlignment="Center">
+              <TextBlock Text="{Binding SelectedOpenedFile.LineRangeBadge}"
+                         FontSize="10"
+                         Foreground="{DynamicResource AccentBlueBrush}" />
+            </Border>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" Margin="4,0,0,0">
+              <Button Classes="IconBtn" Padding="4" MinWidth="24" MinHeight="24"
+                      ToolTip.Tip="Toggle word wrap" AutomationProperties.Name="Toggle word wrap"
+                      Command="{Binding ToggleFileViewerWordWrapCommand}">
+                <controls:SvgIcon IconName="text-wrap" Width="12" Height="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+              </Button>
+              <Button Classes="IconBtn" Padding="4" MinWidth="24" MinHeight="24"
+                      ToolTip.Tip="Refresh file" AutomationProperties.Name="Refresh file"
+                      Command="{Binding RefreshSelectedOpenedFileCommand}">
+                <controls:SvgIcon IconName="refresh" Width="12" Height="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+              </Button>
+              <Button Classes="IconBtn" Padding="4" MinWidth="24" MinHeight="24"
+                      ToolTip.Tip="Open in external IDE" AutomationProperties.Name="Open in external IDE"
+                      Command="{Binding OpenSelectedFileInExternalIdeCommand}">
+                <controls:SvgIcon IconName="external-link" Width="12" Height="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+              </Button>
+            </StackPanel>
+          </Grid>
+        </Border>
+
+        <!-- Full-height AvaloniaEdit Control -->
+        <Grid Grid.Row="1" IsVisible="{Binding HasOpenedFiles}">
+          <controls:FilePreviewEditorControl IsVisible="{Binding ShowFullEditorControl}"
+                                             Text="{Binding SelectedOpenedFile.Content, Mode=TwoWay}"
+                                             FilePath="{Binding SelectedOpenedFile.FullPath}"
+                                             HighlightStartLine="{Binding SelectedOpenedFile.HighlightStartLine}"
+                                             HighlightEndLine="{Binding SelectedOpenedFile.HighlightEndLine}"
+                                             ScrollTriggerVersion="{Binding SelectedOpenedFile.ScrollTriggerVersion}"
+                                             WordWrap="{Binding FileViewerWordWrap}"
+                                             IsReadOnly="{Binding SelectedOpenedFile.IsReadOnly}"
+                                             SaveCommand="{Binding SaveSelectedOpenedFileCommand}"
+                                             QuoteSelectionCommand="{Binding QuoteFileSelectionToChatCommand}" />
+          <StackPanel IsVisible="{Binding SelectedOpenedFile.IsBinary}"
+                      Spacing="10"
+                      HorizontalAlignment="Center"
+                      VerticalAlignment="Center"
+                      Margin="24">
+            <controls:SvgIcon IconName="file" Width="28" Height="28" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+            <TextBlock Text="Binary file cannot be previewed or edited as text."
+                       FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
+            <TextBlock Text="{Binding SelectedOpenedFile.StatusNote}"
+                       FontSize="11" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+            <Button Classes="OutlineBtn" Padding="10,5" HorizontalAlignment="Center"
+                    Command="{Binding OpenSelectedFileInExternalIdeCommand}">
+              <TextBlock Text="Open Externally" FontSize="11.5" />
+            </Button>
+          </StackPanel>
+        </Grid>
+
+        <!-- Status Footer -->
+        <Border Grid.Row="2"
+                IsVisible="{Binding HasOpenedFiles}"
+                Background="{DynamicResource BgCodeSurfaceBrush}"
+                BorderBrush="{DynamicResource BgDividerHoverBrush}"
+                BorderThickness="0,1,0,0"
+                Padding="12,5">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+            <TextBlock Grid.Column="0"
+                       Text="{Binding SelectedOpenedFile.StatusNote}"
+                       FontSize="10.5"
+                       Foreground="{DynamicResource TextMutedBrush}"
+                       TextTrimming="CharacterEllipsis"
+                       VerticalAlignment="Center" />
+            <TextBlock Grid.Column="1"
+                       Text="{Binding SelectedOpenedFile.EditorFooterHint}"
+                       FontSize="10.5"
+                       Foreground="{DynamicResource TextSecondaryBrush}"
+                       VerticalAlignment="Center" />
+          </Grid>
+        </Border>
+      </Grid>
+    </Grid>
+  </Grid>
+</UserControl>

@@ -68,6 +68,7 @@ public sealed class MarkdownView : UserControl
     private CancellationTokenSource? _detachCts;
     private FontFamily? _appliedFontFamily;
     private double _appliedChatFontSize = AppFontCatalog.DefaultChatFontSize;
+    private string _appliedAppearanceSignature = AppChatAppearanceManager.CurrentSignature;
     private bool _fontSubscribed;
 
     static MarkdownView()
@@ -94,6 +95,7 @@ public sealed class MarkdownView : UserControl
         {
             AppFontManager.FontChanged += OnAppFontChanged;
             AppFontManager.ChatFontSizeChanged += OnAppChatFontSizeChanged;
+            AppChatAppearanceManager.AppearanceChanged += OnChatAppearanceChanged;
             _fontSubscribed = true;
         }
 
@@ -117,6 +119,13 @@ public sealed class MarkdownView : UserControl
             ApplyChatFontSizeRecursive(_renderedBlocks, activeSize);
         }
 
+        var activeAppearanceSig = AppChatAppearanceManager.CurrentSignature;
+        if (_renderedBlocks.Count > 0 && !string.Equals(_appliedAppearanceSignature, activeAppearanceSig, StringComparison.Ordinal))
+        {
+            _appliedAppearanceSignature = activeAppearanceSig;
+            ApplyChatAppearanceRecursive(_renderedBlocks);
+        }
+
         // Pulihkan syntax highlight untuk blok kode yang sempat dibatalkan saat kontrol di-detach
         var detachCt = GetDetachToken();
         RecoverCodeBlockHighlights(_renderedBlocks, detachCt, isRoot: true);
@@ -128,6 +137,7 @@ public sealed class MarkdownView : UserControl
         {
             AppFontManager.FontChanged -= OnAppFontChanged;
             AppFontManager.ChatFontSizeChanged -= OnAppChatFontSizeChanged;
+            AppChatAppearanceManager.AppearanceChanged -= OnChatAppearanceChanged;
             _fontSubscribed = false;
         }
         _throttleTimer?.Stop();
@@ -154,6 +164,74 @@ public sealed class MarkdownView : UserControl
             _appliedChatFontSize = nextSize;
             ApplyChatFontSizeRecursive(_renderedBlocks, nextSize);
         });
+    }
+
+    private void OnChatAppearanceChanged(ChatAppearanceSettings _)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (VisualRoot is null || _renderedBlocks.Count == 0) return;
+            _appliedAppearanceSignature = AppChatAppearanceManager.CurrentSignature;
+            ApplyChatAppearanceRecursive(_renderedBlocks);
+        });
+    }
+
+    private static void ApplyChatAppearanceRecursive(List<RenderedBlockNode> nodes)
+    {
+        var appearance = AppChatAppearanceManager.Current;
+        foreach (var entry in nodes)
+        {
+            if (entry.InlineTextBlock is not null)
+            {
+                var isHeading = entry.Block.Kind == MdBlockKind.Heading;
+                var weight = isHeading ? FontWeight.SemiBold : FontWeight.Normal;
+                var colorHex = isHeading ? appearance.BoldTextColor : appearance.AssistantTextColor;
+                MarkdownInlineEngine.ApplyAppearance(entry.InlineTextBlock, entry.LastInlines, weight, colorHex);
+            }
+
+            if (entry.CodeEditor is not null)
+            {
+                entry.CodeEditor.SetBackgroundBrush(AppChatAppearanceManager.CodeBlockBgBrush);
+                if (entry.Visual is Border codeBorder)
+                {
+                    codeBorder.Background = AppChatAppearanceManager.CodeBlockBgBrush;
+                }
+            }
+
+            if (entry.TableState is not null)
+            {
+                for (var r = 0; r < entry.TableState.CellBlocks.Count; r++)
+                {
+                    var isHeader = r == 0;
+                    var row = entry.TableState.CellBlocks[r];
+                    for (var c = 0; c < row.Count; c++)
+                    {
+                        IReadOnlyList<MdInline>? cellInlines =
+                            r < entry.TableState.CellInlines.Count && c < entry.TableState.CellInlines[r].Count
+                                ? entry.TableState.CellInlines[r][c]
+                                : null;
+                        MarkdownInlineEngine.ApplyAppearance(
+                            row[c],
+                            cellInlines,
+                            isHeader ? FontWeight.SemiBold : FontWeight.Normal,
+                            isHeader ? appearance.BoldTextColor : appearance.AssistantTextColor);
+                    }
+                }
+            }
+
+            if (entry.ChildNodes is not null)
+            {
+                ApplyChatAppearanceRecursive(entry.ChildNodes);
+            }
+
+            if (entry.ListItems is not null)
+            {
+                foreach (var li in entry.ListItems)
+                {
+                    ApplyChatAppearanceRecursive(li.ChildNodes);
+                }
+            }
+        }
     }
 
     private static void ApplyChatFontSizeRecursive(List<RenderedBlockNode> nodes, double baseSize)
@@ -503,7 +581,9 @@ public sealed class MarkdownView : UserControl
                     var inlines = block.Inlines.Count > 0 ? block.Inlines : MarkdownParser.ParseInlines(block.Text);
                     var resolvedSize = ResolveBlockFontSize(block, baseSize);
                     var baseWeight = block.Kind == MdBlockKind.Heading ? FontWeight.SemiBold : FontWeight.Normal;
-                    var baseColorHex = block.Kind == MdBlockKind.Heading ? "#f3f4f6" : "#e5e7eb";
+                    var baseColorHex = block.Kind == MdBlockKind.Heading
+                        ? AppChatAppearanceManager.Current.BoldTextColor
+                        : AppChatAppearanceManager.Current.AssistantTextColor;
                     MarkdownInlineEngine.UpdateInlinesInPlace(existing.InlineTextBlock, existing.LastInlines, inlines, mono, resolvedSize, baseWeight, baseColorHex);
                     existing.LastInlines = [.. inlines];
                     existing.InlineTextBlock.FontSize = resolvedSize;
@@ -675,7 +755,7 @@ public sealed class MarkdownView : UserControl
             {
                 var headingSize = ResolveBlockFontSize(block, baseSize);
                 var inlines = block.Inlines.Count > 0 ? block.Inlines : MarkdownParser.ParseInlines(block.Text);
-                var headingControl = MarkdownInlineEngine.CreateInlineText(inlines, mono, headingSize, FontWeight.SemiBold, "#f3f4f6");
+                var headingControl = MarkdownInlineEngine.CreateInlineText(inlines, mono, headingSize, FontWeight.SemiBold, AppChatAppearanceManager.Current.BoldTextColor);
                 var headingVisual = MarkdownInlineEngine.WrapWithPillBackdrop(headingControl);
                 headingVisual.Margin = new Thickness(0, block.Level <= 2 ? 4 : 2, 0, 0);
                 return new RenderedBlockNode
@@ -690,7 +770,7 @@ public sealed class MarkdownView : UserControl
             case MdBlockKind.Paragraph:
             {
                 var inlines = block.Inlines.Count > 0 ? block.Inlines : MarkdownParser.ParseInlines(block.Text);
-                var paraControl = MarkdownInlineEngine.CreateInlineText(inlines, mono, baseSize, FontWeight.Normal, "#e5e7eb");
+                var paraControl = MarkdownInlineEngine.CreateInlineText(inlines, mono, baseSize, FontWeight.Normal, AppChatAppearanceManager.Current.AssistantTextColor);
                 return new RenderedBlockNode
                 {
                     Block = block,

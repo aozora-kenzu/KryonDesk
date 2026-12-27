@@ -129,10 +129,51 @@ public sealed class MarkdownFileLinksAndBadgesTests
 
             var largeFile = Path.Combine(dir, "large.txt");
             File.WriteAllText(largeFile, new string('x', 4096));
-            Assert.True(LocalFilePreviewHelper.TryReadTextPreview(largeFile, out var truncText, out var truncNote, out var isTruncBin, maxBytes: 1024));
+            Assert.True(LocalFilePreviewHelper.TryReadTextPreview(largeFile, out var truncText, out var truncNote, out var isTruncBin, out var isTruncated, maxBytes: 1024));
             Assert.False(isTruncBin);
+            Assert.True(isTruncated);
             Assert.Equal(1024, truncText.Length);
             Assert.Contains("truncated", truncNote, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void LocalFilePreviewHelper_TrySaveTextFile_PreservesEncodingBomAndLineEndings()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"kryon-save-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            // Tolak file yang belum ada atau folder
+            Assert.False(LocalFilePreviewHelper.TrySaveTextFile(Path.Combine(dir, "missing.txt"), "abc", out var missingNote));
+            Assert.Contains("no longer exists", missingNote, StringComparison.OrdinalIgnoreCase);
+            Assert.False(LocalFilePreviewHelper.TrySaveTextFile(dir, "abc", out var dirNote));
+            Assert.Contains("directory", dirNote, StringComparison.OrdinalIgnoreCase);
+
+            // UTF-8 tanpa BOM + CRLF tetap terjaga
+            var utf8NoBom = Path.Combine(dir, "nobom.csproj");
+            File.WriteAllBytes(utf8NoBom, System.Text.Encoding.UTF8.GetBytes("<Version>1.0.0</Version>\r\n<Name>Test</Name>\r\n"));
+            Assert.True(LocalFilePreviewHelper.TrySaveTextFile(utf8NoBom, "<Version>1.0.1</Version>\r\n<Name>Test</Name>\r\n", out var saveNote));
+            Assert.Contains("lines", saveNote, StringComparison.OrdinalIgnoreCase);
+            var noBomBytes = File.ReadAllBytes(utf8NoBom);
+            Assert.False(noBomBytes.Length >= 3 && noBomBytes[0] == 0xEF && noBomBytes[1] == 0xBB && noBomBytes[2] == 0xBF);
+            Assert.Equal("<Version>1.0.1</Version>\r\n<Name>Test</Name>\r\n", System.Text.Encoding.UTF8.GetString(noBomBytes));
+
+            // UTF-8 dengan BOM tetap terjaga
+            var utf8Bom = Path.Combine(dir, "bom.txt");
+            var bomPrefix = new byte[] { 0xEF, 0xBB, 0xBF };
+            File.WriteAllBytes(utf8Bom, [.. bomPrefix, .. System.Text.Encoding.UTF8.GetBytes("old\nline")]);
+            Assert.True(LocalFilePreviewHelper.TrySaveTextFile(utf8Bom, "new\nline", out _));
+            var savedBomBytes = File.ReadAllBytes(utf8Bom);
+            Assert.True(savedBomBytes.Length >= 3 && savedBomBytes[0] == 0xEF && savedBomBytes[1] == 0xBB && savedBomBytes[2] == 0xBF);
+            Assert.Equal("new\nline", System.Text.Encoding.UTF8.GetString(savedBomBytes, 3, savedBomBytes.Length - 3));
+
+            // Pastikan tidak ada file temp tertinggal
+            Assert.Empty(Directory.GetFiles(dir, "*.kryontmp"));
         }
         finally
         {

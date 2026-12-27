@@ -121,6 +121,53 @@ public sealed class WorkspaceDiffTrackerTests : IDisposable
     }
 
     [Fact]
+    public async Task GitRepo_TracksTurnChangesEvenWhenCommittedDuringTurn()
+    {
+        RunGit(_tempDir, "init");
+        RunGit(_tempDir, "config user.email test@example.com");
+        RunGit(_tempDir, "config user.name TestUser");
+
+        var filePath = Path.Combine(_tempDir, "app.txt");
+        File.WriteAllText(filePath, "v0\n");
+        RunGit(_tempDir, "add .");
+        RunGit(_tempDir, "commit -m initial");
+
+        var snapshot = await WorkspaceDiffTracker.CaptureSnapshotAsync(_tempDir);
+        Assert.NotNull(snapshot);
+        Assert.False(string.IsNullOrWhiteSpace(snapshot.SnapshotHeadCommit));
+
+        // Ubah file lalu commit di tengah turn sehingga HEAD ikut berpindah
+        File.WriteAllText(filePath, "v1\n");
+        File.SetLastWriteTimeUtc(filePath, DateTime.UtcNow.AddSeconds(2));
+        RunGit(_tempDir, "add .");
+        RunGit(_tempDir, "commit -m turn-commit");
+
+        var diffs = await WorkspaceDiffTracker.ComputeDiffsAsync(snapshot);
+        var single = Assert.Single(diffs);
+        Assert.Equal("app.txt", single.RelativePath);
+        Assert.Equal("v0\n", single.BeforeContent);
+        Assert.Equal("v1\n", single.AfterContent);
+        Assert.False(single.IsNewFile);
+    }
+
+    [Fact]
+    public async Task NonGitFolder_TracksNewlyCreatedEmptyFile()
+    {
+        var snapshot = await WorkspaceDiffTracker.CaptureSnapshotAsync(_tempDir);
+        Assert.NotNull(snapshot);
+
+        var emptyPath = Path.Combine(_tempDir, "empty.txt");
+        File.WriteAllBytes(emptyPath, []);
+
+        var diffs = await WorkspaceDiffTracker.ComputeDiffsAsync(snapshot);
+        var single = Assert.Single(diffs);
+        Assert.Equal("empty.txt", single.RelativePath);
+        Assert.True(single.IsNewFile);
+        Assert.Equal(string.Empty, single.BeforeContent);
+        Assert.Equal(string.Empty, single.AfterContent);
+    }
+
+    [Fact]
     public void UpsertDiff_MergesMultipleEditsToSameFileIntoSingleRecord()
     {
         var list = new List<FileDiffRecord>();

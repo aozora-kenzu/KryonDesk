@@ -51,6 +51,17 @@
     <SolidColorBrush x:Key="AccentPurpleBrush" Color="{StaticResource AccentPurpleColor}" />
     <SolidColorBrush x:Key="CtaPrimaryBrush" Color="{StaticResource CtaPrimaryColor}" />
 
+    <!-- Token warna dinamis khusus View Chat (diperbarui live oleh AppChatAppearanceManager) -->
+    <SolidColorBrush x:Key="ChatCanvasBrush" Color="#000000" />
+    <SolidColorBrush x:Key="ChatUserBubbleBgBrush" Color="#16161a" />
+    <SolidColorBrush x:Key="ChatUserBubbleBorderBrush" Color="#24242a" />
+    <SolidColorBrush x:Key="ChatUserTextBrush" Color="#f3f4f6" />
+    <SolidColorBrush x:Key="ChatAssistantTextBrush" Color="#e5e7eb" />
+    <SolidColorBrush x:Key="ChatBoldTextBrush" Color="#f3f4f6" />
+    <SolidColorBrush x:Key="ChatCodeBlockBgBrush" Color="#0d0d10" />
+    <SolidColorBrush x:Key="ChatComposerBgBrush" Color="#121215" />
+    <SolidColorBrush x:Key="ChatAccentBrush" Color="#60a5fa" />
+
     <!-- Surface, border, dan teks semantik tambahan agar Views AXAML bebas hex hardcoded -->
     <SolidColorBrush x:Key="BgCodeSurfaceBrush" Color="#0c0c10" />
     <SolidColorBrush x:Key="BgCardAltBrush" Color="#0f0f13" />
@@ -379,10 +390,10 @@
 
   <!-- Composer pill selector (This computer, No Project, Local Checkout, Model, Turbo) -->
   <Style Selector="Button.ComposerPill">
-    <Setter Property="Padding" Value="8,4" />
-    <Setter Property="CornerRadius" Value="7" />
+    <Setter Property="Padding" Value="6,3" />
+    <Setter Property="CornerRadius" Value="6" />
     <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
-    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontSize" Value="11.5" />
   </Style>
   <Style Selector="Button.ComposerPill:pointerover">
     <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />

@@ -6,6 +6,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using Avalonia.Platform;
 using KryonDesk.App.Services;
 using KryonDesk.Core.Models;
@@ -44,6 +45,8 @@ public sealed partial class SvgIcon : Control
 
     private static readonly ConcurrentDictionary<string, ParsedSvgIcon> IconCache =
         new(StringComparer.OrdinalIgnoreCase);
+
+    private static readonly IBrush MonochromeNeutralBrush = new ImmutableSolidColorBrush(Color.Parse("#a1a1aa"));
 
     // Brush gradasi 4-warna resmi Gemini (biru #3689FF, merah #FA4340, kuning #F6C013, hijau #14BB69)
     private static readonly IBrush GeminiBlueBase = new SolidColorBrush(Color.Parse("#3689FF"));
@@ -188,6 +191,7 @@ public sealed partial class SvgIcon : Control
     {
         base.OnAttachedToVisualTree(e);
         AppIconThemeManager.ModeChanged += OnIconColorModeChanged;
+        InvalidateVisual();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
@@ -200,7 +204,7 @@ public sealed partial class SvgIcon : Control
 
     private IBrush ResolveOutlineBrush()
     {
-        if (!AppIconThemeManager.IsColorfulEnabled || PreserveExplicitColor)
+        if (PreserveExplicitColor)
         {
             return Foreground ?? Brushes.White;
         }
@@ -214,6 +218,22 @@ public sealed partial class SvgIcon : Control
             solid.Color.B >= 250)
         {
             return Foreground;
+        }
+
+        if (!AppIconThemeManager.IsColorfulEnabled)
+        {
+            if (Foreground is ISolidColorBrush fgSolid)
+            {
+                var maxC = Math.Max(fgSolid.Color.R, Math.Max(fgSolid.Color.G, fgSolid.Color.B));
+                var minC = Math.Min(fgSolid.Color.R, Math.Min(fgSolid.Color.G, fgSolid.Color.B));
+                // Pertahankan abu-abu/putih netral; netralkan warna aksen menjadi monokrom bersih
+                if (maxC - minC <= 24)
+                {
+                    return Foreground;
+                }
+                return MonochromeNeutralBrush;
+            }
+            return Foreground ?? MonochromeNeutralBrush;
         }
 
         return AppIconThemeManager.ResolveSemanticBrush(IconName) ?? Foreground ?? Brushes.White;
@@ -303,7 +323,7 @@ public sealed partial class SvgIcon : Control
 
             if (parsed.IsFilled)
             {
-                var fillBrush = parsed.BrandFillBrush ?? Foreground ?? Brushes.White;
+                var fillBrush = parsed.BrandFillBrush ?? ResolveOutlineBrush();
                 foreach (var geo in parsed.Geometries)
                 {
                     context.DrawGeometry(fillBrush, null, geo);

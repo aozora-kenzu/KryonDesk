@@ -63,6 +63,8 @@ public sealed class AppSettings
     public string FontFamily { get; set; } = AppFontCatalog.DefaultFamilyName;
     public double ChatFontSize { get; set; } = AppFontCatalog.DefaultChatFontSize;
     public IconColorMode IconColorMode { get; set; } = IconColorMode.Default;
+    public ChatAppearanceSettings ChatAppearance { get; set; } = ChatAppearanceCatalog.CreateDefault();
+    public List<CustomChatAppearancePreset> CustomChatPresets { get; set; } = [];
     public string? DefaultProviderId { get; set; }
     public string? DefaultModelId { get; set; }
     public ThinkingEffort DefaultThinkingEffort { get; set; } = ThinkingEffort.Medium;

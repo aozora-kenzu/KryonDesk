@@ -6,6 +6,7 @@ using Avalonia.VisualTree;
 using AvaloniaEdit;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Rendering;
+using KryonDesk.App.Services;
 
 namespace KryonDesk.App.Controls;
 
@@ -78,7 +79,7 @@ public sealed class CodeBlockEditorControl : UserControl
 
     public CodeBlockEditorControl(FontFamily mono, double fontSize = 12.0)
     {
-        var bg = CodeSyntaxHighlighter.GetCachedBrush("#0d0d10", Brushes.Black);
+        var bg = AppChatAppearanceManager.CodeBlockBgBrush;
         var fg = CodeSyntaxHighlighter.GetCachedBrush("#e5e7eb", Brushes.LightGray);
         var lineNumFg = CodeSyntaxHighlighter.GetCachedBrush("#4b4b58", Brushes.Gray);
         var selectionBg = CodeSyntaxHighlighter.GetCachedBrush("#4d3b82f6", Brushes.SteelBlue);
@@ -169,6 +170,12 @@ public sealed class CodeBlockEditorControl : UserControl
     public void SetFontSize(double fontSize)
     {
         _editor.FontSize = fontSize;
+        _editor.TextArea.TextView.Redraw();
+    }
+
+    public void SetBackgroundBrush(IBrush brush)
+    {
+        _editor.Background = brush;
         _editor.TextArea.TextView.Redraw();
     }
 

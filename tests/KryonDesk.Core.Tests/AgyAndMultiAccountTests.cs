@@ -411,6 +411,107 @@ public sealed class AgyAndMultiAccountTests
     }
 
     [Fact]
+    public void ConversationRewindHelper_DeletesNewBinaryAndPrunesEmptyDirsAndRestoresReadOnlyAndSingleFileRevert()
+    {
+        var temp = Path.Combine(Path.GetTempPath(), "kryondesk_rewind_ext_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temp);
+        try
+        {
+            var nestedDir = Path.Combine(temp, "generated", "sub");
+            Directory.CreateDirectory(nestedDir);
+            var keepDir = Path.Combine(temp, "keep");
+            Directory.CreateDirectory(keepDir);
+            var keepFile = Path.Combine(keepDir, "stay.txt");
+            File.WriteAllText(keepFile, "stay");
+
+            var newTextInNested = Path.Combine(nestedDir, "notes.md");
+            var newBinaryInKeep = Path.Combine(keepDir, "added.png");
+            var existingBinary = Path.Combine(temp, "existing.png");
+            var readOnlyFile = Path.Combine(temp, "readonly.txt");
+            File.WriteAllText(newTextInNested, "hello");
+            File.WriteAllBytes(newBinaryInKeep, [0x89, 0x50, 0x4E, 0x47, 0x00, 0x01]);
+            File.WriteAllBytes(existingBinary, [0x89, 0x50, 0x4E, 0x47, 0x00, 0x02]);
+            File.WriteAllText(readOnlyFile, "modified");
+            File.SetAttributes(readOnlyFile, FileAttributes.ReadOnly);
+
+            var conv = new ConversationRecord
+            {
+                Messages =
+                [
+                    new ChatMessage { Id = "u1", Role = "user", Content = "Make changes" },
+                    new ChatMessage
+                    {
+                        Id = "a1",
+                        Role = "assistant",
+                        Content = "Done",
+                        FileDiffs =
+                        [
+                            new FileDiffRecord { RelativePath = "generated/sub/notes.md", BeforeContent = "", AfterContent = "hello", UnifiedDiff = "@@ -0,0 +1 @@\n+hello", IsNewFile = true },
+                            new FileDiffRecord { RelativePath = "keep/added.png", UnifiedDiff = "--- binary file changed ---", IsNewFile = true },
+                            new FileDiffRecord { RelativePath = "existing.png", UnifiedDiff = "--- binary file changed ---", IsNewFile = false },
+                            new FileDiffRecord { RelativePath = "readonly.txt", BeforeContent = "original", AfterContent = "modified", UnifiedDiff = "@@ -1 +1 @@\n-original\n+modified", IsNewFile = false }
+                        ]
+                    }
+                ]
+            };
+
+            var checkpoints = ConversationRewindHelper.BuildCheckpoints(conv);
+            Assert.Single(checkpoints);
+            Assert.Equal(3, checkpoints[0].RevertibleFileCount);
+            Assert.Equal(1, checkpoints[0].BinaryFileCount);
+
+            var res = ConversationRewindHelper.Rewind(conv, 0, revertWorkspaceFiles: true, workspaceRoot: temp);
+            Assert.True(res.Success);
+            Assert.Equal(1, res.RestoredFilesCount);
+            Assert.Equal(2, res.DeletedFilesCount);
+            Assert.Equal(1, res.SkippedBinaryCount);
+            Assert.Empty(res.FailedFiles);
+            Assert.Single(res.RestoredFilePaths);
+            Assert.Equal(2, res.DeletedFilePaths.Count);
+
+            Assert.Equal("original", File.ReadAllText(readOnlyFile));
+            Assert.False(File.Exists(newTextInNested));
+            Assert.False(File.Exists(newBinaryInKeep));
+            Assert.True(File.Exists(existingBinary));
+            Assert.False(Directory.Exists(nestedDir));
+            Assert.False(Directory.Exists(Path.Combine(temp, "generated")));
+            Assert.True(Directory.Exists(keepDir));
+            Assert.True(File.Exists(keepFile));
+            Assert.True(Directory.Exists(temp));
+
+            // Uji RevertSingleDiff langsung di folder non-Git
+            var targetFile = Path.Combine(temp, "single.txt");
+            File.WriteAllText(targetFile, "after");
+            var modDiff = new FileDiffRecord { RelativePath = "single.txt", BeforeContent = "before", AfterContent = "after", IsNewFile = false };
+            var modRes = ConversationRewindHelper.RevertSingleDiff(modDiff, temp);
+            Assert.True(modRes.Success);
+            Assert.True(modRes.RestoredFile);
+            Assert.Equal("before", File.ReadAllText(targetFile));
+
+            var newSingle = Path.Combine(temp, "tmp_dir", "new_single.txt");
+            Directory.CreateDirectory(Path.GetDirectoryName(newSingle)!);
+            File.WriteAllText(newSingle, "temp");
+            var newDiff = new FileDiffRecord { RelativePath = "tmp_dir/new_single.txt", BeforeContent = "", AfterContent = "temp", IsNewFile = true };
+            var newRes = ConversationRewindHelper.RevertSingleDiff(newDiff, temp);
+            Assert.True(newRes.Success);
+            Assert.True(newRes.DeletedFile);
+            Assert.False(File.Exists(newSingle));
+            Assert.False(Directory.Exists(Path.Combine(temp, "tmp_dir")));
+        }
+        finally
+        {
+            if (Directory.Exists(temp))
+            {
+                foreach (var f in Directory.EnumerateFiles(temp, "*", SearchOption.AllDirectories))
+                {
+                    try { File.SetAttributes(f, FileAttributes.Normal); } catch { }
+                }
+                Directory.Delete(temp, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public void ProviderRouter_RecordUsage_SkipsAccountBasedProvidersAndRecordsByokOnly()
     {
         var temp = Path.Combine(Path.GetTempPath(), "kryondesk_usage_" + Guid.NewGuid().ToString("N"));

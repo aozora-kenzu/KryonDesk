@@ -74,4 +74,80 @@ public sealed class GitWorkbenchAndTerminalTests : IDisposable
         Assert.Contains("error CS0103", chatPrompt);
         Assert.Contains("diagnose this error", chatPrompt);
     }
+
+    [Fact]
+    public async Task InteractiveTerminalService_CancelRunning_TerminatesNestedChildServerProcessTree()
+    {
+        var redactor = new SecretRedactor();
+        using var terminal = new InteractiveTerminalService(redactor);
+        var childPidTcs = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var childPid = 0;
+
+        // Simulasikan pola server bertingkat (npm start -> node.exe) menggunakan child PowerShell tidur 30 detik
+        const string nestedCommand =
+            "$child = Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoLogo','-NoProfile','-Command','Start-Sleep -Seconds 30' -NoNewWindow -PassThru; " +
+            "Write-Output \"CHILD_PID=$($child.Id)\"; " +
+            "Wait-Process -Id $child.Id";
+
+        try
+        {
+            var runTask = terminal.RunCommandAsync(
+                nestedCommand,
+                _tempDir,
+                (line, _) =>
+                {
+                    if (line.StartsWith("CHILD_PID=", StringComparison.Ordinal) &&
+                        int.TryParse(line["CHILD_PID=".Length..].Trim(), out var parsed))
+                    {
+                        childPidTcs.TrySetResult(parsed);
+                    }
+                });
+
+            childPid = await childPidTcs.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.True(IsProcessAlive(childPid), $"Expected nested child PID {childPid} to be running before Stop.");
+
+            terminal.CancelRunning();
+
+            var result = await runTask.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.True(result.WasCancelled);
+            Assert.False(terminal.IsRunning);
+
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < deadline && IsProcessAlive(childPid))
+            {
+                await Task.Delay(100);
+            }
+
+            Assert.False(IsProcessAlive(childPid), $"Expected nested child PID {childPid} to be terminated after Stop.");
+        }
+        finally
+        {
+            if (childPid > 0 && IsProcessAlive(childPid))
+            {
+                try
+                {
+                    using var leftover = System.Diagnostics.Process.GetProcessById(childPid);
+                    leftover.Kill(entireProcessTree: true);
+                }
+                catch { }
+            }
+        }
+    }
+
+    private static bool IsProcessAlive(int pid)
+    {
+        try
+        {
+            using var p = System.Diagnostics.Process.GetProcessById(pid);
+            return !p.HasExited;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
 }

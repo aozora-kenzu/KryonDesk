@@ -183,7 +183,7 @@ public sealed partial class MainWindowViewModel
         DispatcherTimer? liveTimer = null;
         DispatcherTimer? streamPacerTimer = null;
 
-        var workspaceRoot = targetConversation.WorktreePath ?? SelectedProject?.LocalPath ?? string.Empty;
+        var workspaceRoot = ResolveActiveConversationWorkspaceRoot() ?? string.Empty;
         var deltaBuffer = new StreamingDeltaBuffer();
 
         void ApplyChunksOnUi(IReadOnlyList<(bool IsReasoning, string Delta)> chunks)
@@ -799,12 +799,39 @@ public sealed partial class MainWindowViewModel
     private async Task RevertSelectedDiffAsync()
     {
         if (SelectedDiffFile is null) return;
-        if (SelectedProject is null && string.IsNullOrWhiteSpace(_activeConversation.WorktreePath)) return;
-        var workspaceDir = ResolveActiveWorkspaceDir();
+        var workspaceDir = ResolveActiveConversationWorkspaceRoot();
+        if (string.IsNullOrWhiteSpace(workspaceDir))
+        {
+            ShowToast("Workspace folder is unavailable for reverting this file.", "warn");
+            return;
+        }
+
         try
         {
-            var (ok, msg) = await _git.RevertFileAsync(workspaceDir, SelectedDiffFile.RelativePath);
-            ShowToast(msg, ok ? "success" : "error");
+            var res = ConversationRewindHelper.RevertSingleDiff(SelectedDiffFile, workspaceDir);
+            if (res.SkippedBinary && GitService.IsGitRepository(workspaceDir))
+            {
+                var (ok, msg) = await _git.RevertFileAsync(workspaceDir, SelectedDiffFile.RelativePath);
+                if (ok)
+                {
+                    var full = Path.GetFullPath(Path.Combine(workspaceDir, SelectedDiffFile.RelativePath.Replace('/', Path.DirectorySeparatorChar)));
+                    SyncWorkspaceViewsAfterFileRollback([full], []);
+                }
+                ShowToast(msg, ok ? "success" : "error");
+                return;
+            }
+
+            if (res.Success)
+            {
+                SyncWorkspaceViewsAfterFileRollback(
+                    res.RestoredFile ? [res.ResolvedFullPath] : [],
+                    res.DeletedFile ? [res.ResolvedFullPath] : []);
+                ShowToast(res.Message, "success");
+            }
+            else
+            {
+                ShowToast($"Revert failed: {res.Message}", "error");
+            }
         }
         catch (Exception ex)
         {

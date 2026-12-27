@@ -202,7 +202,9 @@ public sealed class AgentOrchestrator
             catch { }
         }
 
-        for (var step = 0; step < maxSteps; step++)
+        try
+        {
+            for (var step = 0; step < maxSteps; step++)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -519,33 +521,37 @@ public sealed class AgentOrchestrator
             }
         }
 
-        if (hitMaxSteps)
+            if (hitMaxSteps)
+            {
+                var limitNote = $"\n\n> **Step Limit Reached:** Stopped after executing {maxSteps} agent step(s). Send a follow-up message to continue.";
+                contentBuilder.Append(limitNote);
+                ctx.OnTextDelta?.Invoke(limitNote);
+            }
+        }
+        finally
         {
-            var limitNote = $"\n\n> **Step Limit Reached:** Stopped after executing {maxSteps} agent step(s). Send a follow-up message to continue.";
-            contentBuilder.Append(limitNote);
-            ctx.OnTextDelta?.Invoke(limitNote);
+            if (diffSnapshot is not null)
+            {
+                try
+                {
+                    var detected = await WorkspaceDiffTracker.ComputeDiffsAsync(diffSnapshot, CancellationToken.None);
+                    foreach (var diff in detected)
+                    {
+                        // Tetap jalankan UpsertDiff agar perubahan lanjutan oleh run_command tidak meninggalkan diff lama
+                        var existing = assistantMsg.FileDiffs.FirstOrDefault(d => d.RelativePath.Equals(diff.RelativePath, StringComparison.OrdinalIgnoreCase));
+                        var previousUnified = existing?.UnifiedDiff;
+                        var merged = WorkspaceDiffTracker.UpsertDiff(assistantMsg.FileDiffs, diff);
+                        if (existing is null || !string.Equals(previousUnified, merged.UnifiedDiff, StringComparison.Ordinal))
+                        {
+                            ctx.OnDiffRecorded?.Invoke(merged);
+                        }
+                    }
+                }
+                catch { }
+            }
         }
 
         sw.Stop();
-        if (diffSnapshot is not null)
-        {
-            try
-            {
-                var detected = await WorkspaceDiffTracker.ComputeDiffsAsync(diffSnapshot, CancellationToken.None);
-                foreach (var diff in detected)
-                {
-                    // Tetap jalankan UpsertDiff agar perubahan lanjutan oleh run_command tidak meninggalkan diff lama
-                    var existing = assistantMsg.FileDiffs.FirstOrDefault(d => d.RelativePath.Equals(diff.RelativePath, StringComparison.OrdinalIgnoreCase));
-                    var previousUnified = existing?.UnifiedDiff;
-                    var merged = WorkspaceDiffTracker.UpsertDiff(assistantMsg.FileDiffs, diff);
-                    if (existing is null || !string.Equals(previousUnified, merged.UnifiedDiff, StringComparison.Ordinal))
-                    {
-                        ctx.OnDiffRecorded?.Invoke(merged);
-                    }
-                }
-            }
-            catch { }
-        }
         assistantMsg.Content = contentBuilder.ToString().Trim();
         assistantMsg.ReasoningContent = reasoningBuilder.ToString().Trim();
         assistantMsg.DurationSeconds = Math.Round(sw.Elapsed.TotalSeconds, 1);

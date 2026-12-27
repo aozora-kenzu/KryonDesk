@@ -25,9 +25,15 @@ public sealed partial class MainWindowViewModel
 
     private string _fileBrowserRootPath = string.Empty;
     private CancellationTokenSource? _fileBrowserCts;
+    private string _previousViewBeforeEditor = "Chat";
+    private bool _rightPanelWasVisibleBeforeEditor;
 
     public bool IsFilesTab => RightPanelTab == "Files";
     public bool HasOpenedFiles => OpenedFileTabs.Count > 0;
+    public int OpenedFilesCount => OpenedFileTabs.Count;
+    public bool HasDirtyOpenedFiles => OpenedFileTabs.Any(t => t.IsDirty);
+    public bool ShowSidePanelFileEditor => !IsEditorView && SelectedOpenedFile is { IsBinary: false };
+    public bool ShowFullEditorControl => IsEditorView && SelectedOpenedFile is { IsBinary: false };
     public bool ShowFileBrowserPane => IsFileBrowserOpen || !HasOpenedFiles;
     public bool HasFileBrowserStatus => !string.IsNullOrWhiteSpace(FileBrowserStatusText);
     public IBrush FilesTabForeground => IsFilesTab ? SolidColorBrush.Parse("#f3f4f6") : SolidColorBrush.Parse("#9a9aa6");
@@ -39,7 +45,16 @@ public sealed partial class MainWindowViewModel
         {
             tab.IsActive = ReferenceEquals(tab, value);
         }
+        NotifyOpenedFileState();
+    }
+
+    private void NotifyOpenedFileState()
+    {
         OnPropertyChanged(nameof(HasOpenedFiles));
+        OnPropertyChanged(nameof(OpenedFilesCount));
+        OnPropertyChanged(nameof(HasDirtyOpenedFiles));
+        OnPropertyChanged(nameof(ShowSidePanelFileEditor));
+        OnPropertyChanged(nameof(ShowFullEditorControl));
         OnPropertyChanged(nameof(ShowFileBrowserPane));
     }
 
@@ -425,7 +440,7 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
-        if (!LocalFilePreviewHelper.TryReadTextPreview(fullPath, out var content, out var statusNote, out var isBinary))
+        if (!LocalFilePreviewHelper.TryReadTextPreview(fullPath, out var content, out var statusNote, out var isBinary, out var isTruncated))
         {
             ShowToast(statusNote, "warn");
             return;
@@ -441,9 +456,16 @@ public sealed partial class MainWindowViewModel
 
         if (existing is not null)
         {
-            existing.Content = content;
-            existing.StatusNote = statusNote;
-            existing.IsBinary = isBinary;
+            // Pertahankan perubahan belum tersimpan bila user mengklik ulang file yang sedang diedit
+            if (!existing.IsDirty)
+            {
+                existing.SavedContent = content;
+                existing.Content = content;
+                existing.StatusNote = statusNote;
+                existing.IsBinary = isBinary;
+                existing.IsTruncated = isTruncated;
+                existing.IsDirty = false;
+            }
             existing.HighlightStartLine = safeStart;
             existing.HighlightEndLine = safeEnd;
             existing.ScrollTriggerVersion++;
@@ -457,9 +479,12 @@ public sealed partial class MainWindowViewModel
 
             var tab = new OpenedFileTabViewModel(fullPath, breadcrumb, badge.Glyph, badge.ColorHex)
             {
+                SavedContent = content,
                 Content = content,
                 StatusNote = statusNote,
                 IsBinary = isBinary,
+                IsTruncated = isTruncated,
+                IsDirty = false,
                 HighlightStartLine = safeStart,
                 HighlightEndLine = safeEnd,
                 ScrollTriggerVersion = 1
@@ -468,8 +493,16 @@ public sealed partial class MainWindowViewModel
             SelectedOpenedFile = tab;
         }
 
-        OnPropertyChanged(nameof(HasOpenedFiles));
-        OnPropertyChanged(nameof(ShowFileBrowserPane));
+        NotifyOpenedFileState();
+
+        if (IsEditorView)
+        {
+            if (SelectedOpenedFile is { CanEdit: true } opened)
+            {
+                opened.IsEditMode = true;
+            }
+            return;
+        }
 
         RightPanelTab = "Files";
         IsRightPanelVisible = true;
@@ -493,6 +526,20 @@ public sealed partial class MainWindowViewModel
     private void CloseOpenedFileTab(OpenedFileTabViewModel? tab)
     {
         if (tab is null) return;
+        if (tab.IsDirty)
+        {
+            AskConfirm(
+                "Unsaved Changes",
+                $"'{tab.FileName}' has unsaved changes. Discard changes and close this tab?",
+                () => ForceCloseOpenedFileTab(tab));
+            return;
+        }
+
+        ForceCloseOpenedFileTab(tab);
+    }
+
+    private void ForceCloseOpenedFileTab(OpenedFileTabViewModel tab)
+    {
         var idx = OpenedFileTabs.IndexOf(tab);
         if (idx < 0) return;
 
@@ -512,8 +559,120 @@ public sealed partial class MainWindowViewModel
             }
         }
 
-        OnPropertyChanged(nameof(HasOpenedFiles));
-        OnPropertyChanged(nameof(ShowFileBrowserPane));
+        NotifyOpenedFileState();
+        if (OpenedFileTabs.Count == 0 && IsEditorView)
+        {
+            ActiveView = "Chat";
+        }
+    }
+
+    [RelayCommand]
+    private void ToggleSelectedFileEditMode()
+    {
+        var tab = SelectedOpenedFile;
+        if (tab is null) return;
+
+        if (!tab.CanEdit)
+        {
+            ShowToast(tab.EditDisabledReason, "warn");
+            return;
+        }
+
+        if (tab.IsEditMode && tab.IsDirty)
+        {
+            ShowToast("Save (Ctrl+S) or Revert changes before exiting Edit mode.", "warn");
+            return;
+        }
+
+        tab.IsEditMode = !tab.IsEditMode;
+    }
+
+    [RelayCommand]
+    private void SaveSelectedOpenedFile()
+    {
+        var tab = SelectedOpenedFile;
+        if (tab is null || !tab.CanEdit)
+        {
+            return;
+        }
+
+        if (!IsPathInsideAnyTrustedRoot(tab.FullPath))
+        {
+            _log.Warn("Security", $"Blocked saving file outside workspace folders: {tab.FullPath}");
+            ShowToast("Blocked saving file outside workspace folders.", "warn");
+            return;
+        }
+
+        if (!LocalFilePreviewHelper.TrySaveTextFile(tab.FullPath, tab.Content, out var statusNote))
+        {
+            ShowToast(statusNote, "error");
+            return;
+        }
+
+        tab.MarkSaved(tab.Content, statusNote);
+        OnPropertyChanged(nameof(HasDirtyOpenedFiles));
+        ShowToast($"Saved '{tab.FileName}'.", "success");
+        FireAndForget(RefreshGitWorkbenchAsync(), nameof(RefreshGitWorkbenchAsync));
+    }
+
+    [RelayCommand]
+    private void RevertSelectedOpenedFile()
+    {
+        var tab = SelectedOpenedFile;
+        if (tab is null || !tab.IsDirty)
+        {
+            return;
+        }
+
+        tab.Content = tab.SavedContent;
+        tab.IsDirty = false;
+        tab.ScrollTriggerVersion++;
+        OnPropertyChanged(nameof(HasDirtyOpenedFiles));
+        ShowToast($"Reverted changes in '{tab.FileName}'.", "info");
+    }
+
+    [RelayCommand]
+    private void OpenFullEditorView()
+    {
+        if (SelectedOpenedFile is null && OpenedFileTabs.Count > 0)
+        {
+            SelectedOpenedFile = OpenedFileTabs[0];
+        }
+
+        if (SelectedOpenedFile is { CanEdit: true } tab)
+        {
+            tab.IsEditMode = true;
+        }
+
+        if (!IsEditorView)
+        {
+            _previousViewBeforeEditor = ActiveView;
+            _rightPanelWasVisibleBeforeEditor = IsRightPanelVisible;
+        }
+
+        ActiveView = "Editor";
+        if (RightPanelTab == "Files")
+        {
+            IsRightPanelVisible = false;
+        }
+    }
+
+    [RelayCommand]
+    private void CloseFullEditorView()
+    {
+        ActiveView = string.IsNullOrWhiteSpace(_previousViewBeforeEditor) || _previousViewBeforeEditor == "Editor"
+            ? "Chat"
+            : _previousViewBeforeEditor;
+
+        if (HasOpenedFiles)
+        {
+            RightPanelTab = "Files";
+            IsRightPanelVisible = true;
+        }
+        else if (_rightPanelWasVisibleBeforeEditor)
+        {
+            IsRightPanelVisible = true;
+        }
     }
 
     [RelayCommand]
@@ -545,17 +704,18 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
-        if (!LocalFilePreviewHelper.TryReadTextPreview(tab.FullPath, out var localContent, out var localStatus, out var localBinary))
+        if (!LocalFilePreviewHelper.TryReadTextPreview(tab.FullPath, out var localContent, out var localStatus, out var localBinary, out var localTruncated))
         {
             tab.StatusNote = localStatus;
             ShowToast(localStatus, "warn");
             return;
         }
 
-        tab.Content = localContent;
-        tab.StatusNote = localStatus;
         tab.IsBinary = localBinary;
+        tab.IsTruncated = localTruncated;
+        tab.MarkSaved(localContent, localStatus);
         tab.ScrollTriggerVersion++;
+        OnPropertyChanged(nameof(HasDirtyOpenedFiles));
         ShowToast($"Refreshed '{tab.FileName}'.", "info");
     }
 
@@ -649,5 +809,58 @@ public sealed partial class MainWindowViewModel
 
         ActiveView = "Chat";
         ShowToast($"Quoted {lineBadge} to chat.", "info");
+    }
+
+    // Sinkronkan tab editor/file terbuka, Git Workbench, dan File Browser setelah /rewind atau revert file tunggal
+    private void SyncWorkspaceViewsAfterFileRollback(IReadOnlyList<string> restoredPaths, IReadOnlyList<string> deletedPaths)
+    {
+        var restoredSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var p in restoredPaths)
+        {
+            if (string.IsNullOrWhiteSpace(p)) continue;
+            try { restoredSet.Add(Path.GetFullPath(p)); } catch { }
+        }
+
+        var deletedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var p in deletedPaths)
+        {
+            if (string.IsNullOrWhiteSpace(p)) continue;
+            try { deletedSet.Add(Path.GetFullPath(p)); } catch { }
+        }
+
+        foreach (var tab in OpenedFileTabs.ToList())
+        {
+            if (tab.IsRemote || string.IsNullOrWhiteSpace(tab.FullPath))
+            {
+                continue;
+            }
+
+            string tabFull;
+            try { tabFull = Path.GetFullPath(tab.FullPath); }
+            catch { continue; }
+
+            if (deletedSet.Contains(tabFull) || !File.Exists(tabFull))
+            {
+                ForceCloseOpenedFileTab(tab);
+                continue;
+            }
+
+            if (restoredSet.Contains(tabFull) &&
+                LocalFilePreviewHelper.TryReadTextPreview(tabFull, out var content, out var statusNote, out var isBinary, out var isTruncated))
+            {
+                tab.IsBinary = isBinary;
+                tab.IsTruncated = isTruncated;
+                tab.MarkSaved(content, statusNote);
+                tab.ScrollTriggerVersion++;
+            }
+        }
+
+        OnPropertyChanged(nameof(HasDirtyOpenedFiles));
+        NotifyOpenedFileState();
+        FireAndForget(RefreshGitWorkbenchAsync(), nameof(RefreshGitWorkbenchAsync));
+        if (FileBrowserEntries.Count > 0 || (IsRightPanelVisible && RightPanelTab == "Files"))
+        {
+            FireAndForget(RefreshFileBrowserAsync(), nameof(RefreshFileBrowserAsync));
+        }
     }
 }

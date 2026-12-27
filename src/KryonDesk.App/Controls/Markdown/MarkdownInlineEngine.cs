@@ -8,6 +8,7 @@ using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
 using Avalonia.Threading;
+using KryonDesk.App.Services;
 using KryonDesk.App.ViewModels;
 using KryonDesk.Core.Markdown;
 
@@ -36,6 +37,7 @@ internal static class MarkdownInlineEngine
 
         public List<(int Start, int Length)> CodePillRanges { get; } = [];
         public (int Start, int Length)? HoveredLinkRange { get; set; }
+        public (int Start, int Length)? HoveredExternalLinkRange { get; set; }
         public Control? Backdrop { get; set; }
 
         public void InvalidateBackdrop() => Backdrop?.InvalidateVisual();
@@ -50,21 +52,20 @@ internal static class MarkdownInlineEngine
 
     private sealed class InlinePillBackdrop(MarkdownTextBlock target) : Control
     {
-        private static readonly IBrush CodePillBgBrush = new ImmutableSolidColorBrush(Color.Parse("#181820"));
-        private static readonly IPen CodePillBorderPen = new ImmutablePen(new ImmutableSolidColorBrush(Color.Parse("#2a2a36")), 1);
-        private static readonly IBrush HoverLinkBgBrush = new ImmutableSolidColorBrush(Color.Parse("#182032"));
-
         public override void Render(DrawingContext context)
         {
             base.Render(context);
             var layout = target.TextLayout;
-            if (layout is null || (target.CodePillRanges.Count == 0 && !target.HoveredLinkRange.HasValue))
+            if (layout is null ||
+                (target.CodePillRanges.Count == 0 && !target.HoveredLinkRange.HasValue && !target.HoveredExternalLinkRange.HasValue))
             {
                 return;
             }
 
             var padX = target.Padding.Left;
             var padY = target.Padding.Top;
+            var codePillBg = AppChatAppearanceManager.InlineCodeBgBrush;
+            var codePillBorder = AppChatAppearanceManager.InlineCodeBorderPen;
 
             for (var i = 0; i < target.CodePillRanges.Count; i++)
             {
@@ -81,7 +82,7 @@ internal static class MarkdownInlineEngine
                             r.Y + padY + 1.0,
                             r.Width + 7.0,
                             Math.Max(4.0, r.Height - 2.0));
-                        context.DrawRectangle(CodePillBgBrush, CodePillBorderPen, pillRect, 4.5, 4.5);
+                        context.DrawRectangle(codePillBg, codePillBorder, pillRect, 4.5, 4.5);
                     }
                 }
                 catch
@@ -92,6 +93,7 @@ internal static class MarkdownInlineEngine
 
             if (target.HoveredLinkRange is var (hStart, hLen) && hLen > 0)
             {
+                var hoverBg = AppChatAppearanceManager.HoverLinkBgBrush;
                 try
                 {
                     foreach (var r in layout.HitTestTextRange(hStart, hLen))
@@ -102,7 +104,25 @@ internal static class MarkdownInlineEngine
                             r.Y + padY + 1.0,
                             r.Width + 4.0,
                             Math.Max(4.0, r.Height - 2.0));
-                        context.DrawRectangle(HoverLinkBgBrush, null, hoverRect, 4.0, 4.0);
+                        context.DrawRectangle(hoverBg, null, hoverRect, 4.0, 4.0);
+                    }
+                }
+                catch
+                {
+                    // Abaikan range sementara yang belum sinkron saat streaming
+                }
+            }
+
+            if (target.HoveredExternalLinkRange is var (uStart, uLen) && uLen > 0)
+            {
+                var underlinePen = AppChatAppearanceManager.HoverLinkUnderlinePen;
+                try
+                {
+                    foreach (var r in layout.HitTestTextRange(uStart, uLen))
+                    {
+                        if (r.Width <= 0 || r.Height <= 0) continue;
+                        var y = r.Bottom + padY - 1.5;
+                        context.DrawLine(underlinePen, new Point(r.X + padX, y), new Point(r.Right + padX, y));
                     }
                 }
                 catch
@@ -115,6 +135,7 @@ internal static class MarkdownInlineEngine
 
     private static readonly ConditionalWeakTable<SelectableTextBlock, InlineLinkState> InlineLinkStates = new();
     private static readonly Cursor LinkHandCursor = new(StandardCursorType.Hand);
+    private static WeakReference<SelectableTextBlock>? _activeHoveredBlock;
     private static int _lineBreakTextLength;
 
     public static IBrush BrushHex(string hex) => CodeSyntaxHighlighter.GetCachedBrush(hex, Brushes.LightGray);
@@ -325,11 +346,12 @@ internal static class MarkdownInlineEngine
             }
         }
 
-        var boldColor = BrushHex("#f3f4f6");
-        var codeFg = BrushHex("#93c5fd");
-        var fileLocalFg = BrushHex("#60a5fa");
+        var boldColor = AppChatAppearanceManager.BoldTextBrush;
+        var boldWeight = AppChatAppearanceManager.CurrentBoldFontWeight;
+        var codeFg = AppChatAppearanceManager.InlineCodeTextBrush;
+        var fileLocalFg = AppChatAppearanceManager.AccentBrush;
         var fileFg = BrushHex("#7dd3fc");
-        var linkFg = BrushHex("#60a5fa");
+        var linkFg = AppChatAppearanceManager.AccentBrush;
 
         for (var i = commonPrefix; i < nextParts.Count; i++)
         {
@@ -349,14 +371,14 @@ internal static class MarkdownInlineEngine
                 {
                     FontFamily = mono,
                     FontSize = Math.Max(10.5, fontSize - 1.0),
-                    FontWeight = FontWeight.Bold,
+                    FontWeight = boldWeight,
                     Foreground = BrushHex(badge.ColorHex)
                 };
 
                 var nameRun = new Run(part.Text)
                 {
                     FontFamily = mono,
-                    FontWeight = part.IsBold ? FontWeight.Bold : FontWeight.Medium,
+                    FontWeight = part.IsBold ? boldWeight : FontWeight.Medium,
                     FontStyle = part.IsItalic ? FontStyle.Italic : FontStyle.Normal,
                     Foreground = hasLocalTarget ? fileLocalFg : fileFg
                 };
@@ -377,7 +399,7 @@ internal static class MarkdownInlineEngine
                 {
                     FontFamily = mono,
                     FontSize = Math.Max(11.0, fontSize - 0.5),
-                    FontWeight = part.IsBold ? FontWeight.Bold : baseWeight,
+                    FontWeight = part.IsBold ? boldWeight : baseWeight,
                     FontStyle = part.IsItalic ? FontStyle.Italic : FontStyle.Normal,
                     Foreground = codeFg
                 };
@@ -390,7 +412,7 @@ internal static class MarkdownInlineEngine
             var run = new Run(FormatInlineText(part))
             {
                 FontFamily = mono,
-                FontWeight = part.IsBold ? FontWeight.Bold : baseWeight,
+                FontWeight = part.IsBold ? boldWeight : baseWeight,
                 FontStyle = part.IsItalic ? FontStyle.Italic : FontStyle.Normal,
                 Foreground = part.IsLink ? linkFg
                     : part.IsBold ? boldColor
@@ -404,19 +426,76 @@ internal static class MarkdownInlineEngine
         SyncInlineLinkTargets(tb, nextParts);
     }
 
+    public static void ApplyAppearance(
+        SelectableTextBlock tb,
+        IReadOnlyList<MdInline>? parts,
+        FontWeight baseWeight,
+        string baseColorHex)
+    {
+        var baseColor = BrushHex(baseColorHex);
+        var boldColor = AppChatAppearanceManager.BoldTextBrush;
+        var boldWeight = AppChatAppearanceManager.CurrentBoldFontWeight;
+        var codeFg = AppChatAppearanceManager.InlineCodeTextBrush;
+        var fileLocalFg = AppChatAppearanceManager.AccentBrush;
+        var fileFg = BrushHex("#7dd3fc");
+        var linkFg = AppChatAppearanceManager.AccentBrush;
+
+        tb.Foreground = baseColor;
+        tb.FontWeight = baseWeight;
+
+        if (tb.Inlines is not null && parts is not null)
+        {
+            var inlineIdx = 0;
+            foreach (var part in parts)
+            {
+                if (inlineIdx >= tb.Inlines.Count) break;
+                if (part.Kind == MdInlineKind.LineBreak)
+                {
+                    inlineIdx++;
+                    continue;
+                }
+
+                if (part.IsFileRef)
+                {
+                    var hasLocalTarget = MarkdownParser.TryParseLocalFileLink(part.Target, out _);
+                    if (tb.Inlines[inlineIdx] is Run glyphRun)
+                    {
+                        glyphRun.FontWeight = boldWeight;
+                    }
+                    if (inlineIdx + 1 < tb.Inlines.Count && tb.Inlines[inlineIdx + 1] is Run nameRun)
+                    {
+                        nameRun.FontWeight = part.IsBold ? boldWeight : FontWeight.Medium;
+                        nameRun.Foreground = hasLocalTarget ? fileLocalFg : fileFg;
+                    }
+                    inlineIdx += 2;
+                    continue;
+                }
+
+                if (tb.Inlines[inlineIdx] is Run run)
+                {
+                    run.FontWeight = part.IsBold ? boldWeight : baseWeight;
+                    run.Foreground = part.IsCode ? codeFg
+                        : part.IsLink ? linkFg
+                        : part.IsBold ? boldColor
+                        : baseColor;
+                }
+                inlineIdx++;
+            }
+        }
+
+        if (tb is MarkdownTextBlock mdTb)
+        {
+            mdTb.InvalidateBackdrop();
+            Dispatcher.UIThread.Post(mdTb.InvalidateBackdrop, DispatcherPriority.Render);
+        }
+    }
+
     private static void ApplyTextDecorations(Run run, MdInline part)
     {
-        if (part.IsStrikethrough && part.IsLink)
-        {
-            run.TextDecorations = [.. TextDecorations.Strikethrough, .. TextDecorations.Underline];
-        }
-        else if (part.IsStrikethrough)
+        // URL/link tidak lagi bergaris bawah permanen; garis bawah digambar di backdrop hanya saat di-hover
+        if (part.IsStrikethrough)
         {
             run.TextDecorations = TextDecorations.Strikethrough;
-        }
-        else if (part.IsLink)
-        {
-            run.TextDecorations = TextDecorations.Underline;
         }
     }
 
@@ -528,9 +607,10 @@ internal static class MarkdownInlineEngine
                     existing.HoverLink = null;
                     tb.ClearValue(InputElement.CursorProperty);
                     ToolTip.SetTip(tb, null);
-                    if (mdTb is not null && mdTb.HoveredLinkRange.HasValue)
+                    if (mdTb is not null && (mdTb.HoveredLinkRange.HasValue || mdTb.HoveredExternalLinkRange.HasValue))
                     {
                         mdTb.HoveredLinkRange = null;
+                        mdTb.HoveredExternalLinkRange = null;
                         mdTb.InvalidateBackdrop();
                     }
                 }
@@ -546,7 +626,9 @@ internal static class MarkdownInlineEngine
         {
             state.HandlersAttached = true;
             tb.AddHandler(InputElement.PointerMovedEvent, (_, e) => OnInlinePointerMoved(tb, state, e), RoutingStrategies.Tunnel | RoutingStrategies.Bubble, handledEventsToo: true);
-            tb.AddHandler(InputElement.PointerExitedEvent, (_, _) => OnInlinePointerExited(tb, state), RoutingStrategies.Bubble, handledEventsToo: true);
+            // PointerExited adalah Direct event di Avalonia (tidak pernah terpicu bila memakai RoutingStrategies.Bubble)
+            tb.PointerExited += (_, _) => OnInlinePointerExited(tb, state);
+            tb.DetachedFromVisualTree += (_, _) => OnInlinePointerExited(tb, state);
             tb.AddHandler(InputElement.PointerPressedEvent, (_, e) => OnInlinePointerPressed(tb, state, e), RoutingStrategies.Tunnel, handledEventsToo: true);
             tb.AddHandler(InputElement.PointerReleasedEvent, (_, e) => OnInlinePointerReleased(tb, state, e), RoutingStrategies.Bubble, handledEventsToo: true);
         }
@@ -585,6 +667,14 @@ internal static class MarkdownInlineEngine
         var mdTb = tb as MarkdownTextBlock;
         if (TryGetLinkAtPoint(tb, state, e.GetPosition(tb), out var link))
         {
+            // Pastikan hanya satu blok link file yang aktif ter-hover pada satu waktu
+            if (_activeHoveredBlock is not null &&
+                _activeHoveredBlock.TryGetTarget(out var prevTb) &&
+                !ReferenceEquals(prevTb, tb))
+            {
+                ClearHoverState(prevTb);
+            }
+
             if (!state.HoverLink.HasValue || state.HoverLink.Value != link)
             {
                 state.HoverLink = link;
@@ -592,36 +682,57 @@ internal static class MarkdownInlineEngine
                 ToolTip.SetTip(tb, link.Tooltip);
                 if (mdTb is not null)
                 {
-                    mdTb.HoveredLinkRange = link.LocalFile.HasValue ? (link.Start, link.End - link.Start) : null;
+                    if (link.LocalFile.HasValue)
+                    {
+                        mdTb.HoveredLinkRange = (link.Start, link.End - link.Start);
+                        mdTb.HoveredExternalLinkRange = null;
+                    }
+                    else
+                    {
+                        mdTb.HoveredLinkRange = null;
+                        mdTb.HoveredExternalLinkRange = (link.Start, link.End - link.Start);
+                    }
                     mdTb.InvalidateBackdrop();
                 }
             }
+            _activeHoveredBlock = new WeakReference<SelectableTextBlock>(tb);
         }
         else if (state.HoverLink.HasValue)
         {
-            state.HoverLink = null;
-            tb.ClearValue(InputElement.CursorProperty);
-            ToolTip.SetTip(tb, null);
-            if (mdTb is not null && mdTb.HoveredLinkRange.HasValue)
-            {
-                mdTb.HoveredLinkRange = null;
-                mdTb.InvalidateBackdrop();
-            }
+            ClearHoverState(tb, state);
         }
     }
 
     private static void OnInlinePointerExited(SelectableTextBlock tb, InlineLinkState state)
+        => ClearHoverState(tb, state);
+
+    private static void ClearHoverState(SelectableTextBlock tb, InlineLinkState? knownState = null)
     {
+        var state = knownState;
+        if (state is null && !InlineLinkStates.TryGetValue(tb, out state))
+        {
+            return;
+        }
+
         if (state.HoverLink.HasValue)
         {
             state.HoverLink = null;
             tb.ClearValue(InputElement.CursorProperty);
             ToolTip.SetTip(tb, null);
-            if (tb is MarkdownTextBlock mdTb && mdTb.HoveredLinkRange.HasValue)
-            {
-                mdTb.HoveredLinkRange = null;
-                mdTb.InvalidateBackdrop();
-            }
+        }
+
+        if (tb is MarkdownTextBlock mdTb && (mdTb.HoveredLinkRange.HasValue || mdTb.HoveredExternalLinkRange.HasValue))
+        {
+            mdTb.HoveredLinkRange = null;
+            mdTb.HoveredExternalLinkRange = null;
+            mdTb.InvalidateBackdrop();
+        }
+
+        if (_activeHoveredBlock is not null &&
+            _activeHoveredBlock.TryGetTarget(out var activeTb) &&
+            ReferenceEquals(activeTb, tb))
+        {
+            _activeHoveredBlock = null;
         }
     }
 

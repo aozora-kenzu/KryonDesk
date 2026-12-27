@@ -87,10 +87,25 @@ public sealed partial class IconColorModeTests
     [InlineData("shield")]
     [InlineData("clock")]
     [InlineData("settings")]
+    [InlineData("chart-column")]
+    [InlineData("undo")]
+    [InlineData("text-wrap")]
+    [InlineData("save")]
+    [InlineData("full-screen")]
+    [InlineData("notification")]
+    [InlineData("upload")]
+    [InlineData("paint-board")]
     public void TryGetSemanticColorHex_ReturnsValidHexForCoreIcons(string iconName)
     {
         Assert.True(IconColorModeCatalog.TryGetSemanticColorHex(iconName, out var hex));
         Assert.Matches(HexColorRegex(), hex);
+    }
+
+    [Fact]
+    public void StopIcon_HasRedSemanticColorHex()
+    {
+        Assert.True(IconColorModeCatalog.TryGetSemanticColorHex("stop", out var hex));
+        Assert.Equal("#f87171", hex, ignoreCase: true);
     }
 
     [Fact]

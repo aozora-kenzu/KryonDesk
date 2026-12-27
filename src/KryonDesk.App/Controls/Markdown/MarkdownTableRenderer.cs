@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Media;
+using KryonDesk.App.Services;
 using KryonDesk.Core.Markdown;
 
 namespace KryonDesk.App.Controls.Markdown;
@@ -147,7 +148,7 @@ internal static class MarkdownTableRenderer
                     mono,
                     cellSize,
                     isHeader ? FontWeight.SemiBold : FontWeight.Normal,
-                    isHeader ? "#f3f4f6" : "#d4d4d8");
+                    isHeader ? AppChatAppearanceManager.Current.BoldTextColor : AppChatAppearanceManager.Current.AssistantTextColor);
                 rowBlocks.Add(tb);
                 rowInlines.Add([.. cellInlines]);
 
@@ -206,7 +207,7 @@ internal static class MarkdownTableRenderer
                     mono,
                     cellSize,
                     isHeader ? FontWeight.SemiBold : FontWeight.Normal,
-                    isHeader ? "#f3f4f6" : "#d4d4d8");
+                    isHeader ? AppChatAppearanceManager.Current.BoldTextColor : AppChatAppearanceManager.Current.AssistantTextColor);
                 state.CellInlines[r][c] = [.. nextInlines];
             }
         }

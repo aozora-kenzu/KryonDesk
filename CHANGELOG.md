@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.9] - 2026-12-27
+Hybrid file editor, live Appearance themes, rewind fixes & icon polish.
+
+### Added
+- **Hybrid File Editor (`EditorView.axaml`, `MainWindow.axaml`, `MainWindowViewModel.FileViewer`, `LocalFilePreviewHelper`, `FilePreviewEditorControl`):** Added inline editing with `Edit`, `Save` (`Ctrl+S`), and `Revert` directly inside the Side Panel **`Files`** tab alongside a dedicated full **`Editor`** view in the sidebar, complete with dirty-tab close confirmation, atomic BOM/newline-preserving writes, and automatic Git Workbench refresh on save.
+- **Settings → Appearance Tab & Live Chat View Themes (`ChatAppearanceCatalog`, `AppChatAppearanceManager`, `MainWindowViewModel.Appearance`, `MainWindow.axaml`):** Added a dedicated **`Appearance`** tab moving **Application Font**, **Chat View Font Size**, and **Icon Color Style** out of `General & Agent`, introducing 8 built-in Chat View color presets (including **Cloudflare Dark** and **Cloudflare Dark v2**), Bold text weight (`Medium`–`ExtraBold`) & color controls, 11 per-element hex/swatch pickers, named user-saved Custom Presets (create/update/delete in `data/settings.json`), and a **Live Chat View Preview** card.
+
+### Changed
+- **Compact Composer & Empty-State Context Pills (`ChatView.axaml`, `AntigravityDarkTheme.axaml`):** Compacted the floating Composer padding, margins, pill spacing, and button sizing while scoping the top context pill row (`Host` / `Project` / `Branch`) to appear only when the chat view is empty.
+- **Hugeicons Icon Audit & Refresh (`Assets/Icons/*.svg`, `IconColorModeCatalog`, `ChatView.axaml`, `MainWindow.axaml`, `EditorView.axaml`, `MainWindowViewModel.Composer`):** Added official Hugeicons SVGs for `chart-column` (Usage), `undo` (Rewind/Revert), `text-wrap` (Word Wrap), `save` (Save), `full-screen` (Full Editor), `notification` (Test Notification), `upload` (Restore Backup), and `paint-board` (Appearance) with semantic color mappings.
+- **Hover-Only External Link Underlines (`MarkdownInlineEngine`, `AppChatAppearanceManager`):** External URLs/links in Chat View now display crisp accent-tinted underlines only while hovered (`HoverLinkUnderlinePen`), matching the active theme without text reflow.
+
+### Fixed
+- **Side Panel Terminal Process-Tree Stop (`InteractiveTerminalService`, `MainWindowViewModel.Workbench`, `MainWindowViewModel`):** Fixed running server commands (such as `npm start` spawning `node.exe`) remaining alive after clicking **Stop** by terminating nested child process trees with `taskkill.exe /PID /T /F` followed by Win32 Job Object (`KILL_ON_JOB_CLOSE`) cleanup and proper disposal on app exit.
+- **Rewind, Undo & Single-File Diff Rollback (`ConversationRewindHelper`, `WorkspaceDiffTracker`, `AgentOrchestrator`, `MainWindowViewModel.Rewind`, `MainWindowViewModel.FileViewer`):** Fixed `/rewind`, `/undo`, and Diff Review file rollback so disk changes are reliably reverted/deleted—fixing `SelectRewindCheckpoint` checkbox reset, pinning pre-turn `SnapshotHeadCommit` SHA and dirty-path tracking, computing BYOK diffs in `finally`, deleting newly added binary files and pruning empty created subdirectories, clearing `ReadOnly` attributes with atomic BOM-preserving writes, and syncing open editor tabs, Git Workbench, and File Browser after rollback.
+- **Stuck File-Link Hover Backgrounds (`MarkdownInlineEngine`, `AppChatAppearanceManager`):** Fixed hover highlight pills staying stuck on previously hovered file links by switching `PointerExited` to Avalonia's Direct event, clearing on `DetachedFromVisualTree`, enforcing single-active hover tracking, and harmonizing the hover tint with the active Accent color.
+- **True Monochrome vs Colorful Icon Rendering (`SvgIcon`, `Views/*.axaml`):** Fixed `Icon Color Style` so `Default (Monochrome)` genuinely neutralizes all non-brand, non-status, and non-solid-white icons to monochrome (`#a1a1aa`) while `Colorful by Function` applies full semantic colors (including filled `currentColor` icons like `stop.svg`).
+
 ## [2.1.8] - 2026-12-26
 Responsive chat tables, code wrap/scrollbars, theme tokens & UI refactors.
 

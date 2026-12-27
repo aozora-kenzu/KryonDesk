@@ -1305,6 +1305,7 @@ public sealed partial class OpenedFileTabViewModel : ObservableObject
     private static readonly IBrush InactiveBorder = Brushes.Transparent;
     private static readonly IBrush ActiveFg = new ImmutableSolidColorBrush(Color.Parse("#f3f4f6"));
     private static readonly IBrush InactiveFg = new ImmutableSolidColorBrush(Color.Parse("#9a9aa6"));
+    private static readonly IBrush ActiveEditFg = new ImmutableSolidColorBrush(Color.Parse("#60a5fa"));
 
     public string FullPath { get; }
     public string FileName { get; }
@@ -1319,12 +1320,32 @@ public sealed partial class OpenedFileTabViewModel : ObservableObject
     public string TooltipText => IsRemote ? $"SSH ({RemoteHostLabel}): {RemotePath}" : FullPath;
 
     [ObservableProperty] private string _content = string.Empty;
+    [ObservableProperty] private string _savedContent = string.Empty;
     [ObservableProperty] private string _statusNote = string.Empty;
     [ObservableProperty] private bool _isBinary;
+    [ObservableProperty] private bool _isTruncated;
+    [ObservableProperty] private bool _isEditMode;
+    [ObservableProperty] private bool _isDirty;
     [ObservableProperty] private int? _highlightStartLine;
     [ObservableProperty] private int? _highlightEndLine;
     [ObservableProperty] private int _scrollTriggerVersion;
     [ObservableProperty] private bool _isActive;
+
+    public bool CanEdit => !IsBinary && !IsTruncated && !IsRemote;
+    public bool IsReadOnly => !IsEditMode || !CanEdit;
+    public string EditDisabledReason => IsRemote
+        ? "Remote SSH files are currently read-only."
+        : (IsBinary
+            ? "Binary files cannot be edited."
+            : (IsTruncated ? "Files larger than 1.5 MB are truncated and read-only." : string.Empty));
+    public string EditModeTooltip => IsEditMode
+        ? "Switch to Read-Only"
+        : (CanEdit ? "Edit file inline" : EditDisabledReason);
+    public string EditModeLabel => IsEditMode ? "Editing" : "Read-Only";
+    public IBrush EditToggleForeground => IsEditMode ? ActiveEditFg : InactiveFg;
+    public string EditorFooterHint => IsEditMode
+        ? "Editing · Ctrl+S save · Ctrl+L quote"
+        : (CanEdit ? "Read-Only · Click Edit to modify · Ctrl+L quote" : EditDisabledReason);
 
     public bool HasLineRangeBadge => HighlightStartLine is >= 1;
     public string LineRangeBadge => HighlightStartLine is { } start && start >= 1
@@ -1334,6 +1355,39 @@ public sealed partial class OpenedFileTabViewModel : ObservableObject
     public IBrush TabBackgroundBrush => IsActive ? ActiveBg : InactiveBg;
     public IBrush TabBorderBrush => IsActive ? ActiveBorder : InactiveBorder;
     public IBrush TabForegroundBrush => IsActive ? ActiveFg : InactiveFg;
+
+    partial void OnContentChanged(string value)
+    {
+        var dirty = CanEdit && !string.Equals(value ?? string.Empty, SavedContent ?? string.Empty, StringComparison.Ordinal);
+        if (IsDirty != dirty)
+        {
+            IsDirty = dirty;
+        }
+    }
+
+    partial void OnIsBinaryChanged(bool value) => NotifyEditStateChanged();
+    partial void OnIsTruncatedChanged(bool value) => NotifyEditStateChanged();
+    partial void OnIsEditModeChanged(bool value) => NotifyEditStateChanged();
+    partial void OnIsDirtyChanged(bool value) => NotifyEditStateChanged();
+
+    private void NotifyEditStateChanged()
+    {
+        OnPropertyChanged(nameof(CanEdit));
+        OnPropertyChanged(nameof(IsReadOnly));
+        OnPropertyChanged(nameof(EditDisabledReason));
+        OnPropertyChanged(nameof(EditModeTooltip));
+        OnPropertyChanged(nameof(EditModeLabel));
+        OnPropertyChanged(nameof(EditToggleForeground));
+        OnPropertyChanged(nameof(EditorFooterHint));
+    }
+
+    public void MarkSaved(string content, string statusNote)
+    {
+        SavedContent = content;
+        Content = content;
+        StatusNote = statusNote;
+        IsDirty = false;
+    }
 
     partial void OnHighlightStartLineChanged(int? value)
     {
@@ -1903,7 +1957,7 @@ public sealed partial class RewindCheckpointViewModel : ObservableObject
             var parts = new List<string> { $"{MessagesToRemove} {(MessagesToRemove == 1 ? "message" : "messages")}" };
             if (RevertibleFileCount > 0)
             {
-                parts.Add($"{RevertibleFileCount} {(RevertibleFileCount == 1 ? "file" : "files")} modified");
+                parts.Add($"{RevertibleFileCount} {(RevertibleFileCount == 1 ? "file" : "files")} changed");
             }
             if (BinaryFileCount > 0)
             {
@@ -1913,8 +1967,13 @@ public sealed partial class RewindCheckpointViewModel : ObservableObject
         }
     }
 
-    public IBrush RowBackground => IsSelected ? SolidColorBrush.Parse("#1d2436") : SolidColorBrush.Parse("#121217");
-    public IBrush RowBorderBrush => IsSelected ? SolidColorBrush.Parse("#3b82f6") : SolidColorBrush.Parse("#24242c");
+    private static readonly ImmutableSolidColorBrush SelectedRowBg = new(Color.Parse("#1d2436"));
+    private static readonly ImmutableSolidColorBrush UnselectedRowBg = new(Color.Parse("#121217"));
+    private static readonly ImmutableSolidColorBrush SelectedRowBorder = new(Color.Parse("#3b82f6"));
+    private static readonly ImmutableSolidColorBrush UnselectedRowBorder = new(Color.Parse("#24242c"));
+
+    public IBrush RowBackground => IsSelected ? SelectedRowBg : UnselectedRowBg;
+    public IBrush RowBorderBrush => IsSelected ? SelectedRowBorder : UnselectedRowBorder;
 
     partial void OnIsSelectedChanged(bool value)
     {

@@ -6,6 +6,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using KryonDesk.App.Services;
 using KryonDesk.Core.Markdown;
 
 namespace KryonDesk.App.Controls.Markdown;
@@ -264,7 +265,7 @@ internal static class MarkdownCodeBlockRenderer
         var border = new Border
         {
             Margin = new Thickness(0, 2, 0, 2),
-            Background = MarkdownInlineEngine.BrushHex("#0d0d10"),
+            Background = AppChatAppearanceManager.CodeBlockBgBrush,
             BorderBrush = MarkdownInlineEngine.BrushHex("#24242a"),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(10),

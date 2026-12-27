@@ -20,7 +20,10 @@ public sealed record FileQuotePayload(string FilePath, int StartLine, int EndLin
 public sealed class FilePreviewEditorControl : UserControl
 {
     public static readonly StyledProperty<string> TextProperty =
-        AvaloniaProperty.Register<FilePreviewEditorControl, string>(nameof(Text), defaultValue: string.Empty);
+        AvaloniaProperty.Register<FilePreviewEditorControl, string>(
+            nameof(Text),
+            defaultValue: string.Empty,
+            defaultBindingMode: Avalonia.Data.BindingMode.TwoWay);
 
     public static readonly StyledProperty<string> FilePathProperty =
         AvaloniaProperty.Register<FilePreviewEditorControl, string>(nameof(FilePath), defaultValue: string.Empty);
@@ -36,6 +39,12 @@ public sealed class FilePreviewEditorControl : UserControl
 
     public static readonly StyledProperty<bool> WordWrapProperty =
         AvaloniaProperty.Register<FilePreviewEditorControl, bool>(nameof(WordWrap));
+
+    public static readonly StyledProperty<bool> IsReadOnlyProperty =
+        AvaloniaProperty.Register<FilePreviewEditorControl, bool>(nameof(IsReadOnly), defaultValue: true);
+
+    public static readonly StyledProperty<ICommand?> SaveCommandProperty =
+        AvaloniaProperty.Register<FilePreviewEditorControl, ICommand?>(nameof(SaveCommand));
 
     public static readonly StyledProperty<ICommand?> QuoteSelectionCommandProperty =
         AvaloniaProperty.Register<FilePreviewEditorControl, ICommand?>(nameof(QuoteSelectionCommand));
@@ -74,6 +83,18 @@ public sealed class FilePreviewEditorControl : UserControl
     {
         get => GetValue(WordWrapProperty);
         set => SetValue(WordWrapProperty, value);
+    }
+
+    public bool IsReadOnly
+    {
+        get => GetValue(IsReadOnlyProperty);
+        set => SetValue(IsReadOnlyProperty, value);
+    }
+
+    public ICommand? SaveCommand
+    {
+        get => GetValue(SaveCommandProperty);
+        set => SetValue(SaveCommandProperty, value);
     }
 
     public ICommand? QuoteSelectionCommand
@@ -185,6 +206,9 @@ public sealed class FilePreviewEditorControl : UserControl
     private string _appliedText = string.Empty;
     private string _appliedFilePath = string.Empty;
     private bool _fontSubscribed;
+    private bool _isApplyingFromProperty;
+    private bool _isSyncingFromEditor;
+    private DispatcherTimer? _editHighlightDebounce;
 
     static FilePreviewEditorControl()
     {
@@ -198,6 +222,14 @@ public sealed class FilePreviewEditorControl : UserControl
             if (e.NewValue is bool wrap)
             {
                 ctrl._editor.WordWrap = wrap;
+            }
+        });
+        IsReadOnlyProperty.Changed.AddClassHandler<FilePreviewEditorControl>((ctrl, e) =>
+        {
+            if (e.NewValue is bool isReadOnly)
+            {
+                ctrl._editor.IsReadOnly = isReadOnly;
+                ctrl._editor.Options.HighlightCurrentLine = !isReadOnly;
             }
         });
     }
@@ -245,6 +277,7 @@ public sealed class FilePreviewEditorControl : UserControl
         _editor.TextArea.TextView.LineTransformers.Add(_colorizer);
         _editor.TextArea.TextView.BackgroundRenderers.Add(_rangeRenderer);
         _editor.TextArea.SelectionChanged += (_, _) => UpdateQuoteFloatingVisibility();
+        _editor.TextChanged += OnEditorTextChanged;
         _editor.AddHandler(KeyDownEvent, OnEditorKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
 
         var quoteButton = new Button
@@ -315,8 +348,58 @@ public sealed class FilePreviewEditorControl : UserControl
         _quoteFloatingBar.IsVisible = hasSelection && !string.IsNullOrWhiteSpace(FilePath);
     }
 
+    private void OnEditorTextChanged(object? sender, EventArgs e)
+    {
+        if (_isApplyingFromProperty || IsReadOnly)
+        {
+            return;
+        }
+
+        _isSyncingFromEditor = true;
+        try
+        {
+            _appliedText = _editor.Document.Text;
+            SetCurrentValue(TextProperty, _appliedText);
+        }
+        finally
+        {
+            _isSyncingFromEditor = false;
+        }
+
+        ScheduleDebouncedHighlight();
+    }
+
+    private void ScheduleDebouncedHighlight()
+    {
+        if (_editHighlightDebounce is null)
+        {
+            _editHighlightDebounce = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(220)
+            };
+            _editHighlightDebounce.Tick += (_, _) =>
+            {
+                _editHighlightDebounce.Stop();
+                TriggerAsyncHighlight(_appliedText, _appliedFilePath);
+            };
+        }
+
+        _editHighlightDebounce.Stop();
+        _editHighlightDebounce.Start();
+    }
+
     private void OnEditorKeyDown(object? sender, KeyEventArgs e)
     {
+        if (e.Key == Key.S && e.KeyModifiers.HasFlag(KeyModifiers.Control) && !IsReadOnly)
+        {
+            e.Handled = true;
+            if (SaveCommand is { } saveCmd && saveCmd.CanExecute(null))
+            {
+                saveCmd.Execute(null);
+            }
+            return;
+        }
+
         if (e.Key == Key.L && e.KeyModifiers.HasFlag(KeyModifiers.Control))
         {
             if (!_editor.TextArea.Selection.IsEmpty && _editor.SelectionLength > 0)
@@ -368,6 +451,7 @@ public sealed class FilePreviewEditorControl : UserControl
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        _editHighlightDebounce?.Stop();
         if (_fontSubscribed)
         {
             AppFontManager.FontChanged -= OnAppFontChanged;
@@ -387,6 +471,11 @@ public sealed class FilePreviewEditorControl : UserControl
 
     private void ApplyContentAndHighlight()
     {
+        if (_isSyncingFromEditor)
+        {
+            return;
+        }
+
         var text = Text ?? string.Empty;
         var path = FilePath ?? string.Empty;
         var textChanged = !string.Equals(_appliedText, text, StringComparison.Ordinal);
@@ -403,12 +492,24 @@ public sealed class FilePreviewEditorControl : UserControl
         if (textChanged)
         {
             _colorizer.SetLines(null);
-            _editor.Document.Text = text;
+            _isApplyingFromProperty = true;
+            try
+            {
+                _editor.Document.Text = text;
+            }
+            finally
+            {
+                _isApplyingFromProperty = false;
+            }
         }
 
         ApplyHighlightRange();
         ScrollToHighlightedLine();
+        TriggerAsyncHighlight(text, path);
+    }
 
+    private void TriggerAsyncHighlight(string text, string path)
+    {
         if (string.IsNullOrEmpty(text))
         {
             _colorizer.SetLines(null);

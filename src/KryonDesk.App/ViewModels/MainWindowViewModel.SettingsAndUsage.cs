@@ -181,6 +181,8 @@ public sealed partial class MainWindowViewModel
         Services.AppFontManager.ApplyChatFontSize(_settings.ChatFontSize);
         _settings.IconColorMode = IconColorModeCatalog.Normalize(SelectedIconColorModeOption?.Mode ?? IconColorMode.Default);
         Services.AppIconThemeManager.ApplyMode(_settings.IconColorMode);
+        _settings.ChatAppearance = ChatAppearanceCatalog.Normalize(_chatAppearance);
+        Services.AppChatAppearanceManager.Apply(_settings.ChatAppearance);
         _settings.PreferredIdeCommand = string.IsNullOrWhiteSpace(PreferredIdeCommand) ? "zed" : PreferredIdeCommand.Trim();
         _settings.ForceSmoothAnimations = ForceSmoothAnimations;
         Services.AppAnimationPolicy.ForceSmoothAnimations = ForceSmoothAnimations;

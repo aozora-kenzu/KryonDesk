@@ -178,6 +178,20 @@
                   </StackPanel>
                 </DockPanel>
               </Button>
+
+              <Button Classes="NavItem"
+                      IsVisible="{Binding HasOpenedFiles}"
+                      Command="{Binding OpenFullEditorViewCommand}">
+                <DockPanel LastChildFill="True">
+                  <Border DockPanel.Dock="Right" Background="{DynamicResource BgSubtleSurfaceBrush}" CornerRadius="5" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding OpenedFilesCount}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" />
+                  </Border>
+                  <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                    <controls:SvgIcon IconName="edit" Width="15" Height="15" Foreground="{DynamicResource AccentBlueBrush}" />
+                    <TextBlock Text="Editor" FontSize="12.5" TextTrimming="CharacterEllipsis" />
+                  </StackPanel>
+                </DockPanel>
+              </Button>
             </StackPanel>
 
             <!-- Scrollable Projects Tree & Unassigned Chats -->
@@ -539,7 +553,7 @@
                   BorderThickness="0,0,0,1"
                   Padding="14,7">
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-              <controls:SvgIcon Grid.Column="0" IconName="alert" Width="13" Height="13" Foreground="{DynamicResource AccentAmberBrush}" VerticalAlignment="Center" />
+              <controls:SvgIcon Grid.Column="0" IconName="alert" Width="13" Height="13" Foreground="{DynamicResource AccentAmberBrush}" PreserveExplicitColor="True" VerticalAlignment="Center" />
               <TextBlock Grid.Column="1" Text="{Binding BudgetAlertBannerText}" FontSize="11.5" Foreground="#fde68a" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
               <Button Grid.Column="2" Classes="OutlineBtn" Padding="8,3" Command="{Binding OpenSettingsCommand}" CommandParameter="Usage">
                 <TextBlock Text="View Usage" FontSize="11" />
@@ -551,6 +565,7 @@
             <views:AutomationsView IsVisible="{Binding IsAutomationsView}" />
             <views:PluginsView IsVisible="{Binding IsPluginsView}" />
             <views:SwarmView IsVisible="{Binding IsSwarmView}" />
+            <views:EditorView IsVisible="{Binding IsEditorView}" />
           </Grid>
         </Grid>
 
@@ -933,6 +948,11 @@
                                              MaxWidth="180"
                                              TextTrimming="CharacterEllipsis"
                                              VerticalAlignment="Center" />
+                                  <Ellipse IsVisible="{Binding IsDirty}"
+                                           Width="6"
+                                           Height="6"
+                                           Fill="{DynamicResource AccentAmberBrush}"
+                                           VerticalAlignment="Center" />
                                 </StackPanel>
                               </Button>
                               <Button Classes="IconBtn"
@@ -1045,9 +1065,32 @@
                   </Border>
                   <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" Margin="4,0,0,0">
                     <Button Classes="IconBtn" Padding="4" MinWidth="24" MinHeight="24"
+                            ToolTip.Tip="{Binding SelectedOpenedFile.EditModeTooltip}"
+                            AutomationProperties.Name="{Binding SelectedOpenedFile.EditModeTooltip}"
+                            Command="{Binding ToggleSelectedFileEditModeCommand}">
+                      <controls:SvgIcon IconName="edit" Width="12" Height="12" Foreground="{Binding SelectedOpenedFile.EditToggleForeground}" PreserveExplicitColor="True" />
+                    </Button>
+                    <Button Classes="IconBtn" Padding="4" MinWidth="24" MinHeight="24"
+                            IsVisible="{Binding SelectedOpenedFile.IsDirty}"
+                            ToolTip.Tip="Save file (Ctrl+S)" AutomationProperties.Name="Save file (Ctrl+S)"
+                            Command="{Binding SaveSelectedOpenedFileCommand}">
+                      <controls:SvgIcon IconName="save" Width="12" Height="12" Foreground="{DynamicResource AccentGreenBrush}" />
+                    </Button>
+                    <Button Classes="IconBtn" Padding="4" MinWidth="24" MinHeight="24"
+                            IsVisible="{Binding SelectedOpenedFile.IsDirty}"
+                            ToolTip.Tip="Revert unsaved changes" AutomationProperties.Name="Revert unsaved changes"
+                            Command="{Binding RevertSelectedOpenedFileCommand}">
+                      <controls:SvgIcon IconName="undo" Width="12" Height="12" Foreground="{DynamicResource AccentAmberBrush}" />
+                    </Button>
+                    <Button Classes="IconBtn" Padding="4" MinWidth="24" MinHeight="24"
+                            ToolTip.Tip="Open in Full Editor tab" AutomationProperties.Name="Open in Full Editor tab"
+                            Command="{Binding OpenFullEditorViewCommand}">
+                      <controls:SvgIcon IconName="full-screen" Width="12" Height="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                    </Button>
+                    <Button Classes="IconBtn" Padding="4" MinWidth="24" MinHeight="24"
                             ToolTip.Tip="Toggle word wrap" AutomationProperties.Name="Toggle word wrap"
                             Command="{Binding ToggleFileViewerWordWrapCommand}">
-                      <controls:SvgIcon IconName="code" Width="12" Height="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                      <controls:SvgIcon IconName="text-wrap" Width="12" Height="12" Foreground="{DynamicResource TextSecondaryBrush}" />
                     </Button>
                     <Button Classes="IconBtn" Padding="4" MinWidth="24" MinHeight="24"
                             ToolTip.Tip="Refresh file" AutomationProperties.Name="Refresh file"
@@ -1065,13 +1108,15 @@
 
               <!-- Editor / Binary Notice -->
               <Grid Grid.Row="3" IsVisible="{Binding HasOpenedFiles}">
-                <controls:FilePreviewEditorControl IsVisible="{Binding !SelectedOpenedFile.IsBinary}"
-                                                   Text="{Binding SelectedOpenedFile.Content}"
+                <controls:FilePreviewEditorControl IsVisible="{Binding ShowSidePanelFileEditor}"
+                                                   Text="{Binding SelectedOpenedFile.Content, Mode=TwoWay}"
                                                    FilePath="{Binding SelectedOpenedFile.FullPath}"
                                                    HighlightStartLine="{Binding SelectedOpenedFile.HighlightStartLine}"
                                                    HighlightEndLine="{Binding SelectedOpenedFile.HighlightEndLine}"
                                                    ScrollTriggerVersion="{Binding SelectedOpenedFile.ScrollTriggerVersion}"
                                                    WordWrap="{Binding FileViewerWordWrap}"
+                                                   IsReadOnly="{Binding SelectedOpenedFile.IsReadOnly}"
+                                                   SaveCommand="{Binding SaveSelectedOpenedFileCommand}"
                                                    QuoteSelectionCommand="{Binding QuoteFileSelectionToChatCommand}" />
                 <StackPanel IsVisible="{Binding SelectedOpenedFile.IsBinary}"
                             Spacing="10"
@@ -1097,10 +1142,20 @@
                       BorderBrush="{DynamicResource BgDividerHoverBrush}"
                       BorderThickness="0,1,0,0"
                       Padding="10,4">
-                <TextBlock Text="{Binding SelectedOpenedFile.StatusNote}"
-                           FontSize="10.5"
-                           Foreground="{DynamicResource TextMutedBrush}"
-                           TextTrimming="CharacterEllipsis" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                  <TextBlock Grid.Column="0"
+                             Text="{Binding SelectedOpenedFile.StatusNote}"
+                             FontSize="10.5"
+                             Foreground="{DynamicResource TextMutedBrush}"
+                             TextTrimming="CharacterEllipsis"
+                             VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="1"
+                             Text="{Binding SelectedOpenedFile.EditorFooterHint}"
+                             FontSize="10"
+                             Foreground="{DynamicResource TextSecondaryBrush}"
+                             TextTrimming="CharacterEllipsis"
+                             VerticalAlignment="Center" />
+                </Grid>
               </Border>
             </Grid>
 
@@ -1180,9 +1235,15 @@
                   <TextBlock Text="General &amp; Agent" FontSize="12" />
                 </StackPanel>
               </Button>
+              <Button Classes="NavItem" Command="{Binding OpenSettingsCommand}" CommandParameter="Appearance">
+                <StackPanel Orientation="Horizontal" Spacing="9">
+                  <controls:SvgIcon IconName="paint-board" Width="14" Height="14" Foreground="{DynamicResource AccentPurpleBrush}" />
+                  <TextBlock Text="Appearance" FontSize="12" />
+                </StackPanel>
+              </Button>
               <Button Classes="NavItem" Command="{Binding OpenSettingsCommand}" CommandParameter="Usage">
                 <StackPanel Orientation="Horizontal" Spacing="9">
-                  <controls:SvgIcon IconName="cpu" Width="14" Height="14" Foreground="{DynamicResource TextSecondaryBrush}" />
+                  <controls:SvgIcon IconName="chart-column" Width="14" Height="14" Foreground="{DynamicResource TextSecondaryBrush}" />
                   <TextBlock Text="Token Usage" FontSize="12" />
                 </StackPanel>
               </Button>
@@ -1597,14 +1658,291 @@
               </ScrollViewer>
             </Grid>
 
-            <!-- TAB: GENERAL & AGENT -->
-            <ScrollViewer Grid.Row="1" IsVisible="{Binding IsSettingsGeneral}" VerticalScrollBarVisibility="Auto">
-              <StackPanel Spacing="14" MaxWidth="580" HorizontalAlignment="Left">
-                <StackPanel Spacing="4">
-                  <TextBlock Text="Greeting Display Name" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
-                  <TextBox Text="{Binding DisplayName, Mode=TwoWay}" />
+            <!-- TAB: APPEARANCE (Fonts, Icons, Live Chat View Colors & Bold Text) -->
+            <ScrollViewer Grid.Row="1" IsVisible="{Binding IsSettingsAppearance}" VerticalScrollBarVisibility="Auto">
+              <StackPanel Spacing="16" MaxWidth="680" HorizontalAlignment="Left" Margin="0,0,0,12">
+                <StackPanel Spacing="2">
+                  <TextBlock Text="Appearance" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                  <TextBlock Text="Customize Chat View colors, bold text styling, font size, app font, and icon style. All changes apply live."
+                             FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
                 </StackPanel>
-                <StackPanel Spacing="6">
+
+                <!-- Live Mini Chat Preview -->
+                <Border Background="{Binding PreviewChatCanvasBrush}"
+                        BorderBrush="{DynamicResource BorderMainBrush}"
+                        BorderThickness="1"
+                        CornerRadius="12"
+                        Padding="14,12">
+                  <StackPanel Spacing="10">
+                    <DockPanel>
+                      <Border DockPanel.Dock="Right" Background="#1a1a22" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="5" Padding="6,1">
+                        <TextBlock Text="{Binding ActiveChatPresetLabel}" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" />
+                      </Border>
+                      <TextBlock Text="Live Chat View Preview" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                    </DockPanel>
+
+                    <!-- Mini User Bubble -->
+                    <Border HorizontalAlignment="Right"
+                            MaxWidth="420"
+                            Background="{Binding PreviewUserBubbleBgBrush}"
+                            BorderBrush="{Binding PreviewUserBubbleBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="12"
+                            Padding="11,7">
+                      <TextBlock Text="Can you highlight important notes in bold?"
+                                 FontFamily="{Binding SelectedFontPreviewFamily}"
+                                 FontSize="{Binding ChatFontSize}"
+                                 Foreground="{Binding PreviewUserTextBrush}"
+                                 TextWrapping="Wrap" />
+                    </Border>
+
+                    <!-- Mini Assistant Reply -->
+                    <StackPanel Spacing="6">
+                      <TextBlock TextWrapping="Wrap"
+                                 FontFamily="{Binding SelectedFontPreviewFamily}"
+                                 FontSize="{Binding ChatFontSize}"
+                                 LineHeight="{Binding ChatLineHeight}"
+                                 Foreground="{Binding PreviewAssistantTextBrush}">
+                        <Run Text="Sure! Here is " /><Run Text="bold emphasis" FontWeight="{Binding PreviewBoldFontWeight}" Foreground="{Binding PreviewBoldTextBrush}" /><Run Text=" alongside a " /><Run Text="sample link" Foreground="{Binding PreviewAccentBrush}" /><Run Text=" and inline code: " />
+                      </TextBlock>
+                      <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <Border Background="{Binding PreviewInlineCodeBgBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="6,1">
+                          <TextBlock Text="data/settings.json"
+                                     FontFamily="{Binding SelectedFontPreviewFamily}"
+                                     FontSize="11.5"
+                                     Foreground="{Binding PreviewInlineCodeTextBrush}" />
+                        </Border>
+                        <TextBlock Text="updated live without restart."
+                                   FontFamily="{Binding SelectedFontPreviewFamily}"
+                                   FontSize="11.5"
+                                   Foreground="{Binding PreviewAssistantTextBrush}"
+                                   VerticalAlignment="Center" />
+                      </StackPanel>
+                      <Border Background="{Binding PreviewCodeBlockBgBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8" Padding="10,7">
+                        <TextBlock Text="const theme = &quot;custom&quot;; // live code block surface"
+                                   FontFamily="{Binding SelectedFontPreviewFamily}"
+                                   FontSize="11.5"
+                                   Foreground="{Binding PreviewAssistantTextBrush}" />
+                      </Border>
+                    </StackPanel>
+
+                    <!-- Mini Composer -->
+                    <Border Background="{Binding PreviewComposerBgBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="10,6">
+                      <DockPanel>
+                        <Border DockPanel.Dock="Right" Background="{Binding PreviewAccentBrush}" CornerRadius="99" Width="20" Height="20" VerticalAlignment="Center">
+                          <controls:SvgIcon IconName="arrow-up" Width="11" Height="11" Foreground="#0a0a0c" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <TextBlock Text="Ask anything, @ to mention, / for actions..."
+                                   FontFamily="{Binding SelectedFontPreviewFamily}"
+                                   FontSize="11"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   VerticalAlignment="Center" />
+                      </DockPanel>
+                    </Border>
+                  </StackPanel>
+                </Border>
+
+                <!-- Preset Themes -->
+                <StackPanel Spacing="7">
+                  <TextBlock Text="Chat Color Presets" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                  <ItemsControl ItemsSource="{Binding ChatAppearancePresets}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <UniformGrid Columns="3" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate DataType="vm:ChatAppearancePresetViewModel">
+                        <Button Margin="0,0,8,8"
+                                Padding="10,8"
+                                CornerRadius="9"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Left"
+                                Background="{Binding CardBackground}"
+                                BorderBrush="{Binding CardBorderBrush}"
+                                BorderThickness="1"
+                                Command="{Binding $parent[Window].DataContext.SelectChatAppearancePresetCommand}"
+                                CommandParameter="{Binding}">
+                          <StackPanel Spacing="5">
+                            <DockPanel LastChildFill="True">
+                              <Button DockPanel.Dock="Right"
+                                      Classes="IconBtn"
+                                      Padding="2"
+                                      MinWidth="20"
+                                      MinHeight="20"
+                                      IsVisible="{Binding IsCustomPreset}"
+                                      ToolTip.Tip="Delete custom preset"
+                                      AutomationProperties.Name="Delete custom preset"
+                                      Command="{Binding $parent[Window].DataContext.DeleteCustomChatPresetCommand}"
+                                      CommandParameter="{Binding}">
+                                <controls:SvgIcon IconName="trash" Width="11" Height="11" Foreground="{DynamicResource TextMutedBrush}" />
+                              </Button>
+                              <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                <Border Width="13" Height="13" CornerRadius="99" Background="{Binding CanvasSwatchBrush}" BorderBrush="#3f3f4d" BorderThickness="1" />
+                                <Border Width="13" Height="13" CornerRadius="99" Background="{Binding BubbleSwatchBrush}" BorderBrush="#3f3f4d" BorderThickness="1" />
+                                <Border Width="13" Height="13" CornerRadius="99" Background="{Binding BoldSwatchBrush}" BorderBrush="#3f3f4d" BorderThickness="1" />
+                                <Border Width="13" Height="13" CornerRadius="99" Background="{Binding AccentSwatchBrush}" />
+                              </StackPanel>
+                            </DockPanel>
+                            <StackPanel Spacing="1">
+                              <TextBlock Text="{Binding DisplayName}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                              <TextBlock Text="{Binding Subtitle}" FontSize="10" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                          </StackPanel>
+                        </Button>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+
+                <!-- Chat Font Size & Bold Text Weight -->
+                <Border Background="{DynamicResource BgCardAltBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="13,11">
+                  <StackPanel Spacing="12">
+                    <StackPanel Spacing="5">
+                      <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                          <TextBlock Text="{Binding ChatFontSizeText}" FontSize="11.5" Foreground="{DynamicResource AccentBlueBrush}" VerticalAlignment="Center" />
+                          <Button Classes="OutlineBtn"
+                                  Padding="7,2"
+                                  IsVisible="{Binding IsCustomChatFontSize}"
+                                  Command="{Binding ResetChatFontSizeCommand}">
+                            <TextBlock Text="Reset" FontSize="10.5" />
+                          </Button>
+                        </StackPanel>
+                        <TextBlock Text="Chat View Font Size" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                      </DockPanel>
+                      <Slider Minimum="10"
+                              Maximum="22"
+                              TickFrequency="1"
+                              IsSnapToTickEnabled="True"
+                              Value="{Binding ChatFontSize, Mode=TwoWay}" />
+                      <TextBlock Text="Applies only to Chat View messages, Markdown, and code blocks." FontSize="10.5" Foreground="{DynamicResource TextIconMutedBrush}" />
+                    </StackPanel>
+
+                    <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+
+                    <Grid ColumnDefinitions="*,220" ColumnSpacing="14">
+                      <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                        <TextBlock Text="Bold Text Weight" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock Text="Controls thickness of **bold** text and file badge glyphs in Chat View." FontSize="10.5" Foreground="{DynamicResource TextIconMutedBrush}" TextWrapping="Wrap" />
+                      </StackPanel>
+                      <ComboBox Grid.Column="1"
+                                ItemsSource="{Binding AvailableBoldWeights}"
+                                SelectedItem="{Binding SelectedBoldWeightOption, Mode=TwoWay}"
+                                HorizontalAlignment="Stretch"
+                                VerticalAlignment="Center">
+                        <ComboBox.ItemTemplate>
+                          <DataTemplate DataType="vm:ChatBoldWeightOptionViewModel">
+                            <StackPanel Spacing="1">
+                              <TextBlock Text="{Binding DisplayName}" FontWeight="{Binding PreviewFontWeight}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" />
+                              <TextBlock Text="{Binding Subtitle}" FontSize="10" Foreground="{DynamicResource TextIconMutedBrush}" />
+                            </StackPanel>
+                          </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                      </ComboBox>
+                    </Grid>
+                  </StackPanel>
+                </Border>
+
+                <!-- Custom Color Pickers (2-column cards with Hex input + Quick Swatches) -->
+                <StackPanel Spacing="7">
+                  <TextBlock Text="Custom Chat View Colors" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                  <ItemsControl ItemsSource="{Binding ChatColorFields}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <UniformGrid Columns="2" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate DataType="vm:ChatColorFieldViewModel">
+                        <Border Margin="0,0,8,8"
+                                Background="{DynamicResource BgCardAltBrush}"
+                                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                BorderThickness="1"
+                                CornerRadius="9"
+                                Padding="11,9">
+                          <StackPanel Spacing="6">
+                            <DockPanel LastChildFill="True">
+                              <Border DockPanel.Dock="Right"
+                                      Width="22" Height="22"
+                                      CornerRadius="6"
+                                      Background="{Binding PreviewBrush}"
+                                      BorderBrush="#3f3f4d"
+                                      BorderThickness="1"
+                                      VerticalAlignment="Center" />
+                              <StackPanel Spacing="1" Margin="0,0,8,0">
+                                <TextBlock Text="{Binding Label}" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{Binding Description}" FontSize="10" Foreground="{DynamicResource TextIconMutedBrush}" TextTrimming="CharacterEllipsis" />
+                              </StackPanel>
+                            </DockPanel>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                              <TextBox Grid.Column="0"
+                                       Text="{Binding HexText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                       PlaceholderText="#rrggbb"
+                                       FontSize="11.5"
+                                       Padding="8,4" />
+                              <ItemsControl Grid.Column="1" ItemsSource="{Binding QuickSwatches}" VerticalAlignment="Center">
+                                <ItemsControl.ItemsPanel>
+                                  <ItemsPanelTemplate>
+                                    <StackPanel Orientation="Horizontal" Spacing="4" />
+                                  </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                  <DataTemplate DataType="vm:ChatColorSwatchViewModel">
+                                    <Button Width="16" Height="16"
+                                            Padding="0"
+                                            CornerRadius="99"
+                                            Background="{Binding Brush}"
+                                            BorderBrush="#3f3f4d"
+                                            BorderThickness="1"
+                                            ToolTip.Tip="{Binding Hex}"
+                                            Command="{Binding $parent[Border].DataContext.PickSwatchCommand}"
+                                            CommandParameter="{Binding}" />
+                                  </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                              </ItemsControl>
+                            </Grid>
+                            <TextBlock Text="Use valid hex (#RGB or #RRGGBB)"
+                                       IsVisible="{Binding IsInvalidHex}"
+                                       FontSize="10"
+                                       Foreground="{DynamicResource AccentRedBrush}" />
+                          </StackPanel>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <Border Background="{DynamicResource BgCardAltBrush}"
+                          BorderBrush="{DynamicResource BorderSubtleBrush}"
+                          BorderThickness="1"
+                          CornerRadius="9"
+                          Padding="11,9"
+                          Margin="0,4,8,0">
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                      <TextBox Grid.Column="0"
+                               Text="{Binding NewChatPresetName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               PlaceholderText="Preset name (e.g. My Dark Theme)..."
+                               FontSize="11.5"
+                               Padding="9,6" />
+                      <Button Grid.Column="1" Classes="PrimaryBtn" Padding="12,6" Command="{Binding SaveCustomChatPresetCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                          <controls:SvgIcon IconName="save" Width="12" Height="12" Foreground="{DynamicResource TextPureWhiteBrush}" />
+                          <TextBlock Text="Save Preset" FontSize="11.5" Foreground="{DynamicResource TextPureWhiteBrush}" />
+                        </StackPanel>
+                      </Button>
+                      <Button Grid.Column="2" Classes="OutlineBtn" Padding="11,6" IsEnabled="{Binding IsCustomChatAppearance}" Command="{Binding ResetChatAppearanceCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                          <controls:SvgIcon IconName="undo" Width="12" Height="12" Foreground="{DynamicResource AccentAmberBrush}" />
+                          <TextBlock Text="Reset OLED Default" FontSize="11.5" />
+                        </StackPanel>
+                      </Button>
+                    </Grid>
+                  </Border>
+                </StackPanel>
+
+                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="0,2" />
+
+                <!-- Application Font (moved from General & Agent) -->
+                <StackPanel Spacing="6" MaxWidth="580" HorizontalAlignment="Left">
                   <TextBlock Text="Application Font (Applied Live)" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
                   <ComboBox ItemsSource="{Binding AvailableFonts}"
                             SelectedItem="{Binding SelectedFontOption, Mode=TwoWay}"
@@ -1641,39 +1979,9 @@
                     </StackPanel>
                   </Border>
                 </StackPanel>
-                <StackPanel Spacing="6">
-                  <DockPanel>
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                      <TextBlock Text="{Binding ChatFontSizeText}" FontSize="11.5" Foreground="{DynamicResource AccentBlueBrush}" VerticalAlignment="Center" />
-                      <Button Classes="OutlineBtn"
-                              Padding="7,2"
-                              IsVisible="{Binding IsCustomChatFontSize}"
-                              Command="{Binding ResetChatFontSizeCommand}">
-                        <TextBlock Text="Reset" FontSize="10.5" />
-                      </Button>
-                    </StackPanel>
-                    <TextBlock Text="Chat View Font Size (Applied Live)" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                  </DockPanel>
-                  <Slider Minimum="10"
-                          Maximum="22"
-                          TickFrequency="1"
-                          IsSnapToTickEnabled="True"
-                          Value="{Binding ChatFontSize, Mode=TwoWay}" />
-                  <Border Background="#121217" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8" Padding="11,8">
-                    <StackPanel Spacing="4">
-                      <TextBlock Text="Sample chat reply: KryonDesk renders inline code and prose cleanly."
-                                 FontFamily="{Binding SelectedFontPreviewFamily}"
-                                 FontSize="{Binding ChatFontSize}"
-                                 Foreground="{DynamicResource TextBodyBrush}"
-                                 TextWrapping="Wrap" />
-                      <TextBlock Text="Applies only to Chat View messages, Markdown, and code blocks (sidebar, titlebar &amp; settings stay unchanged)."
-                                 FontSize="10.5"
-                                 Foreground="{DynamicResource TextIconMutedBrush}"
-                                 TextWrapping="Wrap" />
-                    </StackPanel>
-                  </Border>
-                </StackPanel>
-                <StackPanel Spacing="6">
+
+                <!-- Icon Color Style (moved from General & Agent) -->
+                <StackPanel Spacing="6" MaxWidth="580" HorizontalAlignment="Left">
                   <TextBlock Text="Icon Color Style (Applied Live)" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
                   <ComboBox ItemsSource="{Binding AvailableIconColorModes}"
                             SelectedItem="{Binding SelectedIconColorModeOption, Mode=TwoWay}"
@@ -1701,12 +2009,22 @@
                         <controls:SvgIcon IconName="clock" Width="16" Height="16" Foreground="{DynamicResource TextSecondaryBrush}" ToolTip.Tip="Automations / Time" />
                         <controls:SvgIcon IconName="settings" Width="16" Height="16" Foreground="{DynamicResource TextSecondaryBrush}" ToolTip.Tip="Settings" />
                       </StackPanel>
-                      <TextBlock Text="Live preview — Brand icons and white icons on primary buttons stay preserved for contrast."
+                      <TextBlock Text="Live preview — Monochrome neutralizes all non-brand &amp; non-status icons; Colorful applies semantic colors by function."
                                  FontSize="10.5"
                                  Foreground="{DynamicResource TextIconMutedBrush}"
                                  TextWrapping="Wrap" />
                     </StackPanel>
                   </Border>
+                </StackPanel>
+              </StackPanel>
+            </ScrollViewer>
+
+            <!-- TAB: GENERAL & AGENT -->
+            <ScrollViewer Grid.Row="1" IsVisible="{Binding IsSettingsGeneral}" VerticalScrollBarVisibility="Auto">
+              <StackPanel Spacing="14" MaxWidth="580" HorizontalAlignment="Left">
+                <StackPanel Spacing="4">
+                  <TextBlock Text="Greeting Display Name" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                  <TextBox Text="{Binding DisplayName, Mode=TwoWay}" />
                 </StackPanel>
                 <StackPanel Spacing="4">
                   <TextBlock Text="Preferred IDE Command (for Open IDE)" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
@@ -1775,7 +2093,7 @@
                   </Button>
                   <Button Classes="OutlineBtn" Command="{Binding TestDesktopNotificationCommand}">
                     <StackPanel Orientation="Horizontal" Spacing="7">
-                      <controls:SvgIcon IconName="sparkles" Width="13" Height="13" Foreground="{DynamicResource AccentBlueBrush}" />
+                      <controls:SvgIcon IconName="notification" Width="13" Height="13" Foreground="{DynamicResource AccentBlueBrush}" />
                       <TextBlock Text="Test Notification" FontSize="12" />
                     </StackPanel>
                   </Button>
@@ -1811,7 +2129,7 @@
                       </Button>
                       <Button Classes="OutlineBtn" Command="{Binding RequestRestoreBackupCommand}">
                         <StackPanel Orientation="Horizontal" Spacing="7">
-                          <controls:SvgIcon IconName="refresh" Width="13" Height="13" Foreground="{DynamicResource AccentBlueBrush}" />
+                          <controls:SvgIcon IconName="upload" Width="13" Height="13" Foreground="{DynamicResource AccentBlueBrush}" />
                           <TextBlock Text="Restore Backup..." FontSize="12" />
                         </StackPanel>
                       </Button>
@@ -2241,7 +2559,7 @@
             </Button>
             <StackPanel Spacing="3">
               <StackPanel Orientation="Horizontal" Spacing="8">
-                <controls:SvgIcon IconName="refresh" Width="16" Height="16" Foreground="{DynamicResource AccentBlueBrush}" />
+                <controls:SvgIcon IconName="undo" Width="16" Height="16" Foreground="{DynamicResource AccentBlueBrush}" />
                 <TextBlock Text="Rewind Conversation" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
               </StackPanel>
               <TextBlock Text="Select a turn to return to. The selected prompt will be restored to the composer for editing."

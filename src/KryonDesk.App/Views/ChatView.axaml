@@ -5,7 +5,7 @@
              xmlns:models="using:KryonDesk.Core.Models"
              x:Class="KryonDesk.App.Views.ChatView">
 
-  <Grid Background="{DynamicResource BgCanvasBrush}">
+  <Grid Background="{DynamicResource ChatCanvasBrush}">
     <!-- Area utama: Empty State atau Active Conversation ScrollViewer -->
     <Grid RowDefinitions="*,Auto">
 
@@ -152,8 +152,8 @@
                   <Border IsVisible="{Binding IsUser}"
                           HorizontalAlignment="Right"
                           MaxWidth="620"
-                          Background="{DynamicResource BgPopoverBrush}"
-                          BorderBrush="{DynamicResource BorderSubtleBrush}"
+                          Background="{DynamicResource ChatUserBubbleBgBrush}"
+                          BorderBrush="{DynamicResource ChatUserBubbleBorderBrush}"
                           BorderThickness="1"
                           CornerRadius="14"
                           Padding="15,10">
@@ -194,7 +194,7 @@
                                                         Text="{Binding Content}"
                                                         TextWrapping="Wrap"
                                                         FontSize="{Binding $parent[UserControl].DataContext.ChatFontSize}"
-                                                        Foreground="{DynamicResource TextPrimaryBrush}"
+                                                        Foreground="{DynamicResource ChatUserTextBrush}"
                                                         LineHeight="{Binding $parent[UserControl].DataContext.ChatLineHeight}" />
                     </StackPanel>
                   </Border>
@@ -347,7 +347,7 @@
                                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                   <Grid Width="14" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center">
                                     <controls:SvgIcon IsVisible="{Binding IsAllPlanStepsDone}" IconName="check-circle" Width="13" Height="13" Foreground="{DynamicResource TextSecondaryBrush}" />
-                                    <controls:SvgIcon IsVisible="{Binding HasPlanFailed}" IconName="alert" Width="13" Height="13" Foreground="{DynamicResource AccentRedBrush}" />
+                                    <controls:SvgIcon IsVisible="{Binding HasPlanFailed}" IconName="alert" Width="13" Height="13" Foreground="{DynamicResource AccentRedBrush}" PreserveExplicitColor="True" />
                                     <Ellipse IsVisible="{Binding ShowPlanHollowRing}" Width="12" Height="12" Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.3" Fill="Transparent" />
                                   </Grid>
                                   <TextBlock Text="{Binding PlanSummaryText}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
@@ -370,7 +370,7 @@
                                           <controls:SvgIcon IsVisible="{Binding IsDone}" IconName="check-circle" Width="14" Height="14" Foreground="{DynamicResource TextSecondaryBrush}" />
                                           <controls:SlidingBlocksLoader IsVisible="{Binding IsInProgress}" Width="14" Height="14" VerticalAlignment="Center" HorizontalAlignment="Center" />
                                           <Ellipse IsVisible="{Binding IsPending}" Width="13" Height="13" Stroke="{DynamicResource TextMutedBrush}" StrokeThickness="1.25" Fill="Transparent" />
-                                          <controls:SvgIcon IsVisible="{Binding IsFailed}" IconName="alert" Width="14" Height="14" Foreground="{DynamicResource AccentRedBrush}" />
+                                          <controls:SvgIcon IsVisible="{Binding IsFailed}" IconName="alert" Width="14" Height="14" Foreground="{DynamicResource AccentRedBrush}" PreserveExplicitColor="True" />
                                           <controls:SvgIcon IsVisible="{Binding IsSkipped}" IconName="minus" Width="14" Height="14" Foreground="{DynamicResource TextMutedBrush}" PreserveExplicitColor="True" />
                                         </Grid>
                                         <TextBlock Grid.Column="1"
@@ -483,7 +483,7 @@
                       <Button Classes="IconBtn" ToolTip.Tip="Rewind conversation here (/rewind)" AutomationProperties.Name="Rewind conversation here (/rewind)"
                               Command="{Binding $parent[UserControl].DataContext.OpenRewindModalCommand}"
                               CommandParameter="{Binding}">
-                        <controls:SvgIcon IconName="refresh" Width="13" Height="13" Foreground="{DynamicResource TextIconMutedBrush}" />
+                        <controls:SvgIcon IconName="undo" Width="13" Height="13" Foreground="{DynamicResource TextIconMutedBrush}" />
                       </Button>
                       <Button Classes="IconBtn" ToolTip.Tip="Fork conversation here" AutomationProperties.Name="Fork conversation here"
                               Command="{Binding $parent[UserControl].DataContext.ForkConversationCommand}"
@@ -713,7 +713,7 @@
       </Grid>
 
       <!-- BOTTOM FLOATING ROUNDED COMPOSER (Identik dengan 10 screenshot Antigravity) -->
-      <StackPanel Grid.Row="1" MaxWidth="820" Margin="28,0,28,18" Spacing="8">
+      <StackPanel Grid.Row="1" MaxWidth="820" Margin="24,0,24,12" Spacing="6">
 
         <!-- Inline Tool Approval Card -->
         <Border IsVisible="{Binding HasPendingApproval}"
@@ -724,7 +724,7 @@
                 Padding="14,12">
           <StackPanel Spacing="8">
             <StackPanel Orientation="Horizontal" Spacing="8">
-              <controls:SvgIcon IconName="shield-energy" Width="16" Height="16" Foreground="{DynamicResource AccentAmberBrush}" />
+              <controls:SvgIcon IconName="shield-energy" Width="16" Height="16" Foreground="{DynamicResource AccentAmberBrush}" PreserveExplicitColor="True" />
               <TextBlock Text="Approval Required" FontWeight="SemiBold" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}" />
               <Border Background="#2a213b" CornerRadius="5" Padding="6,1">
                 <TextBlock Text="{Binding PendingApproval.RiskLabel}" FontSize="10.5" Foreground="{DynamicResource AccentAmberBrush}" />
@@ -780,12 +780,12 @@
         <!-- Floating Composer Card -->
         <Border x:Name="ComposerCard"
                 DragDrop.AllowDrop="True"
-                Background="#121215"
+                Background="{DynamicResource ChatComposerBgBrush}"
                 BorderBrush="{DynamicResource BorderSubtleBrush}"
                 BorderThickness="1"
-                CornerRadius="16"
-                Padding="12,10,12,10">
-          <StackPanel Spacing="6">
+                CornerRadius="14"
+                Padding="10,7,10,7">
+          <StackPanel Spacing="3">
 
             <!-- Slim OLED indeterminate busy bar saat AI sedang berpikir / streaming -->
             <ProgressBar Classes="BusyStreamBar"
@@ -793,15 +793,15 @@
                          IsVisible="{Binding IsGenerating}"
                          Margin="2,-2,2,2" />
 
-            <!-- TOP CONTEXT PILLS ROW: Host | Project | Git Branch/Worktree (membungkus rapi saat kanvas sempit) -->
-            <WrapPanel Orientation="Horizontal" Margin="0,0,-4,-4">
+            <!-- TOP CONTEXT PILLS ROW: Host | Project | Git Branch/Worktree (hanya muncul saat chat masih kosong) -->
+            <WrapPanel Orientation="Horizontal" Margin="0,0,-4,-2" IsVisible="{Binding ShowEmptyState}">
 
               <!-- 1. HOST SELECTOR (This computer / SSH Host) -->
-              <Button x:Name="HostSelectorButton" Classes="ComposerPill" Margin="0,0,4,4" IsEnabled="{Binding !IsGenerating}">
+              <Button x:Name="HostSelectorButton" Classes="ComposerPill" Margin="0,0,4,2" IsEnabled="{Binding !IsGenerating}">
                 <StackPanel Orientation="Horizontal" Spacing="5">
-                  <controls:SvgIcon IconName="computer" Width="13" Height="13" Foreground="{DynamicResource TextSecondaryBrush}" />
-                  <TextBlock Text="{Binding HostPillText}" FontSize="12" />
-                  <controls:SvgIcon IconName="chevron-down" Width="11" Height="11" Foreground="{DynamicResource TextMutedBrush}" />
+                  <controls:SvgIcon IconName="computer" Width="12" Height="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                  <TextBlock Text="{Binding HostPillText}" FontSize="11.5" />
+                  <controls:SvgIcon IconName="chevron-down" Width="10" Height="10" Foreground="{DynamicResource TextMutedBrush}" />
                 </StackPanel>
                 <Button.Flyout>
                   <Flyout Placement="TopEdgeAlignedLeft">
@@ -843,11 +843,11 @@
               </Button>
 
               <!-- 2. PROJECT SELECTOR (No Project / Projects / New Project) -->
-              <Button x:Name="ProjectSelectorButton" Classes="ComposerPill" Margin="0,0,4,4" IsEnabled="{Binding !IsGenerating}">
+              <Button x:Name="ProjectSelectorButton" Classes="ComposerPill" Margin="0,0,4,2" IsEnabled="{Binding !IsGenerating}">
                 <StackPanel Orientation="Horizontal" Spacing="5">
-                  <controls:SvgIcon IconName="folder" Width="13" Height="13" Foreground="{DynamicResource TextSecondaryBrush}" />
-                  <TextBlock Text="{Binding ProjectPillText}" FontSize="12" />
-                  <controls:SvgIcon IconName="chevron-down" Width="11" Height="11" Foreground="{DynamicResource TextMutedBrush}" />
+                  <controls:SvgIcon IconName="folder" Width="12" Height="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                  <TextBlock Text="{Binding ProjectPillText}" FontSize="11.5" />
+                  <controls:SvgIcon IconName="chevron-down" Width="10" Height="10" Foreground="{DynamicResource TextMutedBrush}" />
                 </StackPanel>
                 <Button.Flyout>
                   <Flyout Placement="TopEdgeAlignedLeft">
@@ -885,11 +885,11 @@
               </Button>
 
               <!-- 3. GIT BRANCH / WORKTREE SELECTOR (hanya muncul bila project dipilih) -->
-              <Button x:Name="BranchSelectorButton" Classes="ComposerPill" Margin="0,0,4,4" IsVisible="{Binding HasActiveProject}" IsEnabled="{Binding !IsGenerating}">
+              <Button x:Name="BranchSelectorButton" Classes="ComposerPill" Margin="0,0,4,2" IsVisible="{Binding HasActiveProject}" IsEnabled="{Binding !IsGenerating}">
                 <StackPanel Orientation="Horizontal" Spacing="5">
-                  <controls:SvgIcon IconName="git-branch" Width="13" Height="13" Foreground="{DynamicResource TextSecondaryBrush}" />
-                  <TextBlock Text="{Binding ActiveBranchDisplay}" FontSize="12" />
-                  <controls:SvgIcon IconName="chevron-down" Width="11" Height="11" Foreground="{DynamicResource TextMutedBrush}" />
+                  <controls:SvgIcon IconName="git-branch" Width="12" Height="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                  <TextBlock Text="{Binding ActiveBranchDisplay}" FontSize="11.5" />
+                  <controls:SvgIcon IconName="chevron-down" Width="10" Height="10" Foreground="{DynamicResource TextMutedBrush}" />
                 </StackPanel>
                 <Button.Flyout>
                   <Flyout Placement="TopEdgeAlignedLeft">
@@ -987,10 +987,10 @@
                      PlaceholderText="Ask anything, @ to mention, / for actions, Ctrl+V to paste image"
                      AcceptsReturn="True"
                      TextWrapping="Wrap"
-                     MinHeight="46"
-                     MaxHeight="180"
-                     Padding="6,8"
-                     FontSize="13" />
+                     MinHeight="34"
+                     MaxHeight="160"
+                     Padding="6,5"
+                     FontSize="12.5" />
 
             <!-- BOTTOM COMPOSER TOOLBAR (Grid agar tombol aksi kanan & Send tidak pernah terpotong saat sempit) -->
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
@@ -999,8 +999,8 @@
               <Grid Grid.Column="0" ColumnDefinitions="Auto,*" ColumnSpacing="4" VerticalAlignment="Center">
 
                 <!-- 4. + ADD CONTEXT POPOVER -->
-                <Button Grid.Column="0" x:Name="AddContextButton" Classes="IconBtn" ToolTip.Tip="Add context" AutomationProperties.Name="Add context">
-                  <controls:SvgIcon IconName="plus" Width="16" Height="16" Foreground="{DynamicResource TextSecondaryBrush}" />
+                <Button Grid.Column="0" x:Name="AddContextButton" Classes="IconBtn" Padding="4" MinWidth="26" MinHeight="26" ToolTip.Tip="Add context" AutomationProperties.Name="Add context">
+                  <controls:SvgIcon IconName="plus" Width="14" Height="14" Foreground="{DynamicResource TextSecondaryBrush}" />
                   <Button.Flyout>
                     <Flyout Placement="TopEdgeAlignedLeft">
                       <StackPanel Width="200" Spacing="2">
@@ -1048,10 +1048,10 @@
 
                 <!-- 5. MODEL & PROVIDER SELECTOR POPOVER -->
                 <Button Grid.Column="1" x:Name="ModelSelectorButton" Classes="ComposerPill" HorizontalAlignment="Left" VerticalAlignment="Center">
-                  <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
-                    <controls:SvgIcon Grid.Column="0" IconName="{Binding ActiveModelIconName}" Width="13" Height="13" Foreground="{Binding ActiveModelIconBrush}" PreserveExplicitColor="True" VerticalAlignment="Center" />
-                    <TextBlock Grid.Column="1" Text="{Binding ActiveModelLabel}" FontSize="12" Foreground="{DynamicResource TextBodyBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                    <controls:SvgIcon Grid.Column="2" IconName="chevron-down" Width="11" Height="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                  <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="5">
+                    <controls:SvgIcon Grid.Column="0" IconName="{Binding ActiveModelIconName}" Width="12" Height="12" Foreground="{Binding ActiveModelIconBrush}" PreserveExplicitColor="True" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="{Binding ActiveModelLabel}" FontSize="11.5" Foreground="{DynamicResource TextBodyBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    <controls:SvgIcon Grid.Column="2" IconName="chevron-down" Width="10" Height="10" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
                   </Grid>
                   <Button.Flyout>
                     <Flyout Placement="TopEdgeAlignedLeft" Opened="OnModelFlyoutOpened" Closed="OnModelFlyoutClosed">
@@ -1127,6 +1127,7 @@
                                                               IsVisible="{Binding ShowIcon}"
                                                               Width="13" Height="13"
                                                               Foreground="{Binding IconBrush}"
+                                                              PreserveExplicitColor="True"
                                                               HorizontalAlignment="Center"
                                                               VerticalAlignment="Center" />
                                             <TextBlock Grid.Column="1" Text="{Binding DisplayName}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
@@ -1242,7 +1243,7 @@
                             <DockPanel LastChildFill="True">
                               <controls:SvgIcon DockPanel.Dock="Right" IconName="chevron-right" Width="12" Height="12" Foreground="{DynamicResource TextIconMutedBrush}" />
                               <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                <controls:SvgIcon IconName="cpu" Width="13" Height="13" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                <controls:SvgIcon IconName="chart-column" Width="13" Height="13" Foreground="{DynamicResource TextSecondaryBrush}" />
                                 <TextBlock Text="View Usage" FontSize="12" Foreground="{DynamicResource TextBodyBrush}" />
                               </StackPanel>
                             </DockPanel>
@@ -1386,14 +1387,14 @@
               </Grid>
 
               <!-- Right: Mode (Agent / Chat-only) | Local Permissions | Context Ring | Send/Stop Button -->
-              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
 
                 <!-- MODE SELECTOR: Agent / Chat-only -->
                 <Button x:Name="WorkspaceModeButton" Classes="ComposerPill">
-                  <StackPanel Orientation="Horizontal" Spacing="5">
-                    <controls:SvgIcon IconName="{Binding WorkspaceModeIconName}" Width="13" Height="13" Foreground="{DynamicResource AccentPurpleBrush}" />
-                    <TextBlock Text="{Binding WorkspaceModePillText}" FontSize="12" />
-                    <controls:SvgIcon IconName="chevron-down" Width="11" Height="11" Foreground="{DynamicResource TextMutedBrush}" />
+                  <StackPanel Orientation="Horizontal" Spacing="4">
+                    <controls:SvgIcon IconName="{Binding WorkspaceModeIconName}" Width="12" Height="12" Foreground="{DynamicResource AccentPurpleBrush}" />
+                    <TextBlock Text="{Binding WorkspaceModePillText}" FontSize="11.5" />
+                    <controls:SvgIcon IconName="chevron-down" Width="10" Height="10" Foreground="{DynamicResource TextMutedBrush}" />
                   </StackPanel>
                   <Button.Flyout>
                     <Flyout Placement="TopEdgeAlignedRight">
@@ -1426,10 +1427,10 @@
 
                 <!-- 6. LOCAL PERMISSIONS POPOVER (hanya saat mode Agent aktif) -->
                 <Button x:Name="PermissionSelectorButton" Classes="ComposerPill" IsVisible="{Binding IsAgentMode}">
-                  <StackPanel Orientation="Horizontal" Spacing="5">
-                    <controls:SvgIcon IconName="shield" Width="13" Height="13" Foreground="{DynamicResource TextSecondaryBrush}" />
-                    <TextBlock Text="{Binding PermissionPillText}" FontSize="12" />
-                    <controls:SvgIcon IconName="chevron-down" Width="11" Height="11" Foreground="{DynamicResource TextMutedBrush}" />
+                  <StackPanel Orientation="Horizontal" Spacing="4">
+                    <controls:SvgIcon IconName="shield" Width="12" Height="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                    <TextBlock Text="{Binding PermissionPillText}" FontSize="11.5" />
+                    <controls:SvgIcon IconName="chevron-down" Width="10" Height="10" Foreground="{DynamicResource TextMutedBrush}" />
                   </StackPanel>
                   <Button.Flyout>
                     <Flyout Placement="TopEdgeAlignedRight">
@@ -1471,7 +1472,8 @@
                 </Button>
 
                 <!-- Context Usage Ring -->
-                <controls:ContextRingControl Ratio="{Binding ContextUsageRatio}"
+                <controls:ContextRingControl Width="16" Height="16"
+                                             Ratio="{Binding ContextUsageRatio}"
                                              ToolTip.Tip="{Binding ContextUsageTooltip}"
                                              VerticalAlignment="Center" />
 
@@ -1479,20 +1481,20 @@
                 <Button Classes="SendBtn"
                         IsVisible="{Binding !IsGenerating}"
                         IsEnabled="{Binding CanSendMessage}"
-                        Width="32" Height="32"
+                        Width="28" Height="28"
                         ToolTip.Tip="Send message (Enter · Shift+Enter newline)"
                         AutomationProperties.Name="Send message"
                         Command="{Binding SendMessageCommand}">
-                  <controls:SvgIcon IconName="arrow-up" Width="16" Height="16" Foreground="{DynamicResource TextPureWhiteBrush}" StrokeThickness="2.2" />
+                  <controls:SvgIcon IconName="arrow-up" Width="14" Height="14" Foreground="{DynamicResource TextPureWhiteBrush}" StrokeThickness="2.2" />
                 </Button>
 
                 <Button Classes="StopBtn"
                         IsVisible="{Binding IsGenerating}"
-                        Width="32" Height="32"
+                        Width="28" Height="28"
                         ToolTip.Tip="Stop generation (Esc)"
                         AutomationProperties.Name="Stop generation"
                         Command="{Binding StopGenerationCommand}">
-                  <controls:SvgIcon IconName="stop" Width="16" Height="16" Foreground="{DynamicResource TextPureWhiteBrush}" />
+                  <controls:SvgIcon IconName="stop" Width="14" Height="14" Foreground="{DynamicResource TextPureWhiteBrush}" />
                 </Button>
 
               </StackPanel>

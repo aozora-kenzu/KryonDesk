@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Text;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -14,9 +15,11 @@ namespace KryonDesk.App.ViewModels;
 
 public sealed record TerminalLineItem(string Text, bool IsError, bool IsCommand = false)
 {
-    public IBrush ForegroundBrush => IsCommand
-        ? Brush.Parse("#60a5fa")
-        : (IsError ? Brush.Parse("#f87171") : Brush.Parse("#d4d4d8"));
+    private static readonly IBrush CommandBrush = new ImmutableSolidColorBrush(Color.Parse("#60a5fa"));
+    private static readonly IBrush ErrorBrush = new ImmutableSolidColorBrush(Color.Parse("#f87171"));
+    private static readonly IBrush NormalBrush = new ImmutableSolidColorBrush(Color.Parse("#d4d4d8"));
+
+    public IBrush ForegroundBrush => IsCommand ? CommandBrush : (IsError ? ErrorBrush : NormalBrush);
 }
 
 public sealed partial class MainWindowViewModel
@@ -105,7 +108,7 @@ public sealed partial class MainWindowViewModel
             _lastTerminalOutput = result.CombinedOutput;
 
             var status = result.WasCancelled
-                ? $"Cancelled ({result.Duration.TotalSeconds:0.0}s)"
+                ? $"Stopped ({result.Duration.TotalSeconds:0.0}s)"
                 : $"Exit {result.ExitCode} ({result.Duration.TotalSeconds:0.0}s)";
 
             TerminalStatusText = status;
@@ -113,8 +116,8 @@ public sealed partial class MainWindowViewModel
         }
         catch (OperationCanceledException)
         {
-            TerminalStatusText = "Cancelled";
-            AppendTerminalLine("[Cancelled]", isError: false);
+            TerminalStatusText = "Stopped";
+            AppendTerminalLine("[Stopped]", isError: false);
         }
         catch (Exception ex)
         {

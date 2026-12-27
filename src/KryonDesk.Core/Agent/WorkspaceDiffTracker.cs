@@ -11,7 +11,7 @@ public static class WorkspaceDiffTracker
     private const int MaxChangedFiles = 60;
     private const long MaxNonGitFileCacheBytes = 256 * 1024;
     private const long MaxNonGitTotalCacheBytes = 12 * 1024 * 1024;
-    private const long MaxGitDirtyCacheBytes = 512 * 1024;
+    private const long MaxGitDirtyCacheBytes = 2 * 1024 * 1024;
 
     private static readonly HashSet<string> IgnoredDirectories = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -37,8 +37,10 @@ public static class WorkspaceDiffTracker
         public required string WorkspaceRoot { get; init; }
         public bool IsGitRepo { get; init; }
         public bool HasGitHead { get; init; }
+        public string? SnapshotHeadCommit { get; init; }
         public Dictionary<string, FileStamp> Files { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, string> CachedBeforeContents { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public HashSet<string> DirtyPathsAtSnapshot { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
     public static async Task<WorkspaceSnapshot?> CaptureSnapshotAsync(string? workspaceRoot, CancellationToken ct = default)
@@ -51,12 +53,14 @@ public static class WorkspaceDiffTracker
         var fullRoot = Path.GetFullPath(workspaceRoot);
         var isGit = GitService.IsGitRepository(fullRoot);
         var hasGitHead = false;
+        string? snapshotHeadCommit = null;
         string? gitTopLevel = null;
 
         if (isGit)
         {
-            var (headCode, _, _) = await GitService.RunGitArgsAsync(fullRoot, ["rev-parse", "--verify", "HEAD"], ct, TimeSpan.FromSeconds(5));
+            var (headCode, headOut, _) = await GitService.RunGitArgsAsync(fullRoot, ["rev-parse", "--verify", "HEAD"], ct, TimeSpan.FromSeconds(5));
             hasGitHead = headCode == 0;
+            snapshotHeadCommit = hasGitHead ? headOut.Trim() : null;
             var (topCode, topOut, _) = await GitService.RunGitArgsAsync(fullRoot, ["rev-parse", "--show-toplevel"], ct, TimeSpan.FromSeconds(5));
             var topTrimmed = topOut.TrimEnd('\r', '\n');
             if (topCode == 0 && !string.IsNullOrEmpty(topTrimmed))
@@ -70,7 +74,8 @@ public static class WorkspaceDiffTracker
         {
             WorkspaceRoot = fullRoot,
             IsGitRepo = isGit,
-            HasGitHead = hasGitHead
+            HasGitHead = hasGitHead,
+            SnapshotHeadCommit = snapshotHeadCommit
         };
 
         var walked = WalkWorkspaceFiles(fullRoot, MaxWalkFiles);
@@ -127,7 +132,14 @@ public static class WorkspaceDiffTracker
                     }
 
                     var relPath = Path.GetRelativePath(fullRoot, fullPath).Replace('\\', '/');
-                    if (relPath.Length == 0 || snapshot.CachedBeforeContents.ContainsKey(relPath))
+                    if (relPath.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    // Tandai selalu path yang sudah dirty sebelum turn agar tidak pernah fallback ke HEAD bila ukurannya melewati batas cache
+                    snapshot.DirtyPathsAtSnapshot.Add(relPath);
+                    if (snapshot.CachedBeforeContents.ContainsKey(relPath))
                     {
                         continue;
                     }
@@ -250,17 +262,38 @@ public static class WorkspaceDiffTracker
                 {
                     before = cached;
                 }
+                else if (snapshot.DirtyPathsAtSnapshot.Contains(item.RelPath))
+                {
+                    // File sudah dirty sebelum turn namun terlalu besar untuk di-cache: jangan pernah fallback ke HEAD
+                    continue;
+                }
                 else if (snapshot.IsGitRepo && snapshot.HasGitHead)
                 {
-                    // Gunakan HEAD:./<relPath> via ArgumentList agar akurat di subdirektori repo Git & tahan karakter khusus
+                    // Gunakan SnapshotHeadCommit (fallback HEAD) agar akurat meski turn melakukan git commit di tengah jalan
+                    var gitRef = !string.IsNullOrWhiteSpace(snapshot.SnapshotHeadCommit)
+                        ? snapshot.SnapshotHeadCommit
+                        : "HEAD";
                     var (code, gitBefore, _) = await GitService.RunGitArgsAsync(
                         snapshot.WorkspaceRoot,
-                        ["show", $"HEAD:./{item.RelPath}"],
+                        ["show", $"{gitRef}:./{item.RelPath}"],
                         ct,
                         TimeSpan.FromSeconds(10));
                     if (code != 0)
                     {
                         // Jangan pernah menyimpan BeforeContent="" untuk file yang sebelumnya ada (mencegah /rewind menimpa file jadi 0 byte)
+                        continue;
+                    }
+                    if (!item.ExistsNow && gitBefore.Contains('\0'))
+                    {
+                        results.Add(new FileDiffRecord
+                        {
+                            RelativePath = item.RelPath,
+                            FullPath = item.FullPath,
+                            UnifiedDiff = "--- binary file changed ---",
+                            AddedLines = 0,
+                            RemovedLines = 0,
+                            IsNewFile = false
+                        });
                         continue;
                     }
                     before = gitBefore;
@@ -272,7 +305,7 @@ public static class WorkspaceDiffTracker
                 }
             }
 
-            if (string.Equals(before, after, StringComparison.Ordinal))
+            if (item.ExistedBefore && item.ExistsNow && string.Equals(before, after, StringComparison.Ordinal))
             {
                 continue;
             }
