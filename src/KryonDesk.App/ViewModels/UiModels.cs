@@ -521,7 +521,6 @@ public sealed partial class ChatMessageViewModel : ObservableObject, IDisposable
     public bool HasUsage => !string.IsNullOrWhiteSpace(UsageText);
     public bool ShowWorkedHeader => IsAssistant && (IsStreaming || DurationSeconds > 0 || HasSteps);
     public bool ShowThinkingPlaceholder => IsAssistant && IsStreaming && Segments.Count == 0 && !HasPlanSteps;
-    public bool IsStreamingAndHasContent => IsAssistant && IsStreaming && Segments.Count > 0 && Segments[^1].IsText && !string.IsNullOrWhiteSpace(Segments[^1].Text);
     public string LiveStatusSummary
     {
         get
@@ -541,7 +540,6 @@ public sealed partial class ChatMessageViewModel : ObservableObject, IDisposable
     {
         OnPropertyChanged(nameof(HasContent));
         OnPropertyChanged(nameof(ShowThinkingPlaceholder));
-        OnPropertyChanged(nameof(IsStreamingAndHasContent));
         OnPropertyChanged(nameof(StreamingStatusText));
     }
 
@@ -558,7 +556,6 @@ public sealed partial class ChatMessageViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowLivePlanFooter));
         OnPropertyChanged(nameof(LivePlanFooterText));
         OnPropertyChanged(nameof(ShowThinkingPlaceholder));
-        OnPropertyChanged(nameof(IsStreamingAndHasContent));
         OnPropertyChanged(nameof(StreamingStatusText));
     }
 
@@ -738,7 +735,6 @@ public sealed partial class ChatMessageViewModel : ObservableObject, IDisposable
         textSeg.Model.Text = textSeg.Text;
         Content = string.Join("\n\n", Segments.Where(s => s.IsText && !string.IsNullOrWhiteSpace(s.Text)).Select(s => s.Text.Trim()));
         OnPropertyChanged(nameof(ShowThinkingPlaceholder));
-        OnPropertyChanged(nameof(IsStreamingAndHasContent));
         OnPropertyChanged(nameof(StreamingStatusText));
     }
 
@@ -779,7 +775,6 @@ public sealed partial class ChatMessageViewModel : ObservableObject, IDisposable
 
             ReasoningContent += delta;
             OnPropertyChanged(nameof(ShowThinkingPlaceholder));
-            OnPropertyChanged(nameof(IsStreamingAndHasContent));
             OnPropertyChanged(nameof(StreamingStatusText));
             return;
         }
@@ -794,7 +789,6 @@ public sealed partial class ChatMessageViewModel : ObservableObject, IDisposable
 
         ReasoningContent += delta;
         OnPropertyChanged(nameof(ShowThinkingPlaceholder));
-        OnPropertyChanged(nameof(IsStreamingAndHasContent));
         OnPropertyChanged(nameof(StreamingStatusText));
     }
 
@@ -1230,7 +1224,6 @@ public sealed partial class ChatMessageViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowWorkedHeader));
         OnPropertyChanged(nameof(WorkedHeaderText));
         OnPropertyChanged(nameof(ShowThinkingPlaceholder));
-        OnPropertyChanged(nameof(IsStreamingAndHasContent));
         OnPropertyChanged(nameof(StreamingStatusText));
         OnPropertyChanged(nameof(DiffSummaryText));
         OnPropertyChanged(nameof(DiffAddedTotal));
@@ -1297,7 +1290,7 @@ public sealed partial class PlanStepViewModel : ObservableObject
     }
 }
 
-public sealed partial class OpenedFileTabViewModel : ObservableObject
+public sealed partial class OpenedFileTabViewModel : ObservableObject, IDisposable
 {
     private static readonly IBrush ActiveBg = new ImmutableSolidColorBrush(Color.Parse("#181822"));
     private static readonly IBrush InactiveBg = Brushes.Transparent;
@@ -1306,6 +1299,7 @@ public sealed partial class OpenedFileTabViewModel : ObservableObject
     private static readonly IBrush ActiveFg = new ImmutableSolidColorBrush(Color.Parse("#f3f4f6"));
     private static readonly IBrush InactiveFg = new ImmutableSolidColorBrush(Color.Parse("#9a9aa6"));
     private static readonly IBrush ActiveEditFg = new ImmutableSolidColorBrush(Color.Parse("#60a5fa"));
+    private bool _disposed;
 
     public string FullPath { get; }
     public string FileName { get; }
@@ -1323,6 +1317,13 @@ public sealed partial class OpenedFileTabViewModel : ObservableObject
     [ObservableProperty] private string _savedContent = string.Empty;
     [ObservableProperty] private string _statusNote = string.Empty;
     [ObservableProperty] private bool _isBinary;
+    [ObservableProperty] private bool _isImage;
+    [ObservableProperty] private Bitmap? _imagePreviewBitmap;
+    [ObservableProperty] private int _imageWidth;
+    [ObservableProperty] private int _imageHeight;
+    [ObservableProperty] private string _imageFormatLabel = string.Empty;
+    [ObservableProperty] private double _imageZoom = 1.0;
+    [ObservableProperty] private bool _isImageFitToPanel = true;
     [ObservableProperty] private bool _isTruncated;
     [ObservableProperty] private bool _isEditMode;
     [ObservableProperty] private bool _isDirty;
@@ -1331,21 +1332,34 @@ public sealed partial class OpenedFileTabViewModel : ObservableObject
     [ObservableProperty] private int _scrollTriggerVersion;
     [ObservableProperty] private bool _isActive;
 
-    public bool CanEdit => !IsBinary && !IsTruncated && !IsRemote;
+    public bool ShowImagePreview => IsImage && ImagePreviewBitmap is not null;
+    public bool ShowBinaryFallback => IsBinary && !ShowImagePreview;
+    public bool ShowImageFitMode => ShowImagePreview && IsImageFitToPanel;
+    public bool ShowImageZoomMode => ShowImagePreview && !IsImageFitToPanel;
+    public double ScaledImageWidth => ImageWidth > 0 ? Math.Max(1.0, Math.Round(ImageWidth * ImageZoom)) : double.NaN;
+    public double ScaledImageHeight => ImageHeight > 0 ? Math.Max(1.0, Math.Round(ImageHeight * ImageZoom)) : double.NaN;
+    public string ImageZoomLabel => IsImageFitToPanel ? "Fit" : $"{Math.Round(ImageZoom * 100):0}%";
+    public string ImageDimensionsText => ImageWidth > 0 && ImageHeight > 0 ? $"{ImageWidth} × {ImageHeight} px" : string.Empty;
+
+    public bool CanEdit => !IsBinary && !IsImage && !IsTruncated && !IsRemote;
     public bool IsReadOnly => !IsEditMode || !CanEdit;
     public string EditDisabledReason => IsRemote
         ? "Remote SSH files are currently read-only."
-        : (IsBinary
-            ? "Binary files cannot be edited."
-            : (IsTruncated ? "Files larger than 1.5 MB are truncated and read-only." : string.Empty));
+        : (IsImage
+            ? "Image preview cannot be edited as text."
+            : (IsBinary
+                ? "Binary files cannot be edited."
+                : (IsTruncated ? "Files larger than 1.5 MB are truncated and read-only." : string.Empty)));
     public string EditModeTooltip => IsEditMode
         ? "Switch to Read-Only"
         : (CanEdit ? "Edit file inline" : EditDisabledReason);
     public string EditModeLabel => IsEditMode ? "Editing" : "Read-Only";
     public IBrush EditToggleForeground => IsEditMode ? ActiveEditFg : InactiveFg;
-    public string EditorFooterHint => IsEditMode
-        ? "Editing · Ctrl+S save · Ctrl+L quote"
-        : (CanEdit ? "Read-Only · Click Edit to modify · Ctrl+L quote" : EditDisabledReason);
+    public string EditorFooterHint => IsImage
+        ? "Image preview · Use Fit / Zoom controls"
+        : (IsEditMode
+            ? "Editing · Ctrl+S save · Ctrl+L quote"
+            : (CanEdit ? "Read-Only · Click Edit to modify · Ctrl+L quote" : EditDisabledReason));
 
     public bool HasLineRangeBadge => HighlightStartLine is >= 1;
     public string LineRangeBadge => HighlightStartLine is { } start && start >= 1
@@ -1365,10 +1379,87 @@ public sealed partial class OpenedFileTabViewModel : ObservableObject
         }
     }
 
-    partial void OnIsBinaryChanged(bool value) => NotifyEditStateChanged();
+    partial void OnIsBinaryChanged(bool value)
+    {
+        NotifyEditStateChanged();
+        NotifyImagePreviewChanged();
+    }
+
+    partial void OnIsImageChanged(bool value)
+    {
+        NotifyEditStateChanged();
+        NotifyImagePreviewChanged();
+    }
+
+    partial void OnImagePreviewBitmapChanged(Bitmap? value) => NotifyImagePreviewChanged();
+    partial void OnImageWidthChanged(int value) => NotifyImagePreviewChanged();
+    partial void OnImageHeightChanged(int value) => NotifyImagePreviewChanged();
+    partial void OnImageZoomChanged(double value) => NotifyImagePreviewChanged();
+    partial void OnIsImageFitToPanelChanged(bool value) => NotifyImagePreviewChanged();
     partial void OnIsTruncatedChanged(bool value) => NotifyEditStateChanged();
     partial void OnIsEditModeChanged(bool value) => NotifyEditStateChanged();
     partial void OnIsDirtyChanged(bool value) => NotifyEditStateChanged();
+
+    private void NotifyImagePreviewChanged()
+    {
+        OnPropertyChanged(nameof(ShowImagePreview));
+        OnPropertyChanged(nameof(ShowBinaryFallback));
+        OnPropertyChanged(nameof(ShowImageFitMode));
+        OnPropertyChanged(nameof(ShowImageZoomMode));
+        OnPropertyChanged(nameof(ScaledImageWidth));
+        OnPropertyChanged(nameof(ScaledImageHeight));
+        OnPropertyChanged(nameof(ImageZoomLabel));
+        OnPropertyChanged(nameof(ImageDimensionsText));
+    }
+
+    public void SetImagePreview(Bitmap? nextBitmap, int width, int height, string formatLabel, string statusNote)
+    {
+        if (_disposed)
+        {
+            nextBitmap?.Dispose();
+            return;
+        }
+
+        // Tukar referensi sebelum membuang bitmap lama agar kontrol <Image> tidak membaca bitmap ter-dispose
+        var oldBitmap = ImagePreviewBitmap;
+        ImagePreviewBitmap = nextBitmap;
+        oldBitmap?.Dispose();
+
+        ImageWidth = Math.Max(0, width);
+        ImageHeight = Math.Max(0, height);
+        ImageFormatLabel = formatLabel ?? string.Empty;
+        IsImage = nextBitmap is not null;
+        IsBinary = true;
+        IsTruncated = false;
+        IsEditMode = false;
+        IsDirty = false;
+        SavedContent = string.Empty;
+        Content = string.Empty;
+        StatusNote = statusNote;
+        NotifyImagePreviewChanged();
+        NotifyEditStateChanged();
+    }
+
+    public void ClearImagePreview()
+    {
+        var oldBitmap = ImagePreviewBitmap;
+        ImagePreviewBitmap = null;
+        oldBitmap?.Dispose();
+        ImageWidth = 0;
+        ImageHeight = 0;
+        ImageFormatLabel = string.Empty;
+        IsImage = false;
+        IsImageFitToPanel = true;
+        ImageZoom = 1.0;
+        NotifyImagePreviewChanged();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        ClearImagePreview();
+    }
 
     private void NotifyEditStateChanged()
     {

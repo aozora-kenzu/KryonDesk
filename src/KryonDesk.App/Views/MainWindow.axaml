@@ -1106,7 +1106,7 @@
                 </Grid>
               </Border>
 
-              <!-- Editor / Binary Notice -->
+              <!-- Editor / Image Overview / Binary Notice -->
               <Grid Grid.Row="3" IsVisible="{Binding HasOpenedFiles}">
                 <controls:FilePreviewEditorControl IsVisible="{Binding ShowSidePanelFileEditor}"
                                                    Text="{Binding SelectedOpenedFile.Content, Mode=TwoWay}"
@@ -1118,7 +1118,92 @@
                                                    IsReadOnly="{Binding SelectedOpenedFile.IsReadOnly}"
                                                    SaveCommand="{Binding SaveSelectedOpenedFileCommand}"
                                                    QuoteSelectionCommand="{Binding QuoteFileSelectionToChatCommand}" />
-                <StackPanel IsVisible="{Binding SelectedOpenedFile.IsBinary}"
+
+                <!-- Interactive Image Overview (PNG/JPG/WEBP/GIF/BMP/ICO) -->
+                <Grid RowDefinitions="Auto,*" IsVisible="{Binding ShowSidePanelImagePreview}">
+                  <Border Grid.Row="0"
+                          Background="#101015"
+                          BorderBrush="{DynamicResource BgDividerHoverBrush}"
+                          BorderThickness="0,0,0,1"
+                          Padding="10,5">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                      <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                        <Border Background="#181822" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="5,1">
+                          <TextBlock Text="{Binding SelectedOpenedFile.ImageFormatLabel}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AccentBlueBrush}" />
+                        </Border>
+                        <TextBlock Text="{Binding SelectedOpenedFile.ImageDimensionsText}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                        <Button Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22"
+                                ToolTip.Tip="Zoom out" AutomationProperties.Name="Zoom out"
+                                Command="{Binding ZoomOutOpenedImageCommand}">
+                          <controls:SvgIcon IconName="minus" Width="11" Height="11" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        </Button>
+                        <Button Classes="OutlineBtn" Padding="7,2" MinHeight="22"
+                                ToolTip.Tip="Toggle Fit / 100%" AutomationProperties.Name="Toggle Fit or 100% zoom"
+                                Command="{Binding ToggleOpenedImageFitModeCommand}">
+                          <TextBlock Text="{Binding SelectedOpenedFile.ImageZoomLabel}" FontSize="10" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        </Button>
+                        <Button Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22"
+                                ToolTip.Tip="Zoom in" AutomationProperties.Name="Zoom in"
+                                Command="{Binding ZoomInOpenedImageCommand}">
+                          <controls:SvgIcon IconName="plus" Width="11" Height="11" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        </Button>
+                        <Button Classes="OutlineBtn" Padding="6,2" MinHeight="22"
+                                ToolTip.Tip="Actual size (100%)" AutomationProperties.Name="Actual size (100%)"
+                                Command="{Binding SetOpenedImageActualSizeCommand}">
+                          <TextBlock Text="1:1" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        </Button>
+                        <Button Classes="IconBtn" Padding="4" MinWidth="22" MinHeight="22"
+                                IsVisible="{Binding IsChatView}"
+                                ToolTip.Tip="Open image lightbox" AutomationProperties.Name="Open image lightbox"
+                                Command="{Binding OpenOpenedImageInLightboxCommand}">
+                          <controls:SvgIcon IconName="full-screen" Width="11" Height="11" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        </Button>
+                      </StackPanel>
+                    </Grid>
+                  </Border>
+
+                  <Grid Grid.Row="1" Background="#09090d">
+                    <Button IsVisible="{Binding SelectedOpenedFile.ShowImageFitMode}"
+                            HorizontalAlignment="Stretch"
+                            VerticalAlignment="Stretch"
+                            HorizontalContentAlignment="Center"
+                            VerticalContentAlignment="Center"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Padding="14"
+                            Cursor="Hand"
+                            ToolTip.Tip="Click to toggle zoom / inspect"
+                            AutomationProperties.Name="Preview image"
+                            Command="{Binding ToggleOpenedImageFitModeCommand}">
+                      <Border BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="6" ClipToBounds="True">
+                        <Image Source="{Binding SelectedOpenedFile.ImagePreviewBitmap}"
+                               Stretch="Uniform"
+                               StretchDirection="DownOnly" />
+                      </Border>
+                    </Button>
+
+                    <ScrollViewer IsVisible="{Binding SelectedOpenedFile.ShowImageZoomMode}"
+                                  HorizontalScrollBarVisibility="Auto"
+                                  VerticalScrollBarVisibility="Auto">
+                      <Border Margin="14"
+                              BorderBrush="{DynamicResource BorderSubtleBrush}"
+                              BorderThickness="1"
+                              CornerRadius="6"
+                              ClipToBounds="True"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center">
+                        <Image Source="{Binding SelectedOpenedFile.ImagePreviewBitmap}"
+                               Width="{Binding SelectedOpenedFile.ScaledImageWidth}"
+                               Height="{Binding SelectedOpenedFile.ScaledImageHeight}"
+                               Stretch="Fill" />
+                      </Border>
+                    </ScrollViewer>
+                  </Grid>
+                </Grid>
+
+                <StackPanel IsVisible="{Binding ShowSidePanelBinaryNotice}"
                             Spacing="10"
                             HorizontalAlignment="Center"
                             VerticalAlignment="Center"

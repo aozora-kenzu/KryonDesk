@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using KryonDesk.Core.Agent;
@@ -32,8 +33,12 @@ public sealed partial class MainWindowViewModel
     public bool HasOpenedFiles => OpenedFileTabs.Count > 0;
     public int OpenedFilesCount => OpenedFileTabs.Count;
     public bool HasDirtyOpenedFiles => OpenedFileTabs.Any(t => t.IsDirty);
-    public bool ShowSidePanelFileEditor => !IsEditorView && SelectedOpenedFile is { IsBinary: false };
-    public bool ShowFullEditorControl => IsEditorView && SelectedOpenedFile is { IsBinary: false };
+    public bool ShowSidePanelFileEditor => !IsEditorView && SelectedOpenedFile is { IsBinary: false, IsImage: false };
+    public bool ShowFullEditorControl => IsEditorView && SelectedOpenedFile is { IsBinary: false, IsImage: false };
+    public bool ShowSidePanelImagePreview => !IsEditorView && SelectedOpenedFile is { ShowImagePreview: true };
+    public bool ShowFullEditorImagePreview => IsEditorView && SelectedOpenedFile is { ShowImagePreview: true };
+    public bool ShowSidePanelBinaryNotice => !IsEditorView && SelectedOpenedFile is { ShowBinaryFallback: true };
+    public bool ShowFullEditorBinaryNotice => IsEditorView && SelectedOpenedFile is { ShowBinaryFallback: true };
     public bool ShowFileBrowserPane => IsFileBrowserOpen || !HasOpenedFiles;
     public bool HasFileBrowserStatus => !string.IsNullOrWhiteSpace(FileBrowserStatusText);
     public IBrush FilesTabForeground => IsFilesTab ? SolidColorBrush.Parse("#f3f4f6") : SolidColorBrush.Parse("#9a9aa6");
@@ -55,6 +60,10 @@ public sealed partial class MainWindowViewModel
         OnPropertyChanged(nameof(HasDirtyOpenedFiles));
         OnPropertyChanged(nameof(ShowSidePanelFileEditor));
         OnPropertyChanged(nameof(ShowFullEditorControl));
+        OnPropertyChanged(nameof(ShowSidePanelImagePreview));
+        OnPropertyChanged(nameof(ShowFullEditorImagePreview));
+        OnPropertyChanged(nameof(ShowSidePanelBinaryNotice));
+        OnPropertyChanged(nameof(ShowFullEditorBinaryNotice));
         OnPropertyChanged(nameof(ShowFileBrowserPane));
     }
 
@@ -440,10 +449,25 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
-        if (!LocalFilePreviewHelper.TryReadTextPreview(fullPath, out var content, out var statusNote, out var isBinary, out var isTruncated))
+        Bitmap? loadedBitmap = null;
+        int imgWidth = 0;
+        int imgHeight = 0;
+        string imgFormat = string.Empty;
+        string content = string.Empty;
+        string statusNote = string.Empty;
+        bool isBinary = false;
+        bool isTruncated = false;
+
+        var isLoadedImage = LocalFilePreviewHelper.IsSupportedImageFile(fullPath) &&
+                            TryLoadLocalImageForTab(fullPath, out loadedBitmap, out imgWidth, out imgHeight, out imgFormat, out statusNote);
+
+        if (!isLoadedImage)
         {
-            ShowToast(statusNote, "warn");
-            return;
+            if (!LocalFilePreviewHelper.TryReadTextPreview(fullPath, out content, out statusNote, out isBinary, out isTruncated))
+            {
+                ShowToast(statusNote, "warn");
+                return;
+            }
         }
 
         var safeStart = startLine is >= 1 ? startLine : null;
@@ -456,9 +480,14 @@ public sealed partial class MainWindowViewModel
 
         if (existing is not null)
         {
-            // Pertahankan perubahan belum tersimpan bila user mengklik ulang file yang sedang diedit
-            if (!existing.IsDirty)
+            if (isLoadedImage)
             {
+                existing.SetImagePreview(loadedBitmap, imgWidth, imgHeight, imgFormat, statusNote);
+            }
+            else if (!existing.IsDirty)
+            {
+                // Pertahankan perubahan belum tersimpan bila user mengklik ulang file yang sedang diedit
+                existing.ClearImagePreview();
                 existing.SavedContent = content;
                 existing.Content = content;
                 existing.StatusNote = statusNote;
@@ -479,16 +508,25 @@ public sealed partial class MainWindowViewModel
 
             var tab = new OpenedFileTabViewModel(fullPath, breadcrumb, badge.Glyph, badge.ColorHex)
             {
-                SavedContent = content,
-                Content = content,
-                StatusNote = statusNote,
-                IsBinary = isBinary,
-                IsTruncated = isTruncated,
-                IsDirty = false,
                 HighlightStartLine = safeStart,
                 HighlightEndLine = safeEnd,
                 ScrollTriggerVersion = 1
             };
+
+            if (isLoadedImage)
+            {
+                tab.SetImagePreview(loadedBitmap, imgWidth, imgHeight, imgFormat, statusNote);
+            }
+            else
+            {
+                tab.SavedContent = content;
+                tab.Content = content;
+                tab.StatusNote = statusNote;
+                tab.IsBinary = isBinary;
+                tab.IsTruncated = isTruncated;
+                tab.IsDirty = false;
+            }
+
             OpenedFileTabs.Add(tab);
             SelectedOpenedFile = tab;
         }
@@ -560,10 +598,113 @@ public sealed partial class MainWindowViewModel
         }
 
         NotifyOpenedFileState();
+        // Dispose tab setelah dilepas dari UI agar kontrol <Image> tidak membaca bitmap ter-dispose
+        tab.Dispose();
         if (OpenedFileTabs.Count == 0 && IsEditorView)
         {
             ActiveView = "Chat";
         }
+    }
+
+    private bool TryLoadLocalImageForTab(
+        string fullPath,
+        out Bitmap? bitmap,
+        out int width,
+        out int height,
+        out string formatLabel,
+        out string statusNote)
+    {
+        bitmap = null;
+        width = 0;
+        height = 0;
+        formatLabel = string.Empty;
+        statusNote = string.Empty;
+
+        if (!LocalFilePreviewHelper.TryReadImageBytes(fullPath, out var bytes, out formatLabel, out statusNote))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var ms = new MemoryStream(bytes);
+            var loaded = new Bitmap(ms);
+            bitmap = loaded;
+            width = loaded.PixelSize.Width;
+            height = loaded.PixelSize.Height;
+            statusNote = $"{formatLabel} · {width} × {height} px · {LocalFilePreviewHelper.FormatFileSize(bytes.Length)}";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            bitmap?.Dispose();
+            bitmap = null;
+            statusNote = $"Unable to decode image: {ex.Message}";
+            _log.Warn("FileViewer", $"Image decode failed for '{fullPath}': {ex.Message}");
+            return false;
+        }
+    }
+
+    [RelayCommand]
+    private void ZoomInOpenedImage()
+    {
+        var tab = SelectedOpenedFile;
+        if (tab is not { ShowImagePreview: true }) return;
+        tab.IsImageFitToPanel = false;
+        tab.ImageZoom = Math.Clamp(Math.Round((tab.ImageZoom + 0.25) * 4.0) / 4.0, 0.25, 4.0);
+    }
+
+    [RelayCommand]
+    private void ZoomOutOpenedImage()
+    {
+        var tab = SelectedOpenedFile;
+        if (tab is not { ShowImagePreview: true }) return;
+        tab.IsImageFitToPanel = false;
+        tab.ImageZoom = Math.Clamp(Math.Round((tab.ImageZoom - 0.25) * 4.0) / 4.0, 0.25, 4.0);
+    }
+
+    [RelayCommand]
+    private void ToggleOpenedImageFitMode()
+    {
+        var tab = SelectedOpenedFile;
+        if (tab is not { ShowImagePreview: true }) return;
+        if (tab.IsImageFitToPanel)
+        {
+            tab.IsImageFitToPanel = false;
+            tab.ImageZoom = 1.0;
+        }
+        else
+        {
+            tab.IsImageFitToPanel = true;
+        }
+    }
+
+    [RelayCommand]
+    private void SetOpenedImageActualSize()
+    {
+        var tab = SelectedOpenedFile;
+        if (tab is not { ShowImagePreview: true }) return;
+        tab.IsImageFitToPanel = false;
+        tab.ImageZoom = 1.0;
+    }
+
+    [RelayCommand]
+    private void OpenOpenedImageInLightbox()
+    {
+        var tab = SelectedOpenedFile;
+        if (tab is not { ShowImagePreview: true } || tab.IsRemote) return;
+        if (!TryLoadLocalImageForTab(tab.FullPath, out var fullBitmap, out _, out _, out _, out var statusNote) || fullBitmap is null)
+        {
+            ShowToast(statusNote, "warn");
+            return;
+        }
+
+        var oldBitmap = PreviewImageBitmap;
+        PreviewImageBitmap = fullBitmap;
+        oldBitmap?.Dispose();
+        PreviewImageTitle = tab.FileName;
+        PreviewImageSubtitle = statusNote;
+        IsImagePreviewOpen = true;
     }
 
     [RelayCommand]
@@ -704,6 +845,15 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
+        if (LocalFilePreviewHelper.IsSupportedImageFile(tab.FullPath) &&
+            TryLoadLocalImageForTab(tab.FullPath, out var refreshedBitmap, out var rw, out var rh, out var rFmt, out var rNote))
+        {
+            tab.SetImagePreview(refreshedBitmap, rw, rh, rFmt, rNote);
+            NotifyOpenedFileState();
+            ShowToast($"Refreshed '{tab.FileName}'.", "info");
+            return;
+        }
+
         if (!LocalFilePreviewHelper.TryReadTextPreview(tab.FullPath, out var localContent, out var localStatus, out var localBinary, out var localTruncated))
         {
             tab.StatusNote = localStatus;
@@ -711,11 +861,12 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
+        tab.ClearImagePreview();
         tab.IsBinary = localBinary;
         tab.IsTruncated = localTruncated;
         tab.MarkSaved(localContent, localStatus);
         tab.ScrollTriggerVersion++;
-        OnPropertyChanged(nameof(HasDirtyOpenedFiles));
+        NotifyOpenedFileState();
         ShowToast($"Refreshed '{tab.FileName}'.", "info");
     }
 
@@ -845,13 +996,21 @@ public sealed partial class MainWindowViewModel
                 continue;
             }
 
-            if (restoredSet.Contains(tabFull) &&
-                LocalFilePreviewHelper.TryReadTextPreview(tabFull, out var content, out var statusNote, out var isBinary, out var isTruncated))
+            if (restoredSet.Contains(tabFull))
             {
-                tab.IsBinary = isBinary;
-                tab.IsTruncated = isTruncated;
-                tab.MarkSaved(content, statusNote);
-                tab.ScrollTriggerVersion++;
+                if (LocalFilePreviewHelper.IsSupportedImageFile(tabFull) &&
+                    TryLoadLocalImageForTab(tabFull, out var rBmp, out var rw, out var rh, out var rFmt, out var rStatus))
+                {
+                    tab.SetImagePreview(rBmp, rw, rh, rFmt, rStatus);
+                }
+                else if (LocalFilePreviewHelper.TryReadTextPreview(tabFull, out var content, out var statusNote, out var isBinary, out var isTruncated))
+                {
+                    tab.ClearImagePreview();
+                    tab.IsBinary = isBinary;
+                    tab.IsTruncated = isTruncated;
+                    tab.MarkSaved(content, statusNote);
+                    tab.ScrollTriggerVersion++;
+                }
             }
         }
 

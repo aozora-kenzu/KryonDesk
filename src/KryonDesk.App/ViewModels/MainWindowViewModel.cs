@@ -1781,6 +1781,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         ChatMessageWindowHelper.ClearAndDispose(Messages);
         ChatMessageWindowHelper.ClearAndDispose(Attachments);
 
+        var openTabs = OpenedFileTabs.ToList();
+        SelectedOpenedFile = null;
+        OpenedFileTabs.Clear();
+        foreach (var tab in openTabs)
+        {
+            tab.Dispose();
+        }
+
         var oldPreview = PreviewImageBitmap;
         PreviewImageBitmap = null;
         oldPreview?.Dispose();

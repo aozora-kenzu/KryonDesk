@@ -395,16 +395,6 @@
                       </ItemsControl.ItemTemplate>
                     </ItemsControl>
 
-                    <!-- Live streaming indicator below text -->
-                    <StackPanel IsVisible="{Binding IsStreamingAndHasContent}"
-                                Orientation="Horizontal"
-                                Spacing="6"
-                                Margin="2,2,0,0"
-                                VerticalAlignment="Center">
-                      <controls:OrbitingDotsLoader IsVisible="{Binding IsStreamingAndHasContent}" Width="20" Height="12" VerticalAlignment="Center" />
-                      <TextBlock Text="Streaming..." FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                    </StackPanel>
-
                     <!-- Collapsible File Changes Card (gaya Antigravity, tanpa tombol Review) -->
                     <Border IsVisible="{Binding HasDiffs}"
                             Background="#0e0e12"

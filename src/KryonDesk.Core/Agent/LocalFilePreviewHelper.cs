@@ -6,7 +6,87 @@ namespace KryonDesk.Core.Agent;
 public static class LocalFilePreviewHelper
 {
     public const int MaxPreviewBytes = 1_500_000; // 1.5 MB
+    public const long MaxImagePreviewBytes = 25L * 1024 * 1024; // 25 MB
     private const int BinaryProbeLength = 8_192;
+
+    private static readonly HashSet<string> SupportedImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".ico"
+    };
+
+    public static bool IsSupportedImageFile(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+        return SupportedImageExtensions.Contains(Path.GetExtension(path));
+    }
+
+    public static bool TryReadImageBytes(
+        string fullPath,
+        out byte[] bytes,
+        out string formatLabel,
+        out string statusNote,
+        long maxBytes = MaxImagePreviewBytes)
+    {
+        bytes = [];
+        formatLabel = string.Empty;
+        statusNote = string.Empty;
+
+        if (string.IsNullOrWhiteSpace(fullPath) || !File.Exists(fullPath))
+        {
+            statusNote = "File not found.";
+            return false;
+        }
+
+        if (!IsSupportedImageFile(fullPath))
+        {
+            statusNote = "Unsupported image format.";
+            return false;
+        }
+
+        var ext = Path.GetExtension(fullPath).TrimStart('.').ToUpperInvariant();
+        formatLabel = ext == "JPG" ? "JPEG" : ext;
+
+        try
+        {
+            using var fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            if (fs.Length <= 0)
+            {
+                statusNote = "Image file is empty (0 B).";
+                return false;
+            }
+            if (fs.Length > maxBytes)
+            {
+                statusNote = $"Image exceeds preview limit ({FormatFileSize(fs.Length)} > {FormatFileSize(maxBytes)}).";
+                return false;
+            }
+
+            var buf = new byte[fs.Length];
+            var totalRead = 0;
+            while (totalRead < buf.Length)
+            {
+                var read = fs.Read(buf, totalRead, buf.Length - totalRead);
+                if (read == 0) break;
+                totalRead += read;
+            }
+
+            if (totalRead != buf.Length)
+            {
+                Array.Resize(ref buf, totalRead);
+            }
+
+            bytes = buf;
+            statusNote = $"{formatLabel} image ({FormatFileSize(bytes.Length)})";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            statusNote = $"Unable to read image: {ex.Message}";
+            return false;
+        }
+    }
 
     public static string FormatBreadcrumb(string fullPath, string? workspaceRoot)
     {

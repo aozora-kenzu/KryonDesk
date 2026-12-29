@@ -521,7 +521,7 @@ public sealed class AgyAcpClient
             using var cancelReg = ct.Register(() => _ = session.CancelAsync());
             try
             {
-                await session.SendRequestAsync("session/prompt", promptParams, TimeSpan.FromMinutes(15), ct);
+                await session.SendPromptRequestAsync("session/prompt", promptParams, TimeSpan.FromMinutes(15), TimeSpan.FromHours(3), ct);
                 var flushed = subagentFilter.Flush();
                 EmitCleanDelta(titleFilter.ProcessDelta(flushed));
                 EmitCleanDelta(titleFilter.Flush());
@@ -1765,6 +1765,7 @@ public sealed class AgyAcpClient
         private long _nextId;
         private int _disposed;
         private volatile string? _readerExitError;
+        private AcpActivityTimeout? _activePromptTimeout;
 
         public string SessionId { get; set; } = string.Empty;
         public List<(string Id, string DisplayName)> AvailableModels { get; set; } = [];
@@ -1818,6 +1819,56 @@ public sealed class AgyAcpClient
                 finally { _inFlightHandlers.TryRemove(hid, out _); }
             });
             _inFlightHandlers[hid] = task;
+        }
+
+        public async Task<JsonElement?> SendPromptRequestAsync(
+            string method,
+            JsonObject paramsObj,
+            TimeSpan idleTimeout,
+            TimeSpan maxTotalTimeout,
+            CancellationToken ct)
+        {
+            if (_readerExitError is { } earlyExit)
+            {
+                throw new InvalidOperationException(earlyExit);
+            }
+
+            var id = Interlocked.Increment(ref _nextId);
+            var tcs = new TaskCompletionSource<JsonElement?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _pending[id] = tcs;
+
+            if (_readerExitError is { } postRegExit)
+            {
+                _pending.TryRemove(id, out _);
+                throw new InvalidOperationException(postRegExit);
+            }
+
+            var payload = new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = id,
+                ["method"] = method,
+                ["params"] = paramsObj
+            };
+
+            using var activityTimeout = new AcpActivityTimeout(
+                $"ACP request '{method}'",
+                idleTimeout,
+                maxTotalTimeout,
+                ex => tcs.TrySetException(ex));
+
+            Volatile.Write(ref _activePromptTimeout, activityTimeout);
+            try
+            {
+                await WriteLineAsync(payload.ToJsonString(), ct);
+                using var userReg = ct.Register(() => tcs.TrySetCanceled(ct));
+                return await tcs.Task;
+            }
+            finally
+            {
+                Interlocked.CompareExchange(ref _activePromptTimeout, null, activityTimeout);
+                _pending.TryRemove(id, out _);
+            }
         }
 
         public async Task<JsonElement?> SendRequestAsync(string method, JsonObject paramsObj, TimeSpan timeout, CancellationToken ct)
@@ -1937,6 +1988,7 @@ public sealed class AgyAcpClient
                     }
                     using (doc)
                     {
+                        Volatile.Read(ref _activePromptTimeout)?.Touch();
                         var root = doc.RootElement;
                         var hasMethod = root.TryGetProperty("method", out var mEl) && mEl.ValueKind == JsonValueKind.String;
                         var hasInboundId = root.TryGetProperty("id", out var idEl) && idEl.ValueKind is JsonValueKind.Number or JsonValueKind.String;
@@ -2085,6 +2137,8 @@ public sealed class AgyAcpClient
             var options = paramsEl.TryGetProperty("options", out var opts) ? opts : default;
 
             string? chosen = null;
+            var activeTimeout = Volatile.Read(ref _activePromptTimeout);
+            activeTimeout?.PauseForApproval();
             try
             {
                 if (PermissionHandler is not null)
@@ -2100,6 +2154,10 @@ public sealed class AgyAcpClient
             {
                 _log.Warn("AgyACP", $"Permission handler failed for '{toolTitle}': {ex.Message}");
                 chosen = null;
+            }
+            finally
+            {
+                activeTimeout?.ResumeAfterApproval();
             }
 
             var outcome = string.IsNullOrWhiteSpace(chosen)

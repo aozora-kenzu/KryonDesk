@@ -180,4 +180,44 @@ public sealed class MarkdownFileLinksAndBadgesTests
             try { Directory.Delete(dir, true); } catch { }
         }
     }
+
+    [Fact]
+    public void LocalFilePreviewHelper_ImageHelpers_ValidateFormatAndSizeAndReadBytes()
+    {
+        Assert.True(LocalFilePreviewHelper.IsSupportedImageFile("hero.png"));
+        Assert.True(LocalFilePreviewHelper.IsSupportedImageFile("photo.JPG"));
+        Assert.True(LocalFilePreviewHelper.IsSupportedImageFile("icon.ico"));
+        Assert.True(LocalFilePreviewHelper.IsSupportedImageFile("anim.webp"));
+        Assert.False(LocalFilePreviewHelper.IsSupportedImageFile("app.exe"));
+        Assert.False(LocalFilePreviewHelper.IsSupportedImageFile("notes.md"));
+        Assert.False(LocalFilePreviewHelper.IsSupportedImageFile(""));
+
+        var dir = Path.Combine(Path.GetTempPath(), $"kryon-img-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            Assert.False(LocalFilePreviewHelper.TryReadImageBytes(Path.Combine(dir, "missing.png"), out _, out _, out var missingNote));
+            Assert.Contains("not found", missingNote, StringComparison.OrdinalIgnoreCase);
+
+            var txtPath = Path.Combine(dir, "file.txt");
+            File.WriteAllText(txtPath, "not image");
+            Assert.False(LocalFilePreviewHelper.TryReadImageBytes(txtPath, out _, out _, out var unsupNote));
+            Assert.Contains("Unsupported", unsupNote, StringComparison.OrdinalIgnoreCase);
+
+            var jpgPath = Path.Combine(dir, "sample.jpg");
+            byte[] payload = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46];
+            File.WriteAllBytes(jpgPath, payload);
+            Assert.True(LocalFilePreviewHelper.TryReadImageBytes(jpgPath, out var bytes, out var fmt, out var note));
+            Assert.Equal("JPEG", fmt);
+            Assert.Equal(payload, bytes);
+            Assert.Contains("JPEG", note);
+
+            Assert.False(LocalFilePreviewHelper.TryReadImageBytes(jpgPath, out _, out _, out var tooBigNote, maxBytes: 4));
+            Assert.Contains("exceeds preview limit", tooBigNote, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
 }

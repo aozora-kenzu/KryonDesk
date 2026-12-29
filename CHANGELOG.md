@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-29
+Side Panel image overview, activity-based ACP timeout & cleaner streaming.
+
+### Added
+- **Interactive Image Overview in Side Panel `Files` & Full `Editor` (`LocalFilePreviewHelper`, `OpenedFileTabViewModel`, `MainWindowViewModel.FileViewer`, `MainWindow.axaml`, `EditorView.axaml`):** Added native preview support for `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.bmp`, and `.ico` files (up to 25 MB via non-locking `FileShare.ReadWrite`) featuring format badges, pixel dimensions (`W × H px`), Fit/Zoom controls (`−`, `Fit/%`, `+`, `1:1`), Lightbox inspection from Chat View, Refresh and `/rewind` sync, plus leak-free `Bitmap` disposal (`IDisposable`).
+
+### Changed
+- **Cleaner Antigravity-Style Streaming Indicator (`ChatView.axaml`, `UiModels.cs`):** Removed the redundant `"Streaming..."` text row and `OrbitingDotsLoader` displayed beneath actively streaming assistant prose, keeping the `"Thinking..."` placeholder, composer busy bar, and red **Stop** button intact.
+
+### Fixed
+- **Long-Running ACP `session/prompt` Timeouts (`AcpActivityTimeout`, `AgyAcpClient`, `CopilotAcpClient`):** Replaced the fixed 900s wall-clock timeout on `session/prompt` with an activity-based timeout watcher that resets on every inbound ACP JSON event, pauses cleanly while awaiting user permission approval, enforces a 15-minute inactivity threshold, and applies a 3-hour total safety cap so large multi-step agent tasks complete without premature interruption.
+
 ## [2.1.9] - 2026-12-27
 Hybrid file editor, live Appearance themes, rewind fixes & icon polish.
 
