@@ -8,6 +8,7 @@ public sealed class AcpActivityTimeout : IDisposable
     private readonly TimeSpan _idleTimeout;
     private readonly TimeSpan _maxTotalTimeout;
     private readonly Action<TimeoutException> _onTimedOut;
+    private readonly Func<long> _clockMs;
     private readonly long _startedTicks;
     private long _lastActivityTicks;
     private int _approvalPauseCount;
@@ -20,13 +21,15 @@ public sealed class AcpActivityTimeout : IDisposable
         TimeSpan idleTimeout,
         TimeSpan maxTotalTimeout,
         Action<TimeoutException> onTimedOut,
-        TimeSpan? pollInterval = null)
+        TimeSpan? pollInterval = null,
+        Func<long>? clockMsProvider = null)
     {
         _label = string.IsNullOrWhiteSpace(label) ? "ACP request" : label;
         _idleTimeout = idleTimeout > TimeSpan.Zero ? idleTimeout : TimeSpan.FromMinutes(15);
         _maxTotalTimeout = maxTotalTimeout;
         _onTimedOut = onTimedOut ?? throw new ArgumentNullException(nameof(onTimedOut));
-        _startedTicks = Environment.TickCount64;
+        _clockMs = clockMsProvider ?? DefaultClockMs;
+        _startedTicks = _clockMs();
         _lastActivityTicks = _startedTicks;
 
         var interval = pollInterval ?? ComputeDefaultPollInterval(_idleTimeout);
@@ -36,7 +39,7 @@ public sealed class AcpActivityTimeout : IDisposable
     public void Touch()
     {
         if (Volatile.Read(ref _disposed) != 0) return;
-        Interlocked.Exchange(ref _lastActivityTicks, Environment.TickCount64);
+        Interlocked.Exchange(ref _lastActivityTicks, _clockMs());
     }
 
     public void PauseForApproval()
@@ -60,6 +63,9 @@ public sealed class AcpActivityTimeout : IDisposable
         Touch();
     }
 
+    // Hook internal agar unit test dapat mengevaluasi timeout secara deterministik tanpa menunggu wall-clock
+    internal void EvaluateNow() => CheckElapsed(null);
+
     private void CheckElapsed(object? _)
     {
         if (Volatile.Read(ref _disposed) != 0 || Volatile.Read(ref _triggered) != 0)
@@ -67,7 +73,7 @@ public sealed class AcpActivityTimeout : IDisposable
             return;
         }
 
-        var now = Environment.TickCount64;
+        var now = _clockMs();
 
         if (_maxTotalTimeout != Timeout.InfiniteTimeSpan &&
             _maxTotalTimeout > TimeSpan.Zero &&
@@ -99,6 +105,8 @@ public sealed class AcpActivityTimeout : IDisposable
         try { _timer.Change(Timeout.Infinite, Timeout.Infinite); } catch { }
         _onTimedOut(ex);
     }
+
+    private static long DefaultClockMs() => Environment.TickCount64;
 
     private static TimeSpan ComputeDefaultPollInterval(TimeSpan idleTimeout)
     {
