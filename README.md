@@ -163,7 +163,7 @@ If KryonDesk helps your daily workflow, consider supporting its development (inc
 - **Developer:** Aozora Kenzu
 - **Organization:** AKZ Team
 - **Email:** [aozora@botsec.dev](mailto:aozora@botsec.dev)
-- **Website:** [https://botsec.dev](https://botsec.dev)
+- **Website:** [https://akzhub.dev](https://akzhub.dev)
 - **Telegram:** [@AozoraKZ](https://t.me/AozoraKZ)
 - **Repository:** [https://github.com/aozora-kenzu/KryonDesk](https://github.com/aozora-kenzu/KryonDesk)
 
