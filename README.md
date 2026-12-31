@@ -27,6 +27,7 @@
   <a href="https://akzhub.dev"><img src="https://badges.botsec.dev/badge/Website-58a6ff?logo=googlechrome&amp;logoColor=white" alt="Website" /></a>
   <a href="https://sociabuzz.com/akz_team/tribe"><img src="https://badges.botsec.dev/badge/Donate-SociaBuzz-7ACA41?logo=githubsponsors&amp;logoColor=white" alt="Donate on SociaBuzz" /></a>
   <a href="https://bestmcp.it/autonomous-agents/kryondesk/?utm_source=github&amp;utm_medium=readme_badge&amp;utm_campaign=badge"><img src="https://bestmcp.it/badge/github/aozora-kenzu/KryonDesk.svg" alt="Listed on Best MCP" /></a>
+  <a href="https://m8ven.ai/mcp/aozora-kenzu/kryondesk?s=readme"><img src="https://m8ven.ai/badge/mcp/aozora-kenzu/kryondesk" alt="M8ven Score" /></a>
 </p>
 
 <p align="center">
