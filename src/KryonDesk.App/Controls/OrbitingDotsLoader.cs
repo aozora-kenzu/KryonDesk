@@ -55,6 +55,7 @@ public sealed class OrbitingDotsLoader : Control
     private readonly List<Visual> _trackedAncestors = [];
     private MainWindowViewModel? _subscribedVm;
     private bool _isAttached;
+    private bool _cachedCanAnimate = true;
 
     public OrbitingDotsLoader()
     {
@@ -66,7 +67,7 @@ public sealed class OrbitingDotsLoader : Control
         };
         _timer.Tick += (_, _) =>
         {
-            if (!_isAttached || !IsEffectivelyVisible || !IsEnabled || !ShouldAnimate())
+            if (!_isAttached || !IsEffectivelyVisible || !IsEnabled || !_cachedCanAnimate)
             {
                 UpdateTimerState();
                 InvalidateVisual();
@@ -82,6 +83,7 @@ public sealed class OrbitingDotsLoader : Control
         _isAttached = true;
         AttachAncestorVisibilityWatchers();
         AttachAnimationVmWatcher();
+        RefreshCanAnimate();
         UpdateTimerState();
     }
 
@@ -94,10 +96,12 @@ public sealed class OrbitingDotsLoader : Control
         UpdateTimerState();
     }
 
-    private bool ShouldAnimate()
+    private void RefreshCanAnimate()
     {
-        var reducedMotion = TopLevel.GetTopLevel(this)?.DataContext is MainWindowViewModel vm && vm.ReducedMotion;
-        return AppAnimationPolicy.ShouldAnimate(reducedMotion);
+        var reducedMotion = _subscribedVm is not null
+            ? _subscribedVm.ReducedMotion
+            : (TopLevel.GetTopLevel(this)?.DataContext is MainWindowViewModel vm && vm.ReducedMotion);
+        _cachedCanAnimate = AppAnimationPolicy.ShouldAnimate(reducedMotion);
     }
 
     private void AttachAnimationVmWatcher()
@@ -123,6 +127,7 @@ public sealed class OrbitingDotsLoader : Control
     {
         if (e.PropertyName is nameof(MainWindowViewModel.ForceSmoothAnimations) or nameof(MainWindowViewModel.ReducedMotion))
         {
+            RefreshCanAnimate();
             UpdateTimerState();
             InvalidateVisual();
         }
@@ -170,7 +175,8 @@ public sealed class OrbitingDotsLoader : Control
 
     private void UpdateTimerState()
     {
-        var shouldRun = _isAttached && IsEffectivelyVisible && IsEnabled && ShouldAnimate();
+        if (_isAttached) RefreshCanAnimate();
+        var shouldRun = _isAttached && IsEffectivelyVisible && IsEnabled && _cachedCanAnimate;
         if (shouldRun)
         {
             if (!_clock.IsRunning) _clock.Start();
@@ -198,7 +204,7 @@ public sealed class OrbitingDotsLoader : Control
         var waveAmp = Math.Min(h * 0.25, orbitR * 0.76);
 
         // Bila animasi dimatikan (ReducedMotion / OS animation off & ForceSmoothAnimations false), gambar 3 titik statis
-        if (!ShouldAnimate())
+        if (!_cachedCanAnimate)
         {
             for (var i = 0; i < 3; i++)
             {

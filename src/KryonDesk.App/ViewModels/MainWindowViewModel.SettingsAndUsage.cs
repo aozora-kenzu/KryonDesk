@@ -70,12 +70,14 @@ public sealed partial class MainWindowViewModel
         editor.NotifyKeyUpdated();
         editor.StatusText = "Key cleared";
         editor.StatusColorHex = "#fbbf24";
+        NotifyActiveAccountFooterChanged();
         ShowToast($"Cleared API key for '{editor.Name}'.", "info");
     }
 
     [RelayCommand]
     private async Task TestProviderAsync(ProviderEditorViewModel editor)
     {
+        if (editor.IsBusy) return;
         PersistProviderEditor(editor, showToast: false);
         editor.IsBusy = true;
         editor.StatusText = "Testing...";
@@ -103,6 +105,7 @@ public sealed partial class MainWindowViewModel
     [RelayCommand]
     private async Task RefreshProviderModelsAsync(ProviderEditorViewModel editor)
     {
+        if (editor.IsBusy) return;
         PersistProviderEditor(editor, showToast: false);
         editor.IsBusy = true;
         editor.StatusText = "Fetching models...";
@@ -174,16 +177,24 @@ public sealed partial class MainWindowViewModel
     [RelayCommand]
     private void SaveGeneralSettings()
     {
-        _settings.DisplayName = string.IsNullOrWhiteSpace(DisplayName) ? "AKZ" : DisplayName.Trim();
+        var normalizedDisplayName = string.IsNullOrWhiteSpace(DisplayName) ? "AKZ" : DisplayName.Trim();
+        var normalizedIde = string.IsNullOrWhiteSpace(PreferredIdeCommand) ? "zed" : PreferredIdeCommand.Trim();
+        var clampedSteps = Math.Clamp(MaxAgentSteps, 1, 30);
+
+        _settings.DisplayName = normalizedDisplayName;
+        DisplayName = normalizedDisplayName;
         _settings.FontFamily = AppFontCatalog.NormalizeFamilyName(SelectedFontOption?.FamilyName);
         Services.AppFontManager.ApplyFont(_settings.FontFamily);
         _settings.ChatFontSize = AppFontCatalog.NormalizeChatFontSize(ChatFontSize);
         Services.AppFontManager.ApplyChatFontSize(_settings.ChatFontSize);
         _settings.IconColorMode = IconColorModeCatalog.Normalize(SelectedIconColorModeOption?.Mode ?? IconColorMode.Default);
         Services.AppIconThemeManager.ApplyMode(_settings.IconColorMode);
-        _settings.ChatAppearance = ChatAppearanceCatalog.Normalize(_chatAppearance);
+        // Sertakan CustomChatPresets agar ID preset custom tidak ter-reset menjadi "custom"
+        _settings.ChatAppearance = ChatAppearanceCatalog.Normalize(_chatAppearance, _settings.CustomChatPresets);
+        _chatAppearance = _settings.ChatAppearance.Clone();
         Services.AppChatAppearanceManager.Apply(_settings.ChatAppearance);
-        _settings.PreferredIdeCommand = string.IsNullOrWhiteSpace(PreferredIdeCommand) ? "zed" : PreferredIdeCommand.Trim();
+        _settings.PreferredIdeCommand = normalizedIde;
+        PreferredIdeCommand = normalizedIde;
         _settings.ForceSmoothAnimations = ForceSmoothAnimations;
         Services.AppAnimationPolicy.ForceSmoothAnimations = ForceSmoothAnimations;
         _settings.ReducedMotion = ReducedMotion;
@@ -195,11 +206,30 @@ public sealed partial class MainWindowViewModel
         _settings.NotificationSoundId = NotificationSoundCatalog.NormalizeId(SelectedNotificationSoundOption?.Id);
         _settings.NotificationVolume = Math.Clamp(NotificationVolume, 0, 100);
         _settings.CustomNotificationSoundFileName = CustomNotificationSoundFileName ?? string.Empty;
-        _settings.MaxAgentSteps = Math.Clamp(MaxAgentSteps, 1, 30);
+        _settings.MaxAgentSteps = clampedSteps;
+        MaxAgentSteps = clampedSteps;
         _settings.SystemPromptOverride = SystemPromptOverride;
         _store.SaveSettings(_settings);
         OnPropertyChanged(nameof(GreetingText));
         ShowToast("Settings saved.", "success");
+    }
+
+    // Kembalikan input form Settings yang belum disimpan ketika modal ditutup agar runtime & disk selalu sinkron
+    private void SyncFormFieldsFromSettings()
+    {
+        DisplayName = string.IsNullOrWhiteSpace(_settings.DisplayName) ? "AKZ" : _settings.DisplayName;
+        PreferredIdeCommand = string.IsNullOrWhiteSpace(_settings.PreferredIdeCommand) ? "zed" : _settings.PreferredIdeCommand;
+        MaxAgentSteps = Math.Clamp(_settings.MaxAgentSteps, 1, 30);
+        SystemPromptOverride = _settings.SystemPromptOverride ?? string.Empty;
+        AgyExecutablePath = _settings.AgyExecutablePath ?? string.Empty;
+        AgyUseSandbox = _settings.AgyUseSandbox;
+        AgyDisableTelemetry = _settings.AgyDisableTelemetry;
+        MonthlyByokBudgetText = CurrencyCatalog.FormatEditableBudgetInput(
+            _settings.MonthlyByokBudgetUsd,
+            _settings.DisplayCurrencyCode,
+            _settings.CurrencyRatesPerUsd);
+        BudgetAlertThresholdPercent = Math.Clamp(_settings.BudgetAlertThresholdPercent, 10, 100);
+        SyncChatColorFieldsFromModel();
     }
 
     [RelayCommand]
@@ -306,6 +336,21 @@ public sealed partial class MainWindowViewModel
         InitializeConnectors();
         RefreshUsageSummary();
         LoadConversationIntoView(_activeConversation);
+
+        // Reset dan muat ulang status/kuota CLI agar tidak menampilkan sisa akun sebelum restore
+        Interlocked.Increment(ref _agyQuotaVersion);
+        Interlocked.Increment(ref _copilotQuotaVersion);
+        AgyQuotaGroups.Clear();
+        OnPropertyChanged(nameof(HasAgyQuotaGroups));
+        AgyQuotaSummary = "Refreshing Antigravity quota...";
+        HasCopilotQuota = false;
+        CopilotCreditsSummary = "Refreshing Copilot quota...";
+        NotifyActiveAccountFooterChanged();
+
+        FireAndForget(RefreshAgyStatusAsync(), nameof(RefreshAgyStatusAsync));
+        FireAndForget(RefreshCopilotStatusAsync(), nameof(RefreshCopilotStatusAsync));
+        FireAndForget(RefreshAgyQuotaAsync(force: true), nameof(RefreshAgyQuotaAsync));
+        FireAndForget(RefreshCopilotQuotaAsync(force: true), nameof(RefreshCopilotQuotaAsync));
     }
 
     [RelayCommand]

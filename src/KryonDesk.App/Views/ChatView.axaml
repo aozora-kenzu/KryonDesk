@@ -9,9 +9,12 @@
     <!-- Area utama: Empty State atau Active Conversation ScrollViewer -->
     <Grid RowDefinitions="*,Auto">
 
-      <!-- EMPTY STATE (Identik dengan screenshot 1-6, 9-10) -->
-      <Grid Grid.Row="0" IsVisible="{Binding ShowEmptyState}" Margin="24,0">
-        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="22" MaxWidth="620">
+      <!-- EMPTY STATE (Dibungkus ScrollViewer agar tidak terpotong di jendela tinggi minimum) -->
+      <ScrollViewer Grid.Row="0" IsVisible="{Binding ShowEmptyState}"
+                    VerticalScrollBarVisibility="Auto"
+                    HorizontalScrollBarVisibility="Disabled"
+                    Padding="24,16">
+        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="20" MaxWidth="620">
           <!-- Stylized silver-dark KryonDesk arch emblem -->
           <Image Source="avares://KryonDesk/Assets/appicon.png"
                  Width="68" Height="68"
@@ -94,7 +97,7 @@
                      TextWrapping="Wrap"
                      Margin="0,4,0,0" />
         </StackPanel>
-      </Grid>
+      </ScrollViewer>
 
       <!-- ACTIVE CONVERSATION (StackPanel agar tinggi pesan dinamis tidak melompat akibat re-anchoring virtualisasi) -->
       <Grid x:Name="ChatCanvasGrid" Grid.Row="0" IsVisible="{Binding !ShowEmptyState}" ClipToBounds="True">
@@ -110,7 +113,7 @@
                             VerticalScrollBarVisibility="Auto"
                             HorizontalScrollBarVisibility="Disabled"
                             Padding="0,18,0,28">
-                <StackPanel MaxWidth="820" Margin="32,0">
+                <StackPanel MaxWidth="820" Margin="28,0,20,0">
                   <!-- Reverse Infinite Scroll: indikator memuat & pemicu muat pesan lama -->
                   <Grid IsVisible="{Binding ShowEarlierMessagesHeader}"
                         HorizontalAlignment="Center"
@@ -226,11 +229,11 @@
                                       AutomationProperties.Name="{Binding HeaderText}"
                                       Command="{Binding $parent[UserControl].DataContext.ToggleSegmentExpandCommand}"
                                       CommandParameter="{Binding}">
-                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                  <controls:OrbitingDotsLoader IsVisible="{Binding IsWorking}" Width="24" Height="16" VerticalAlignment="Center" />
-                                  <TextBlock Text="{Binding HeaderText}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" MaxWidth="660" TextTrimming="CharacterEllipsis" />
-                                  <controls:SvgIcon IconName="{Binding ExpandChevronIcon}" Width="12" Height="12" Foreground="{DynamicResource TextMutedBrush}" />
-                                </StackPanel>
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                                  <controls:OrbitingDotsLoader Grid.Column="0" IsVisible="{Binding IsWorking}" Width="24" Height="16" VerticalAlignment="Center" />
+                                  <TextBlock Grid.Column="1" Text="{Binding HeaderText}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding HeaderText}" />
+                                  <controls:SvgIcon Grid.Column="2" IconName="{Binding ExpandChevronIcon}" Width="12" Height="12" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                                </Grid>
                               </Button>
 
                               <!-- Collapsed by default body -->
@@ -270,33 +273,33 @@
                                           <Button HorizontalAlignment="Left" Padding="4,3" CornerRadius="6"
                                                   Command="{Binding $parent[UserControl].DataContext.ToggleStepDetailsCommand}"
                                                   CommandParameter="{Binding}">
-                                            <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                                            <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="6">
                                               <!-- Antigravity-style File Step: Verb + Badge + FileName + Range -->
-                                              <StackPanel IsVisible="{Binding HasFileDisplay}" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding ActionVerb}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                                                <TextBlock Text="{Binding FileBadgeText}"
+                                              <Grid Grid.Column="0" IsVisible="{Binding HasFileDisplay}" ColumnDefinitions="Auto,Auto,Auto,*" ColumnSpacing="6">
+                                                <TextBlock Grid.Column="0" Text="{Binding ActionVerb}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="1" Text="{Binding FileBadgeText}"
                                                            IsVisible="{Binding HasFileBadgeText}"
                                                            FontSize="10.5"
                                                            FontWeight="SemiBold"
                                                            Foreground="{Binding FileBadgeBrush}"
                                                            VerticalAlignment="Center" />
-                                                <controls:SvgIcon IconName="{Binding FileFallbackIconName}"
+                                                <controls:SvgIcon Grid.Column="2" IconName="{Binding FileFallbackIconName}"
                                                                   IsVisible="{Binding !HasFileBadgeText}"
                                                                   Width="13" Height="13"
                                                                   Foreground="{DynamicResource TextSecondaryBrush}"
                                                                   VerticalAlignment="Center" />
-                                                <TextBlock Text="{Binding DisplayFileName}" FontSize="12" Foreground="{DynamicResource TextBodyBrush}" MaxWidth="480" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                              </StackPanel>
+                                                <TextBlock Grid.Column="3" Text="{Binding DisplayFileName}" FontSize="12" Foreground="{DynamicResource TextBodyBrush}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding DisplayFileName}" VerticalAlignment="Center" />
+                                              </Grid>
                                               <!-- Non-file step (command, search, git, MCP) -->
-                                              <StackPanel IsVisible="{Binding !HasFileDisplay}" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                                                <controls:SvgIcon IconName="{Binding IconName}" Width="13" Height="13" Foreground="{DynamicResource TextSecondaryBrush}" />
-                                                <TextBlock Text="{Binding Summary}" FontSize="12" Foreground="{DynamicResource TextContentBrush}" MaxWidth="580" TextTrimming="CharacterEllipsis" />
-                                              </StackPanel>
-                                              <TextBlock Text="{Binding LineRange}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
-                                              <TextBlock Text="{Binding AddedText}" FontSize="11.5" Foreground="{DynamicResource AccentGreenBrush}" IsVisible="{Binding HasLineStats}" VerticalAlignment="Center" />
-                                              <TextBlock Text="{Binding RemovedText}" FontSize="11.5" Foreground="{DynamicResource AccentRedBrush}" IsVisible="{Binding HasLineStats}" VerticalAlignment="Center" />
-                                              <controls:SvgIcon IconName="{Binding ExpandChevronIcon}" Width="11" Height="11" Foreground="{DynamicResource TextIconMutedBrush}" IsVisible="{Binding HasDetails}" VerticalAlignment="Center" />
-                                            </StackPanel>
+                                              <Grid Grid.Column="0" IsVisible="{Binding !HasFileDisplay}" ColumnDefinitions="Auto,*" ColumnSpacing="7">
+                                                <controls:SvgIcon Grid.Column="0" IconName="{Binding IconName}" Width="13" Height="13" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="1" Text="{Binding Summary}" FontSize="12" Foreground="{DynamicResource TextContentBrush}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Summary}" VerticalAlignment="Center" />
+                                              </Grid>
+                                              <TextBlock Grid.Column="1" Text="{Binding LineRange}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                                              <TextBlock Grid.Column="2" Text="{Binding AddedText}" FontSize="11.5" Foreground="{DynamicResource AccentGreenBrush}" IsVisible="{Binding HasLineStats}" VerticalAlignment="Center" />
+                                              <TextBlock Grid.Column="3" Text="{Binding RemovedText}" FontSize="11.5" Foreground="{DynamicResource AccentRedBrush}" IsVisible="{Binding HasLineStats}" VerticalAlignment="Center" />
+                                              <controls:SvgIcon Grid.Column="4" IconName="{Binding ExpandChevronIcon}" Width="11" Height="11" Foreground="{DynamicResource TextIconMutedBrush}" IsVisible="{Binding HasDetails}" VerticalAlignment="Center" />
+                                            </Grid>
                                           </Button>
                                           <Border IsVisible="{Binding IsExpanded}"
                                                   Background="{DynamicResource BgCodeSurfaceBrush}"
@@ -465,33 +468,33 @@
                       </StackPanel>
                     </Border>
 
-                    <!-- Message Action Bar (Copy, Rewind, Fork, Thumbs Up/Down, Time, Usage) -->
-                    <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,2,0,0" IsVisible="{Binding !IsStreaming}">
-                      <Button Classes="IconBtn" ToolTip.Tip="Copy message" AutomationProperties.Name="Copy message" Click="OnCopyMessageClick" Tag="{Binding Content}">
+                    <!-- Message Action Bar (WrapPanel agar rapi di jendela sempit tanpa terpotong) -->
+                    <WrapPanel Orientation="Horizontal" Margin="0,2,0,0" IsVisible="{Binding !IsStreaming}">
+                      <Button Classes="IconBtn" Margin="0,0,4,2" ToolTip.Tip="Copy message" AutomationProperties.Name="Copy message" Click="OnCopyMessageClick" Tag="{Binding Content}">
                         <controls:SvgIcon IconName="copy" Width="13" Height="13" Foreground="{DynamicResource TextIconMutedBrush}" />
                       </Button>
-                      <Button Classes="IconBtn" ToolTip.Tip="Rewind conversation here (/rewind)" AutomationProperties.Name="Rewind conversation here (/rewind)"
+                      <Button Classes="IconBtn" Margin="0,0,4,2" ToolTip.Tip="Rewind conversation here (/rewind)" AutomationProperties.Name="Rewind conversation here (/rewind)"
                               Command="{Binding $parent[UserControl].DataContext.OpenRewindModalCommand}"
                               CommandParameter="{Binding}">
                         <controls:SvgIcon IconName="undo" Width="13" Height="13" Foreground="{DynamicResource TextIconMutedBrush}" />
                       </Button>
-                      <Button Classes="IconBtn" ToolTip.Tip="Fork conversation here" AutomationProperties.Name="Fork conversation here"
+                      <Button Classes="IconBtn" Margin="0,0,4,2" ToolTip.Tip="Fork conversation here" AutomationProperties.Name="Fork conversation here"
                               Command="{Binding $parent[UserControl].DataContext.ForkConversationCommand}"
                               CommandParameter="{Binding}">
                         <controls:SvgIcon IconName="git-fork" Width="13" Height="13" Foreground="{DynamicResource TextIconMutedBrush}" />
                       </Button>
-                      <Button Classes="IconBtn" ToolTip.Tip="Good response" AutomationProperties.Name="Good response" Click="OnFeedbackUpClick" Tag="{Binding Model.Id}">
+                      <Button Classes="IconBtn" Margin="0,0,4,2" ToolTip.Tip="Good response" AutomationProperties.Name="Good response" Click="OnFeedbackUpClick" Tag="{Binding Model.Id}">
                         <controls:SvgIcon IconName="thumbs-up" Width="13" Height="13" Foreground="{Binding FeedbackUpBrush}" PreserveExplicitColor="True" />
                       </Button>
-                      <Button Classes="IconBtn" ToolTip.Tip="Needs improvement" AutomationProperties.Name="Needs improvement" Click="OnFeedbackDownClick" Tag="{Binding Model.Id}">
+                      <Button Classes="IconBtn" Margin="0,0,4,2" ToolTip.Tip="Needs improvement" AutomationProperties.Name="Needs improvement" Click="OnFeedbackDownClick" Tag="{Binding Model.Id}">
                         <controls:SvgIcon IconName="thumbs-down" Width="13" Height="13" Foreground="{Binding FeedbackDownBrush}" PreserveExplicitColor="True" />
                       </Button>
-                      <TextBlock Text="{Binding RelativeTimeText}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="6,0,0,0" />
+                      <TextBlock Text="{Binding RelativeTimeText}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="6,0,4,2" />
                       <Border IsVisible="{Binding HasUsage}" Background="#141418" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1"
-                              CornerRadius="5" Padding="6,1" Margin="6,0,0,0" VerticalAlignment="Center">
+                              CornerRadius="5" Padding="6,1" Margin="4,0,0,2" VerticalAlignment="Center">
                         <TextBlock Text="{Binding UsageText}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" />
                       </Border>
-                    </StackPanel>
+                    </WrapPanel>
 
                   </StackPanel>
                 </Grid>
@@ -703,7 +706,7 @@
       </Grid>
 
       <!-- BOTTOM FLOATING ROUNDED COMPOSER (Identik dengan 10 screenshot Antigravity) -->
-      <StackPanel Grid.Row="1" MaxWidth="820" Margin="24,0,24,12" Spacing="6">
+      <StackPanel Grid.Row="1" MaxWidth="820" Margin="18,0,18,12" Spacing="6">
 
         <!-- Inline Tool Approval Card -->
         <Border IsVisible="{Binding HasPendingApproval}"
@@ -1037,7 +1040,8 @@
                 </Button>
 
                 <!-- 5. MODEL & PROVIDER SELECTOR POPOVER -->
-                <Button Grid.Column="1" x:Name="ModelSelectorButton" Classes="ComposerPill" HorizontalAlignment="Left" VerticalAlignment="Center">
+                <Button Grid.Column="1" x:Name="ModelSelectorButton" Classes="ComposerPill" HorizontalAlignment="Left" VerticalAlignment="Center"
+                        ToolTip.Tip="{Binding ActiveModelLabel}">
                   <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="5">
                     <controls:SvgIcon Grid.Column="0" IconName="{Binding ActiveModelIconName}" Width="12" Height="12" Foreground="{Binding ActiveModelIconBrush}" PreserveExplicitColor="True" VerticalAlignment="Center" />
                     <TextBlock Grid.Column="1" Text="{Binding ActiveModelLabel}" FontSize="11.5" Foreground="{DynamicResource TextBodyBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
@@ -1076,13 +1080,14 @@
                             <TextBox x:Name="ModelSearchBox"
                                      Classes="BorderlessInput"
                                      Text="{Binding ModelSearchQuery, Mode=TwoWay}"
+                                     TextChanged="OnModelSearchTextChanged"
                                      PlaceholderText="Search model or provider..."
                                      Padding="4,4"
                                      VerticalContentAlignment="Center"
                                      FontSize="12" />
                           </DockPanel>
                         </Border>
-                        <ScrollViewer x:Name="ModelListScrollViewer" MaxHeight="310" VerticalScrollBarVisibility="Auto">
+                        <ScrollViewer x:Name="ModelListScrollViewer" MaxHeight="310" VerticalScrollBarVisibility="Auto" ScrollChanged="OnModelListScrollChanged">
                           <ItemsControl ItemsSource="{Binding ModelGroups}">
                             <ItemsControl.ItemTemplate>
                               <DataTemplate DataType="vm:ProviderModelGroupViewModel">
@@ -1494,30 +1499,6 @@
         </Border>
 
       </StackPanel>
-    </Grid>
-
-    <!-- IMAGE LIGHTBOX PREVIEW OVERLAY -->
-    <Grid IsVisible="{Binding IsImagePreviewOpen}" Background="#d9000000" ZIndex="60">
-      <Border HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Background="Transparent"
-              PointerPressed="OnImagePreviewBackdropPointerPressed" />
-      <Border MaxWidth="980" MaxHeight="760" Margin="32"
-              HorizontalAlignment="Center" VerticalAlignment="Center"
-              Background="{DynamicResource BgPanelDeepBrush}" BorderBrush="{DynamicResource BorderMainBrush}" BorderThickness="1" CornerRadius="14" Padding="14">
-        <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
-          <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-            <controls:SvgIcon Grid.Column="0" IconName="image" Width="15" Height="15" Foreground="{DynamicResource AccentBlueBrush}" VerticalAlignment="Center" />
-            <TextBlock Grid.Column="1" Text="{Binding PreviewImageTitle}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-            <Button Grid.Column="2" Classes="IconBtn" ToolTip.Tip="Close preview (Esc)" AutomationProperties.Name="Close preview (Esc)"
-                    Command="{Binding CloseImagePreviewCommand}">
-              <controls:SvgIcon IconName="close" Width="15" Height="15" Foreground="{DynamicResource TextBodyBrush}" />
-            </Button>
-          </Grid>
-          <Border Grid.Row="1" Background="#0a0a0e" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" ClipToBounds="True">
-            <Image Source="{Binding PreviewImageBitmap}" MaxWidth="920" MaxHeight="620" Stretch="Uniform" />
-          </Border>
-          <TextBlock Grid.Row="2" Text="{Binding PreviewImageSubtitle}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
-        </Grid>
-      </Border>
     </Grid>
   </Grid>
 </UserControl>

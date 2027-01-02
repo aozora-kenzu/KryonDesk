@@ -248,6 +248,7 @@ public sealed partial class ConnectorDetailViewModel : ObservableObject
         : "Optional (required by some Google Desktop clients)";
 
     [ObservableProperty] private bool _isConnected;
+    public bool CanDisconnect => IsBuiltIn && IsConnected;
     [ObservableProperty] private bool _enabled;
     [ObservableProperty] private string _statusText = string.Empty;
     [ObservableProperty] private string _connectedAccountLabel = string.Empty;
@@ -458,6 +459,7 @@ public sealed partial class ConnectorDetailViewModel : ObservableObject
     partial void OnEnabledChanged(bool value) => OnPropertyChanged(nameof(EnabledToggleText));
     partial void OnIsConnectedChanged(bool value)
     {
+        OnPropertyChanged(nameof(CanDisconnect));
         OnPropertyChanged(nameof(ConnectionPillText));
         OnPropertyChanged(nameof(ConnectionPillBrush));
     }

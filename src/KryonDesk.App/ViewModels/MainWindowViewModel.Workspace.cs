@@ -147,14 +147,28 @@ public sealed partial class MainWindowViewModel
         }
 
         if (SelectedProject is null || string.IsNullOrWhiteSpace(branch)) return;
+        var targetWorkspaceDir = ResolveActiveWorkspaceDir();
+        if (string.IsNullOrWhiteSpace(targetWorkspaceDir) || !Directory.Exists(targetWorkspaceDir))
+        {
+            targetWorkspaceDir = SelectedProject.LocalPath;
+        }
+        var targetConversation = _activeConversation;
         try
         {
-            var (ok, msg) = await _git.CheckoutBranchAsync(SelectedProject.LocalPath, branch);
+            var (ok, msg) = await _git.CheckoutBranchAsync(targetWorkspaceDir, branch);
             if (ok)
             {
-                ActiveBranchDisplay = branch;
-                _activeConversation.GitBranch = branch;
-                PersistActiveConversationMetadataIfSaved();
+                if (ReferenceEquals(_activeConversation, targetConversation) &&
+                    string.Equals(ResolveActiveWorkspaceDir(), targetWorkspaceDir, StringComparison.OrdinalIgnoreCase))
+                {
+                    ActiveBranchDisplay = branch;
+                    _activeConversation.GitBranch = branch;
+                    PersistActiveConversationMetadataIfSaved();
+                    if (IsRightPanelVisible && IsGitTab)
+                    {
+                        FireAndForget(RefreshGitWorkbenchAsync(), nameof(RefreshGitWorkbenchAsync));
+                    }
+                }
                 ShowToast($"Checked out '{branch}'.", "success");
             }
             else
@@ -184,15 +198,26 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
+        var targetConversation = _activeConversation;
+        var targetProjectPath = SelectedProject.LocalPath;
         try
         {
-            var (ok, wtPath, branch, msg) = await _git.CreateWorktreeAsync(SelectedProject.LocalPath);
+            var (ok, wtPath, branch, msg) = await _git.CreateWorktreeAsync(targetProjectPath);
             if (ok)
             {
-                _activeConversation.WorktreePath = wtPath;
-                _activeConversation.GitBranch = branch;
-                ActiveBranchDisplay = branch;
-                PersistActiveConversationMetadataIfSaved();
+                if (ReferenceEquals(_activeConversation, targetConversation))
+                {
+                    _activeConversation.WorktreePath = wtPath;
+                    _activeConversation.GitBranch = branch;
+                    ActiveBranchDisplay = branch;
+                    PersistActiveConversationMetadataIfSaved();
+                    OnFileBrowserContextChanged();
+                    FireAndForget(RefreshGitInfoAsync(targetProjectPath), nameof(RefreshGitInfoAsync));
+                    if (IsRightPanelVisible && IsGitTab)
+                    {
+                        FireAndForget(RefreshGitWorkbenchAsync(), nameof(RefreshGitWorkbenchAsync));
+                    }
+                }
                 ShowToast(msg, "success");
             }
             else
@@ -604,8 +629,8 @@ public sealed partial class MainWindowViewModel
     [RelayCommand]
     private void NewStandaloneConversation()
     {
-        SelectedProject = null;
-        NewConversation(null);
+        // Jangan kosongkan SelectedProject sebelum menukar _activeConversation agar ProjectId percakapan lama tidak terhapus di disk
+        NewConversationCore(project: null, clearProject: true);
     }
 
     [RelayCommand]
@@ -680,8 +705,13 @@ public sealed partial class MainWindowViewModel
     [RelayCommand]
     private void OpenSettings(string tab = "Accounts")
     {
+        var sameTab = string.Equals(SettingsTab, tab, StringComparison.Ordinal);
         SettingsTab = tab;
         IsSettingsOpen = true;
+        if (sameTab)
+        {
+            RefreshActiveSettingsTabData(tab);
+        }
     }
 
     [RelayCommand]

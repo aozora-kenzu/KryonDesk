@@ -203,20 +203,37 @@ public sealed class FilePreviewEditorControl : UserControl
     private readonly HighlightLineRangeRenderer _rangeRenderer;
     private readonly Border _quoteFloatingBar;
     private long _highlightVersion;
+    private long _scrollVersion;
     private string _appliedText = string.Empty;
     private string _appliedFilePath = string.Empty;
     private bool _fontSubscribed;
     private bool _isApplyingFromProperty;
     private bool _isSyncingFromEditor;
+    private bool _pendingContentApply;
     private DispatcherTimer? _editHighlightDebounce;
 
     static FilePreviewEditorControl()
     {
         TextProperty.Changed.AddClassHandler<FilePreviewEditorControl>((ctrl, _) => ctrl.ApplyContentAndHighlight());
         FilePathProperty.Changed.AddClassHandler<FilePreviewEditorControl>((ctrl, _) => ctrl.ApplyContentAndHighlight());
-        HighlightStartLineProperty.Changed.AddClassHandler<FilePreviewEditorControl>((ctrl, _) => ctrl.ApplyHighlightRange());
+        HighlightStartLineProperty.Changed.AddClassHandler<FilePreviewEditorControl>((ctrl, _) =>
+        {
+            ctrl.ApplyHighlightRange();
+            if (ctrl.IsVisible && ctrl.HighlightStartLine is >= 1)
+            {
+                ctrl.ScrollToHighlightedLine();
+            }
+        });
         HighlightEndLineProperty.Changed.AddClassHandler<FilePreviewEditorControl>((ctrl, _) => ctrl.ApplyHighlightRange());
         ScrollTriggerVersionProperty.Changed.AddClassHandler<FilePreviewEditorControl>((ctrl, _) => ctrl.ScrollToHighlightedLine());
+        IsVisibleProperty.Changed.AddClassHandler<FilePreviewEditorControl>((ctrl, e) =>
+        {
+            if (e.NewValue is true && ctrl._pendingContentApply)
+            {
+                ctrl._pendingContentApply = false;
+                ctrl.ApplyContentAndHighlight();
+            }
+        });
         WordWrapProperty.Changed.AddClassHandler<FilePreviewEditorControl>((ctrl, e) =>
         {
             if (e.NewValue is bool wrap)
@@ -476,6 +493,14 @@ public sealed class FilePreviewEditorControl : UserControl
             return;
         }
 
+        // Tunda sinkronisasi & syntax highlight pada instance editor yang tersembunyi (Side Panel vs Full Editor)
+        if (!IsVisible)
+        {
+            _pendingContentApply = true;
+            return;
+        }
+
+        _pendingContentApply = false;
         var text = Text ?? string.Empty;
         var path = FilePath ?? string.Empty;
         var textChanged = !string.Equals(_appliedText, text, StringComparison.Ordinal);
@@ -558,13 +583,18 @@ public sealed class FilePreviewEditorControl : UserControl
 
     private void ScrollToHighlightedLine()
     {
-        if (HighlightStartLine is not { } line || line < 1 || _editor.Document.LineCount <= 0)
+        if (!IsVisible || HighlightStartLine is not { } initialLine || initialLine < 1 || _editor.Document.LineCount <= 0)
         {
             return;
         }
 
+        var scrollVer = Interlocked.Increment(ref _scrollVersion);
         Dispatcher.UIThread.Post(() =>
         {
+            if (Volatile.Read(ref _scrollVersion) != scrollVer || !IsVisible) return;
+            // Baca HighlightStartLine/EndLine terbaru di dalam callback agar tab switch tidak memakai nomor baris tab lama
+            if (HighlightStartLine is not { } line || line < 1) return;
+
             var doc = _editor.Document;
             if (doc.LineCount <= 0) return;
 

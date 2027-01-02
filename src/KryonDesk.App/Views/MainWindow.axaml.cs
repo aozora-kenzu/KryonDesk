@@ -22,6 +22,7 @@ public sealed partial class MainWindow : Window
     private bool _isResizingRightPanel;
     private double _rightResizeStartX;
     private double _rightResizeStartWidth;
+    private bool _isClampingPanels;
     private long _lastIdleEscapeTickMs;
     private MainWindowViewModel? _subscribedVm;
     private double _lastNormalX;
@@ -103,28 +104,42 @@ public sealed partial class MainWindow : Window
         {
             AppAnimationPolicy.ForceSmoothAnimations = vm.ForceSmoothAnimations;
         }
-        else if (args.PropertyName is nameof(MainWindowViewModel.IsSidebarVisible) or nameof(MainWindowViewModel.IsRightPanelVisible))
+        else if (args.PropertyName is nameof(MainWindowViewModel.IsSidebarVisible)
+                                   or nameof(MainWindowViewModel.IsRightPanelVisible)
+                                   or nameof(MainWindowViewModel.SidebarWidth)
+                                   or nameof(MainWindowViewModel.RightPanelWidth))
         {
-            ClampPanelsToCurrentWindowWidth();
+            if (!_isClampingPanels && !_isResizingSidebar && !_isResizingRightPanel)
+            {
+                ClampPanelsToCurrentWindowWidth();
+            }
         }
     }
 
     private void ClampPanelsToCurrentWindowWidth()
     {
-        if (Vm is null || Bounds.Width <= 0) return;
-        var (clampedSide, clampedRight) = WorkspaceLayoutClamper.ClampPanelWidths(
-            Bounds.Width,
-            Vm.IsSidebarVisible,
-            Vm.SidebarWidth,
-            Vm.IsRightPanelVisible,
-            Vm.RightPanelWidth);
-        if (Math.Abs(clampedSide - Vm.SidebarWidth) > 0.5)
+        if (Vm is null || Bounds.Width <= 0 || _isClampingPanels) return;
+        _isClampingPanels = true;
+        try
         {
-            Vm.SidebarWidth = clampedSide;
+            var (clampedSide, clampedRight) = WorkspaceLayoutClamper.ClampPanelWidths(
+                Bounds.Width,
+                Vm.IsSidebarVisible,
+                Vm.SidebarWidth,
+                Vm.IsRightPanelVisible,
+                Vm.RightPanelWidth);
+            if (Math.Abs(clampedSide - Vm.SidebarWidth) > 0.5)
+            {
+                Vm.SidebarWidth = clampedSide;
+            }
+            if (Math.Abs(clampedRight - Vm.RightPanelWidth) > 0.5)
+            {
+                Vm.RightPanelWidth = clampedRight;
+            }
         }
-        if (Math.Abs(clampedRight - Vm.RightPanelWidth) > 0.5)
+        finally
         {
-            Vm.RightPanelWidth = clampedRight;
+            _isClampingPanels = false;
         }
     }
 
@@ -140,13 +155,13 @@ public sealed partial class MainWindow : Window
         // Hindari koordinat sentinel Windows saat proses minimize (-32000, -32000)
         if (Position.X <= -10000 || Position.Y <= -10000) return;
 
-        var scaling = GetCurrentScaling();
         var w = Width > 0 && !double.IsNaN(Width) ? Width : Bounds.Width;
         var h = Height > 0 && !double.IsNaN(Height) ? Height : Bounds.Height;
         if (w < 100 || h < 100) return;
 
-        _lastNormalX = Position.X / scaling;
-        _lastNormalY = Position.Y / scaling;
+        // Simpan posisi dalam koordinat physical pixels konsisten antar monitor mixed-DPI, ukuran tetap DIP
+        _lastNormalX = Position.X;
+        _lastNormalY = Position.Y;
         _lastNormalWidth = w;
         _lastNormalHeight = h;
         _hasNormalBounds = true;
@@ -179,41 +194,39 @@ public sealed partial class MainWindow : Window
         var screens = Screens.All;
         if (screens.Count > 0)
         {
-            // Konversi WorkingArea dari physical pixels ke DIPs memakai screen.Scaling
-            var dipBounds = screens.Select(s =>
-            {
-                var scale = s.Scaling > 0 ? s.Scaling : 1.0;
-                var left = s.WorkingArea.X / scale;
-                var top = s.WorkingArea.Y / scale;
-                return (Screen: s, Scale: scale, Left: left, Top: top, Right: left + s.WorkingArea.Width / scale, Bottom: top + s.WorkingArea.Height / scale);
-            }).ToList();
+            // Cari layar aktual yang memuat posisi tersimpan (koordinat fisik) agar mixed-DPI multi-monitor akurat
+            var savedPxX = (int)Math.Round(saved.X);
+            var savedPxY = (int)Math.Round(saved.Y);
+            var targetScreen = screens.FirstOrDefault(s =>
+                savedPxX >= s.WorkingArea.X && savedPxX < s.WorkingArea.Right &&
+                savedPxY >= s.WorkingArea.Y && savedPxY < s.WorkingArea.Bottom)
+                ?? Screens.Primary
+                ?? screens[0];
 
-            var minX = dipBounds.Min(b => b.Left);
-            var minY = dipBounds.Min(b => b.Top);
-            var maxX = dipBounds.Max(b => b.Right);
-            var maxY = dipBounds.Max(b => b.Bottom);
-            var clamped = WindowStateService.ClampToVirtualBounds(saved, minX, minY, maxX, maxY);
+            var scale = targetScreen.Scaling > 0 ? targetScreen.Scaling : 1.0;
+            var workW = targetScreen.WorkingArea.Width / scale;
+            var workH = targetScreen.WorkingArea.Height / scale;
+            var restoredW = Math.Clamp(saved.Width, 920, Math.Max(920, workW));
+            var restoredH = Math.Clamp(saved.Height, 600, Math.Max(600, workH));
 
-            var target = dipBounds.FirstOrDefault(b =>
-                clamped.X >= b.Left && clamped.X < b.Right &&
-                clamped.Y >= b.Top && clamped.Y < b.Bottom);
-            var restoreScale = target.Screen is not null
-                ? target.Scale
-                : (Screens.Primary is { Scaling: > 0 } primary ? primary.Scaling : 1.0);
+            var winPxW = (int)Math.Round(restoredW * scale);
+            var winPxH = (int)Math.Round(restoredH * scale);
+            var maxPxX = Math.Max(targetScreen.WorkingArea.X, targetScreen.WorkingArea.Right - Math.Min(winPxW, targetScreen.WorkingArea.Width));
+            var maxPxY = Math.Max(targetScreen.WorkingArea.Y, targetScreen.WorkingArea.Bottom - Math.Min(winPxH, targetScreen.WorkingArea.Height));
+            var clampedPxX = Math.Clamp(savedPxX, targetScreen.WorkingArea.X, maxPxX);
+            var clampedPxY = Math.Clamp(savedPxY, targetScreen.WorkingArea.Y, maxPxY);
 
-            Width = clamped.Width;
-            Height = clamped.Height;
-            Position = new PixelPoint(
-                (int)Math.Round(clamped.X * restoreScale),
-                (int)Math.Round(clamped.Y * restoreScale));
+            Width = restoredW;
+            Height = restoredH;
+            Position = new PixelPoint(clampedPxX, clampedPxY);
 
-            _lastNormalX = clamped.X;
-            _lastNormalY = clamped.Y;
-            _lastNormalWidth = clamped.Width;
-            _lastNormalHeight = clamped.Height;
+            _lastNormalX = clampedPxX;
+            _lastNormalY = clampedPxY;
+            _lastNormalWidth = restoredW;
+            _lastNormalHeight = restoredH;
             _hasNormalBounds = true;
 
-            if (clamped.IsMaximized)
+            if (saved.IsMaximized)
             {
                 WindowState = Avalonia.Controls.WindowState.Maximized;
             }
@@ -230,11 +243,10 @@ public sealed partial class MainWindow : Window
         }
 
         var isMax = WindowState == Avalonia.Controls.WindowState.Maximized;
-        var scaling = GetCurrentScaling();
         var state = new KryonDesk.Core.Models.WindowState
         {
-            X = _hasNormalBounds ? _lastNormalX : Position.X / scaling,
-            Y = _hasNormalBounds ? _lastNormalY : Position.Y / scaling,
+            X = _hasNormalBounds ? _lastNormalX : Position.X,
+            Y = _hasNormalBounds ? _lastNormalY : Position.Y,
             Width = _hasNormalBounds ? _lastNormalWidth : 1360,
             Height = _hasNormalBounds ? _lastNormalHeight : 840,
             IsMaximized = isMax
@@ -256,14 +268,21 @@ public sealed partial class MainWindow : Window
 
     private static bool IsBlockingModalOpen(MainWindowViewModel vm)
         => vm.IsSettingsOpen || vm.IsAboutOpen || vm.IsConfirmOpen ||
-           vm.IsRenameModalOpen || vm.IsRewindModalOpen || vm.IsImagePreviewOpen;
+           vm.IsRenameModalOpen || vm.IsRewindModalOpen || vm.IsImagePreviewOpen || vm.IsSearchOpen;
 
     private void OnGlobalKeyDown(object? sender, KeyEventArgs e)
     {
         if (Vm is null) return;
         if (e.KeyModifiers.HasFlag(KeyModifiers.Control))
         {
-            // Abaikan shortcut navigasi global saat modal lain sedang aktif
+            // Izinkan Ctrl+K menutup Quick Search saat Quick Search aktif, namun blokir shortcut lain di belakang modal
+            if (e.Key == Key.K && Vm.IsSearchOpen)
+            {
+                e.Handled = true;
+                Vm.ToggleSearchCommand.Execute(null);
+                return;
+            }
+
             if (IsBlockingModalOpen(Vm))
             {
                 return;
@@ -634,7 +653,12 @@ public sealed partial class MainWindow : Window
     {
         if (!_isResizingSidebar || Vm is null) return;
         var delta = e.GetPosition(this).X - _resizeStartX;
-        Vm.SidebarWidth = Math.Clamp(Math.Round(_resizeStartWidth + delta), 200, 480);
+        var rightAllowance = Vm.IsRightPanelVisible ? Vm.RightPanelWidth + WorkspaceLayoutClamper.ResizeHandleWidth : 0;
+        var maxAllowed = Math.Min(
+            WorkspaceLayoutClamper.MaxSidebarWidth,
+            Math.Max(WorkspaceLayoutClamper.MinSidebarWidth,
+                Bounds.Width - WorkspaceLayoutClamper.MinCenterWorkspaceWidth - WorkspaceLayoutClamper.ResizeHandleWidth - rightAllowance));
+        Vm.SidebarWidth = Math.Clamp(Math.Round(_resizeStartWidth + delta), WorkspaceLayoutClamper.MinSidebarWidth, maxAllowed);
         e.Handled = true;
     }
 
@@ -643,6 +667,7 @@ public sealed partial class MainWindow : Window
         if (!_isResizingSidebar || Vm is null) return;
         _isResizingSidebar = false;
         e.Pointer.Capture(null);
+        ClampPanelsToCurrentWindowWidth();
         Vm.SaveSidebarWidth(Vm.SidebarWidth);
         e.Handled = true;
     }
@@ -656,6 +681,7 @@ public sealed partial class MainWindow : Window
     {
         if (Vm is null) return;
         Vm.AutoFitSidebarWidth();
+        ClampPanelsToCurrentWindowWidth();
         Vm.SaveSidebarWidth(0);
         e.Handled = true;
     }
@@ -673,10 +699,14 @@ public sealed partial class MainWindow : Window
     private void OnRightPanelResizeMoved(object? sender, PointerEventArgs e)
     {
         if (!_isResizingRightPanel || Vm is null) return;
-        // Arah drag kanan berlawanan dengan sidebar kiri (drag ke kiri = perlebar)
+        // Arah drag kanan berlawanan dengan sidebar kiri (drag ke kiri = perlebar); hormati lebar sidebar & center minimum
         var delta = e.GetPosition(this).X - _rightResizeStartX;
-        var maxAllowed = Math.Min(1100, Math.Max(260, Bounds.Width - 420));
-        Vm.RightPanelWidth = Math.Clamp(Math.Round(_rightResizeStartWidth - delta), 260, maxAllowed);
+        var sideAllowance = Vm.IsSidebarVisible ? Vm.SidebarWidth + WorkspaceLayoutClamper.ResizeHandleWidth : 0;
+        var maxAllowed = Math.Min(
+            WorkspaceLayoutClamper.MaxRightPanelWidth,
+            Math.Max(WorkspaceLayoutClamper.MinRightPanelWidth,
+                Bounds.Width - WorkspaceLayoutClamper.MinCenterWorkspaceWidth - WorkspaceLayoutClamper.ResizeHandleWidth - sideAllowance));
+        Vm.RightPanelWidth = Math.Clamp(Math.Round(_rightResizeStartWidth - delta), WorkspaceLayoutClamper.MinRightPanelWidth, maxAllowed);
         e.Handled = true;
     }
 
@@ -685,6 +715,7 @@ public sealed partial class MainWindow : Window
         if (!_isResizingRightPanel || Vm is null) return;
         _isResizingRightPanel = false;
         e.Pointer.Capture(null);
+        ClampPanelsToCurrentWindowWidth();
         Vm.SaveRightPanelWidth(Vm.RightPanelWidth);
         e.Handled = true;
     }
@@ -698,7 +729,44 @@ public sealed partial class MainWindow : Window
     {
         if (Vm is null) return;
         Vm.SaveRightPanelWidth(420);
+        ClampPanelsToCurrentWindowWidth();
         e.Handled = true;
+    }
+
+    private void OnSettingsBackdropPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        {
+            e.Handled = true;
+            Vm?.CloseSettingsCommand.Execute(null);
+        }
+    }
+
+    private void OnAboutBackdropPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        {
+            e.Handled = true;
+            Vm?.CloseAboutCommand.Execute(null);
+        }
+    }
+
+    private void OnSearchBackdropPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed && Vm is not null)
+        {
+            e.Handled = true;
+            Vm.IsSearchOpen = false;
+        }
+    }
+
+    private void OnImagePreviewBackdropPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        {
+            e.Handled = true;
+            Vm?.CloseImagePreviewCommand.Execute(null);
+        }
     }
 
     private static void OpenUrl(string url)

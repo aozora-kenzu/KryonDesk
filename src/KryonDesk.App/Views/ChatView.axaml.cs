@@ -23,13 +23,17 @@ public sealed partial class ChatView : UserControl
 {
     private bool _isPointerInUsageArea;
     private int _usageHoverCloseVersion;
+    private int _scheduledUsageCloseVersion;
     private bool _isPointerInOrchestratorArea;
     private int _orchestratorHoverCloseVersion;
+    private int _scheduledOrchestratorCloseVersion;
     private bool _isPointerInEffortArea;
     private int _effortHoverCloseVersion;
+    private int _scheduledEffortCloseVersion;
     private bool _isScrollNavActive;
     private bool _isPointerInScrollNav;
     private int _scrollNavHideVersion;
+    private int _scheduledScrollNavHideVersion;
     private bool _isAutoScrollPinned = true;
     private bool _isProgrammaticScroll;
     private bool _scrollToBottomQueued;
@@ -437,10 +441,15 @@ public sealed partial class ChatView : UserControl
     {
         if (force)
         {
+            HideTurnNavPreview();
             StopSmoothScrollChase();
             _isAutoScrollPinned = true;
             _isScrollbarPointerPressed = false;
             _lastUserScrollInputTickMs = 0;
+            _isScrollNavActive = false;
+            _scrollNavHideTimer?.Stop();
+            ApplyScrollButtonState(ScrollUpButton, false, -6);
+            ApplyScrollButtonState(ScrollDownButton, false, 6);
         }
         if (!_isAutoScrollPinned)
         {
@@ -555,6 +564,21 @@ public sealed partial class ChatView : UserControl
             return;
         }
 
+        if (e.Key == Key.Tab && !e.KeyModifiers.HasFlag(KeyModifiers.Control) && !e.KeyModifiers.HasFlag(KeyModifiers.Alt))
+        {
+            if (Vm.IsAutocompleteOpen && Vm.AutocompleteSuggestions.Count > 0)
+            {
+                e.Handled = true;
+                Vm.ApplySuggestionCommand.Execute(Vm.AutocompleteSuggestions[0]);
+                Dispatcher.UIThread.Post(() =>
+                {
+                    PromptBox.Focus();
+                    PromptBox.CaretIndex = PromptBox.Text?.Length ?? 0;
+                });
+                return;
+            }
+        }
+
         if (e.Key == Key.Enter)
         {
             var hasShift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
@@ -566,6 +590,11 @@ public sealed partial class ChatView : UserControl
                 {
                     e.Handled = true;
                     Vm.ApplySuggestionCommand.Execute(Vm.AutocompleteSuggestions[0]);
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        PromptBox.Focus();
+                        PromptBox.CaretIndex = PromptBox.Text?.Length ?? 0;
+                    });
                     return;
                 }
 
@@ -965,14 +994,23 @@ public sealed partial class ChatView : UserControl
     {
         try
         {
-            if (sender is Button { Tag: string text })
+            var text = (sender as Button)?.Tag as string;
+            if (string.IsNullOrWhiteSpace(text) && (sender as Control)?.DataContext is ChatMessageViewModel msgVm)
             {
-                var top = TopLevel.GetTopLevel(this);
-                if (top?.Clipboard is not null)
-                {
-                    await top.Clipboard.SetTextAsync(text);
-                    Vm?.ShowToast("Copied response to clipboard.", "success");
-                }
+                text = msgVm.Content;
+            }
+
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                Vm?.ShowToast("No text content to copy.", "info");
+                return;
+            }
+
+            var top = TopLevel.GetTopLevel(this);
+            if (top?.Clipboard is not null)
+            {
+                await top.Clipboard.SetTextAsync(text);
+                Vm?.ShowToast("Copied response to clipboard.", "success");
             }
         }
         catch (Exception ex)
@@ -1188,12 +1226,15 @@ public sealed partial class ChatView : UserControl
         _hoveredTurnDot = dot;
 
         double estimatedCardHeight;
+        var maxAvailableWidth = ChatCanvasGrid.Bounds.Width > 0
+            ? Math.Max(200.0, ChatCanvasGrid.Bounds.Width - 38.0)
+            : 348.0;
         TurnNavPreviewCard.IsHitTestVisible = true;
         if (dot.IsGroup)
         {
             SingleTurnPreviewButton.IsVisible = false;
             GroupTurnsMenuPanel.IsVisible = true;
-            TurnNavPreviewCard.Width = 348;
+            TurnNavPreviewCard.Width = Math.Min(348.0, maxAvailableWidth);
 
             TurnGroupTitle.Text = dot.GroupTitle;
             TurnGroupSubtitle.Text = dot.GroupSubtitle;
@@ -1207,7 +1248,7 @@ public sealed partial class ChatView : UserControl
             SingleTurnPreviewButton.IsVisible = true;
             Avalonia.Automation.AutomationProperties.SetName(SingleTurnPreviewButton, dot.AccessibleName);
             TurnGroupItemsControl.ItemsSource = null;
-            TurnNavPreviewCard.Width = 284;
+            TurnNavPreviewCard.Width = Math.Min(284.0, maxAvailableWidth);
 
             TurnPreviewTitle.Text = dot.PromptTitle;
             TurnPreviewSnippet.Text = dot.AssistantSnippet;
@@ -1476,13 +1517,13 @@ public sealed partial class ChatView : UserControl
 
     private void ScheduleHideScrollButtons()
     {
-        _scrollNavHideVersion++;
+        _scheduledScrollNavHideVersion = ++_scrollNavHideVersion;
         if (_scrollNavHideTimer is null)
         {
             _scrollNavHideTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(1800), DispatcherPriority.Background, (_, _) =>
             {
                 _scrollNavHideTimer?.Stop();
-                if (VisualRoot is not null && !_isPointerInScrollNav)
+                if (_scrollNavHideVersion == _scheduledScrollNavHideVersion && VisualRoot is not null && !_isPointerInScrollNav)
                 {
                     _isScrollNavActive = false;
                     ApplyScrollButtonState(ScrollUpButton, false, -6);
@@ -1492,6 +1533,33 @@ public sealed partial class ChatView : UserControl
         }
         _scrollNavHideTimer.Stop();
         _scrollNavHideTimer.Start();
+    }
+
+    private void OnModelSearchTextChanged(object? sender, TextChangedEventArgs e)
+    {
+        CloseModelHoverPopups();
+    }
+
+    private void OnModelListScrollChanged(object? sender, ScrollChangedEventArgs e)
+    {
+        if (Math.Abs(e.OffsetDelta.Y) > 0.5 || Math.Abs(e.OffsetDelta.X) > 0.5)
+        {
+            CloseModelHoverPopups();
+        }
+    }
+
+    private void CloseModelHoverPopups()
+    {
+        _isPointerInOrchestratorArea = false;
+        _isPointerInEffortArea = false;
+        _orchestratorHoverCloseVersion++;
+        _effortHoverCloseVersion++;
+        _orchestratorCloseTimer?.Stop();
+        _effortCloseTimer?.Stop();
+        OrchestratorHoverPopup.IsOpen = false;
+        EffortHoverPopup.IsOpen = false;
+        OrchestratorHoverPopup.PlacementTarget = ModelListScrollViewer;
+        EffortHoverPopup.PlacementTarget = ModelListScrollViewer;
     }
 
     private void OnModelFlyoutOpened(object? sender, EventArgs e)
@@ -1695,13 +1763,14 @@ public sealed partial class ChatView : UserControl
     private void ScheduleCloseOrchestratorPopup()
     {
         _isPointerInOrchestratorArea = false;
-        _orchestratorHoverCloseVersion++;
+        _scheduledOrchestratorCloseVersion = ++_orchestratorHoverCloseVersion;
         if (_orchestratorCloseTimer is null)
         {
             _orchestratorCloseTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(200), DispatcherPriority.Background, (_, _) =>
             {
                 _orchestratorCloseTimer?.Stop();
-                if (VisualRoot is not null && !_isPointerInOrchestratorArea && !_isPointerInEffortArea)
+                if (_orchestratorHoverCloseVersion == _scheduledOrchestratorCloseVersion &&
+                    VisualRoot is not null && !_isPointerInOrchestratorArea && !_isPointerInEffortArea)
                 {
                     OrchestratorHoverPopup.IsOpen = false;
                 }
@@ -1714,13 +1783,14 @@ public sealed partial class ChatView : UserControl
     private void ScheduleCloseEffortPopup()
     {
         _isPointerInEffortArea = false;
-        _effortHoverCloseVersion++;
+        _scheduledEffortCloseVersion = ++_effortHoverCloseVersion;
         if (_effortCloseTimer is null)
         {
             _effortCloseTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(180), DispatcherPriority.Background, (_, _) =>
             {
                 _effortCloseTimer?.Stop();
-                if (VisualRoot is not null && !_isPointerInEffortArea)
+                if (_effortHoverCloseVersion == _scheduledEffortCloseVersion &&
+                    VisualRoot is not null && !_isPointerInEffortArea)
                 {
                     EffortHoverPopup.IsOpen = false;
                     if (!_isPointerInOrchestratorArea)
@@ -1795,13 +1865,14 @@ public sealed partial class ChatView : UserControl
     private void ScheduleCloseUsagePopup()
     {
         _isPointerInUsageArea = false;
-        _usageHoverCloseVersion++;
+        _scheduledUsageCloseVersion = ++_usageHoverCloseVersion;
         if (_usageCloseTimer is null)
         {
             _usageCloseTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(180), DispatcherPriority.Background, (_, _) =>
             {
                 _usageCloseTimer?.Stop();
-                if (VisualRoot is not null && !_isPointerInUsageArea)
+                if (_usageHoverCloseVersion == _scheduledUsageCloseVersion &&
+                    VisualRoot is not null && !_isPointerInUsageArea)
                 {
                     UsageHoverPopup.IsOpen = false;
                 }
@@ -1809,14 +1880,5 @@ public sealed partial class ChatView : UserControl
         }
         _usageCloseTimer.Stop();
         _usageCloseTimer.Start();
-    }
-
-    private void OnImagePreviewBackdropPointerPressed(object? sender, PointerPressedEventArgs e)
-    {
-        if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
-        {
-            e.Handled = true;
-            Vm?.CloseImagePreviewCommand.Execute(null);
-        }
     }
 }

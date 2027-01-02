@@ -79,6 +79,16 @@ public sealed partial class MainWindowViewModel
 
     private void OnFileBrowserContextChanged()
     {
+        // Batalkan listing folder in-flight dari project/host sebelumnya agar hasilnya tidak menimpa konteks baru
+        var prevCts = Interlocked.Exchange(ref _fileBrowserCts, null);
+        try
+        {
+            prevCts?.Cancel();
+            prevCts?.Dispose();
+        }
+        catch (ObjectDisposedException) { }
+        IsFileBrowserLoading = false;
+
         _fileBrowserRootPath = string.Empty;
         FileBrowserCurrentPath = string.Empty;
         FileBrowserEntries.Clear();
@@ -98,7 +108,7 @@ public sealed partial class MainWindowViewModel
             FileBrowserHostLabel = SelectedProject?.Name ?? "Local";
         }
 
-        if (IsFilesTab && IsRightPanelVisible)
+        if ((IsFilesTab && IsRightPanelVisible) || (IsEditorView && ShowFileBrowserPane))
         {
             FireAndForget(LoadFileBrowserRootAsync(), nameof(LoadFileBrowserRootAsync));
         }
@@ -347,7 +357,19 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
-        var (handled, exists, content, statusNote, isBinary, err) = await _sshPool.TryReadFilePreviewAsync(host, remotePath);
+        bool handled, exists, isBinary;
+        string content, statusNote, err;
+        try
+        {
+            (handled, exists, content, statusNote, isBinary, err) = await _sshPool.TryReadFilePreviewAsync(host, remotePath);
+        }
+        catch (Exception ex)
+        {
+            _log.Error("SSH", $"Failed to read remote file '{remotePath}'", ex);
+            ShowToast($"Unable to open remote file: {ex.Message}", "error");
+            return;
+        }
+
         if (!handled || !exists || !string.IsNullOrWhiteSpace(err))
         {
             ShowToast(string.IsNullOrWhiteSpace(err) ? "Unable to open remote file." : err, "warn");
@@ -395,17 +417,19 @@ public sealed partial class MainWindowViewModel
             SelectedOpenedFile = tab;
         }
 
-        OnPropertyChanged(nameof(HasOpenedFiles));
-        OnPropertyChanged(nameof(ShowFileBrowserPane));
-        RightPanelTab = "Files";
-        IsRightPanelVisible = true;
-        if (RightPanelWidth < 500)
+        NotifyOpenedFileState();
+        if (!IsEditorView)
         {
-            RightPanelWidth = 520;
-            _settings.RightPanelWidth = 520;
+            RightPanelTab = "Files";
+            IsRightPanelVisible = true;
+            if (RightPanelWidth < 500)
+            {
+                RightPanelWidth = 520;
+                _settings.RightPanelWidth = 520;
+            }
+            _settings.RightPanelVisible = true;
+            _store.SaveSettings(_settings);
         }
-        _settings.RightPanelVisible = true;
-        _store.SaveSettings(_settings);
     }
 
     public void OpenLocalFileInSidePanel(string localPath, int? startLine = null, int? endLine = null)
@@ -830,7 +854,19 @@ public sealed partial class MainWindowViewModel
                 ShowToast("SSH host for this file is no longer available.", "warn");
                 return;
             }
-            var (handled, exists, content, statusNote, isBinary, err) = await _sshPool.TryReadFilePreviewAsync(host, tab.RemotePath);
+            bool handled, exists, isBinary;
+            string content, statusNote, err;
+            try
+            {
+                (handled, exists, content, statusNote, isBinary, err) = await _sshPool.TryReadFilePreviewAsync(host, tab.RemotePath);
+            }
+            catch (Exception ex)
+            {
+                _log.Error("SSH", $"Failed to refresh remote file '{tab.RemotePath}'", ex);
+                tab.StatusNote = $"Refresh failed: {ex.Message}";
+                ShowToast(tab.StatusNote, "error");
+                return;
+            }
             if (!handled || !exists || !string.IsNullOrWhiteSpace(err))
             {
                 tab.StatusNote = string.IsNullOrWhiteSpace(err) ? "Refresh failed." : err;
@@ -841,6 +877,7 @@ public sealed partial class MainWindowViewModel
             tab.StatusNote = statusNote;
             tab.IsBinary = isBinary;
             tab.ScrollTriggerVersion++;
+            NotifyOpenedFileState();
             ShowToast($"Refreshed '{tab.FileName}' from SSH.", "info");
             return;
         }

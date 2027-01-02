@@ -188,7 +188,8 @@
   <Style Selector="Button.CloseWinBtn">
     <Setter Property="Padding" Value="0" />
     <Setter Property="Width" Value="38" />
-    <Setter Property="Height" Value="34" />
+    <Setter Property="Height" Value="37" />
+    <Setter Property="VerticalAlignment" Value="Stretch" />
     <Setter Property="CornerRadius" Value="0" />
     <Setter Property="HorizontalContentAlignment" Value="Center" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -204,7 +205,8 @@
   <Style Selector="Button.WinCtrlBtn">
     <Setter Property="Padding" Value="0" />
     <Setter Property="Width" Value="38" />
-    <Setter Property="Height" Value="34" />
+    <Setter Property="Height" Value="37" />
+    <Setter Property="VerticalAlignment" Value="Stretch" />
     <Setter Property="CornerRadius" Value="0" />
     <Setter Property="HorizontalContentAlignment" Value="Center" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -356,6 +358,10 @@
     <Setter Property="CornerRadius" Value="7" />
     <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
   </Style>
+  <Style Selector="Button.ListRow.Active">
+    <Setter Property="Background" Value="{StaticResource BgElevatedBrush}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+  </Style>
 
   <!-- Input tanpa border ganda (untuk PromptBox & ModelSearchBox) -->
   <Style Selector="TextBox.BorderlessInput">
@@ -501,7 +507,7 @@
                  ViewportSize="{TemplateBinding ViewportSize}"
                  IsDirectionReversed="False">
             <Track.Thumb>
-              <Thumb MinWidth="28" Height="5" CornerRadius="3" Background="#2e2e38" />
+              <Thumb MinWidth="28" Height="5" CornerRadius="3" />
             </Track.Thumb>
           </Track>
         </Grid>
@@ -526,7 +532,7 @@
                  ViewportSize="{TemplateBinding ViewportSize}"
                  IsDirectionReversed="True">
             <Track.Thumb>
-              <Thumb MinHeight="28" Width="5" CornerRadius="3" Background="#2e2e38" />
+              <Thumb MinHeight="28" Width="5" CornerRadius="3" />
             </Track.Thumb>
           </Track>
         </Grid>

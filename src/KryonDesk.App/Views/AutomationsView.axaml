@@ -13,10 +13,10 @@
           <TextBlock Text="Automations" FontSize="20" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
         </StackPanel>
         <TextBlock Text="Schedule recurring AI prompts with persisted execution history and Telegram, Discord, or custom HTTPS webhook alerts."
-                   FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                   FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
       </StackPanel>
 
-      <Grid Grid.Row="1" ColumnDefinitions="360,*" ColumnSpacing="18">
+      <Grid Grid.Row="1" ColumnDefinitions="*,1.35*" ColumnSpacing="16">
 
         <!-- Form Create Automation -->
         <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto">
@@ -99,24 +99,24 @@
                 <DataTemplate DataType="models:AutomationTask">
                   <Border Background="{DynamicResource BgPanelDeepBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="15" Margin="0,0,0,10">
                     <StackPanel Spacing="9">
-                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-                        <StackPanel Grid.Column="0" Spacing="3">
-                          <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                      <Grid RowDefinitions="Auto,Auto" RowSpacing="8">
+                        <StackPanel Grid.Row="0" Spacing="3">
+                          <WrapPanel Orientation="Horizontal">
+                            <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" VerticalAlignment="Center" />
                             <Border IsVisible="{Binding HasNotificationConfigured}" Background="#241c38" BorderBrush="#4c3575" BorderThickness="1" CornerRadius="5" Padding="6,1" VerticalAlignment="Center">
                               <TextBlock Text="{Binding NotificationBadgeText}" FontSize="10" Foreground="#c4b5fd" />
                             </Border>
-                          </StackPanel>
-                          <TextBlock Text="{Binding ScheduleExpression}" FontSize="11" Foreground="{DynamicResource AccentBlueBrush}" />
+                          </WrapPanel>
+                          <TextBlock Text="{Binding ScheduleExpression}" FontSize="11" Foreground="{DynamicResource AccentBlueBrush}" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
 
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Top">
-                          <Button Classes="OutlineBtn" Padding="8,4" IsVisible="{Binding HasNotificationConfigured}"
+                        <WrapPanel Grid.Row="1" Orientation="Horizontal">
+                          <Button Classes="OutlineBtn" Padding="8,4" Margin="0,0,6,4" IsVisible="{Binding HasNotificationConfigured}"
                                   Command="{Binding $parent[UserControl].DataContext.TestTaskNotificationCommand}"
                                   CommandParameter="{Binding}">
                             <TextBlock Text="Test" FontSize="11.5" />
                           </Button>
-                          <Button Classes="OutlineBtn" Padding="9,4"
+                          <Button Classes="OutlineBtn" Padding="9,4" Margin="0,0,6,4"
                                   Command="{Binding $parent[UserControl].DataContext.RunAutomationNowCommand}"
                                   CommandParameter="{Binding}">
                             <StackPanel Orientation="Horizontal" Spacing="5">
@@ -124,17 +124,17 @@
                               <TextBlock Text="Run" FontSize="11.5" />
                             </StackPanel>
                           </Button>
-                          <Button Classes="OutlineBtn" Padding="9,4"
+                          <Button Classes="OutlineBtn" Padding="9,4" Margin="0,0,6,4"
                                   Command="{Binding $parent[UserControl].DataContext.ToggleAutomationCommand}"
                                   CommandParameter="{Binding}">
                             <TextBlock Text="{Binding Enabled, StringFormat='On: {0}'}" FontSize="11.5" />
                           </Button>
-                          <Button Classes="IconBtn" ToolTip.Tip="Delete automation" AutomationProperties.Name="Delete automation"
+                          <Button Classes="IconBtn" Margin="0,0,0,4" ToolTip.Tip="Delete automation" AutomationProperties.Name="Delete automation"
                                   Command="{Binding $parent[UserControl].DataContext.DeleteAutomationCommand}"
                                   CommandParameter="{Binding}">
                             <controls:SvgIcon IconName="trash" Width="14" Height="14" Foreground="{DynamicResource AccentRedBrush}" />
                           </Button>
-                        </StackPanel>
+                        </WrapPanel>
                       </Grid>
 
                       <TextBlock Text="{Binding Prompt}" FontSize="12" Foreground="{DynamicResource TextContentBrush}" TextWrapping="Wrap" MaxLines="3" />

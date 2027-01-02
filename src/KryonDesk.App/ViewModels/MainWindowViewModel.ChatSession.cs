@@ -211,7 +211,7 @@ public sealed partial class MainWindowViewModel
         void DrainSmoothFrameOnUi()
         {
             if (!deltaBuffer.HasPending) return;
-            var chunks = ReducedMotion
+            var chunks = !Services.AppAnimationPolicy.ShouldAnimate(ReducedMotion)
                 ? deltaBuffer.TakeAdaptiveFrame()
                 : deltaBuffer.TakeSmoothFrame();
             ApplyChunksOnUi(chunks);
@@ -375,6 +375,7 @@ public sealed partial class MainWindowViewModel
         catch (Exception ex)
         {
             _log.Error("Chat", "Turn execution failed", ex);
+            assistantPlaceholder.IsError = true;
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
                 streamPacerTimer?.Stop();
@@ -709,19 +710,16 @@ public sealed partial class MainWindowViewModel
                 NewConversation();
                 return true;
             case "/diff":
-                RightPanelTab = "Diff";
-                IsRightPanelVisible = true;
+                SelectRightPanelTab("Diff");
                 return true;
             case "/git":
                 await AttachGitDiffAsync();
                 return true;
             case "/workbench":
-                RightPanelTab = "Git";
-                IsRightPanelVisible = true;
+                SelectRightPanelTab("Git");
                 return true;
             case "/terminal":
-                RightPanelTab = "Terminal";
-                IsRightPanelVisible = true;
+                SelectRightPanelTab("Terminal");
                 return true;
             case "/swarm":
                 ActiveView = "Swarm";

@@ -484,6 +484,7 @@ public sealed class MarkdownView : UserControl
         var baseSize = AppFontManager.CurrentChatFontSize;
         _appliedFontFamily = mono;
         _appliedChatFontSize = baseSize;
+        _appliedAppearanceSignature = AppChatAppearanceManager.CurrentSignature;
         var detachCt = GetDetachToken();
         var reducedMotion = TopLevel.GetTopLevel(this)?.DataContext is MainWindowViewModel vm && vm.ReducedMotion;
         var allowFade = IsStreaming && VisualRoot is not null && AppAnimationPolicy.ShouldAnimate(reducedMotion);

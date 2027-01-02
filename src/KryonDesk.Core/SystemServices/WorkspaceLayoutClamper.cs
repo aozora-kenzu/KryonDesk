@@ -4,7 +4,9 @@ namespace KryonDesk.Core.SystemServices;
 public static class WorkspaceLayoutClamper
 {
     public const double MinSidebarWidth = 200.0;
+    public const double MaxSidebarWidth = 480.0;
     public const double MinRightPanelWidth = 260.0;
+    public const double MaxRightPanelWidth = 1100.0;
     public const double MinCenterWorkspaceWidth = 420.0;
     public const double ResizeHandleWidth = 4.0;
 

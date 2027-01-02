@@ -20,6 +20,7 @@ public sealed partial class SwarmWorkerCardViewModel : ObservableObject
     [ObservableProperty] private string _branchName = string.Empty;
     [ObservableProperty] private string _worktreePath = string.Empty;
     [ObservableProperty] private bool _usedIsolatedWorktree;
+    public string SourceWorkspaceRoot { get; set; } = string.Empty;
     [ObservableProperty] private int _stepCount;
     [ObservableProperty] private int _diffCount;
     [ObservableProperty] private string _durationText = string.Empty;
@@ -95,6 +96,7 @@ public sealed partial class MainWindowViewModel
 
     private CancellationTokenSource? _swarmCts;
     private ParallelSwarmService? _swarmService;
+    private int _swarmRunVersion;
 
     public int ActiveSwarmWorkersCount =>
         SwarmWorkers.Count(w => w.Status is SwarmWorkerStatus.Running or SwarmWorkerStatus.CreatingWorktree);
@@ -182,6 +184,23 @@ public sealed partial class MainWindowViewModel
             ShowToast("Selected project is not a Git repository — running workers without worktree isolation.", "warn");
         }
 
+        // Bersihkan worktree lama dari worker yang akan dijalankan ulang agar tidak bocor di disk
+        var staleByRoot = activeCards
+            .Where(c => c.Result is { UsedIsolatedWorktree: true } && !string.IsNullOrWhiteSpace(c.WorktreePath))
+            .GroupBy(c => string.IsNullOrWhiteSpace(c.SourceWorkspaceRoot) ? workspaceRoot : c.SourceWorkspaceRoot, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        foreach (var grp in staleByRoot)
+        {
+            if (Directory.Exists(grp.Key))
+            {
+                try
+                {
+                    await GetSwarmService().CleanupWorktreesAsync(grp.Key, grp.Select(c => c.Result!).ToList());
+                }
+                catch { }
+            }
+        }
+
         foreach (var card in activeCards)
         {
             card.Status = SwarmWorkerStatus.Queued;
@@ -193,9 +212,11 @@ public sealed partial class MainWindowViewModel
             card.BranchName = string.Empty;
             card.WorktreePath = string.Empty;
             card.UsedIsolatedWorktree = false;
+            card.SourceWorkspaceRoot = workspaceRoot;
             card.Result = null;
         }
 
+        var runVersion = Interlocked.Increment(ref _swarmRunVersion);
         _swarmCts?.Dispose();
         _swarmCts = new CancellationTokenSource();
         IsSwarmRunning = true;
@@ -232,15 +253,27 @@ public sealed partial class MainWindowViewModel
             }).ToList(),
             OnWorkerProgress = progress => Dispatcher.UIThread.Post(() =>
             {
+                if (Volatile.Read(ref _swarmRunVersion) != runVersion) return;
                 var card = SwarmWorkers.FirstOrDefault(w => w.Id == progress.TaskId);
                 if (card is null) return;
+                // Jangan timpa state terminal (Completed/Failed/Cancelled) dengan event progress yang terlambat
+                if (card.Result is not null &&
+                    card.Status is SwarmWorkerStatus.Completed or SwarmWorkerStatus.Failed or SwarmWorkerStatus.Cancelled)
+                {
+                    return;
+                }
                 card.Status = progress.Status;
                 card.ActivityText = progress.ActivityText;
                 if (!string.IsNullOrWhiteSpace(progress.BranchName)) card.BranchName = progress.BranchName;
-                if (!string.IsNullOrWhiteSpace(progress.WorktreePath)) card.WorktreePath = progress.WorktreePath;
+                if (!string.IsNullOrWhiteSpace(progress.WorktreePath))
+                {
+                    card.WorktreePath = progress.WorktreePath;
+                    card.UsedIsolatedWorktree = useIsolation;
+                }
                 if (progress.StepCount > 0) card.StepCount = progress.StepCount;
                 if (progress.DiffCount > 0) card.DiffCount = progress.DiffCount;
                 OnPropertyChanged(nameof(ActiveSwarmWorkersCount));
+                OnPropertyChanged(nameof(HasSwarmWorktrees));
             })
         };
 
@@ -256,6 +289,7 @@ public sealed partial class MainWindowViewModel
                 card.BranchName = res.BranchName;
                 card.WorktreePath = res.WorktreePath;
                 card.UsedIsolatedWorktree = res.UsedIsolatedWorktree;
+                card.SourceWorkspaceRoot = workspaceRoot;
                 card.StepCount = res.Steps.Count;
                 card.DiffCount = res.FileDiffs.Count;
                 card.DurationText = $"{res.DurationSeconds:0.0}s";
@@ -277,6 +311,14 @@ public sealed partial class MainWindowViewModel
         }
         catch (OperationCanceledException)
         {
+            foreach (var card in activeCards)
+            {
+                if (card.Status is SwarmWorkerStatus.Queued or SwarmWorkerStatus.CreatingWorktree or SwarmWorkerStatus.Running)
+                {
+                    card.Status = SwarmWorkerStatus.Cancelled;
+                    card.ActivityText = "Cancelled";
+                }
+            }
             SwarmStatusSummary = "Swarm run cancelled.";
             ShowToast("Swarm run cancelled.", "info");
         }
@@ -328,7 +370,10 @@ public sealed partial class MainWindowViewModel
     private void ApplySwarmWorkerChanges(SwarmWorkerCardViewModel? card)
     {
         if (card?.Result is not { FileDiffs.Count: > 0 } res) return;
-        var workspaceRoot = ResolveActiveWorkspaceDir();
+        // Gunakan workspace asal saat Swarm dijalankan agar pergantian project tidak menimpa project lain
+        var workspaceRoot = !string.IsNullOrWhiteSpace(card.SourceWorkspaceRoot) && Directory.Exists(card.SourceWorkspaceRoot)
+            ? card.SourceWorkspaceRoot
+            : ResolveActiveWorkspaceDir();
         if (string.IsNullOrWhiteSpace(workspaceRoot) || !Directory.Exists(workspaceRoot))
         {
             ShowToast("Main workspace directory is not available.", "warn");
@@ -363,38 +408,64 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
-        var workspaceRoot = ResolveActiveWorkspaceDir();
-        var targets = SwarmWorkers
-            .Where(w => w.Result is { UsedIsolatedWorktree: true })
-            .Select(w => w.Result!)
+        var cardsWithWorktree = SwarmWorkers
+            .Where(w => w.UsedIsolatedWorktree && !string.IsNullOrWhiteSpace(w.WorktreePath))
             .ToList();
 
-        if (targets.Count == 0 || string.IsNullOrWhiteSpace(workspaceRoot))
+        if (cardsWithWorktree.Count == 0)
         {
             ShowToast("No temporary swarm worktrees to clean up.", "info");
             return;
         }
 
-        var (removed, errors) = await GetSwarmService().CleanupWorktreesAsync(workspaceRoot, targets);
-        foreach (var card in SwarmWorkers.Where(w => w.UsedIsolatedWorktree))
+        var totalRemoved = 0;
+        var allErrors = new List<string>();
+        foreach (var card in cardsWithWorktree)
         {
-            card.UsedIsolatedWorktree = false;
-            card.WorktreePath = string.Empty;
-            if (card.Result is not null)
+            var root = !string.IsNullOrWhiteSpace(card.SourceWorkspaceRoot) && Directory.Exists(card.SourceWorkspaceRoot)
+                ? card.SourceWorkspaceRoot
+                : ResolveActiveWorkspaceDir();
+            if (string.IsNullOrWhiteSpace(root))
             {
-                card.Result.UsedIsolatedWorktree = false;
-                card.Result.WorktreePath = string.Empty;
+                allErrors.Add($"{card.RoleName}: workspace root unavailable");
+                continue;
+            }
+
+            var targetResult = card.Result ?? new SwarmWorkerResult
+            {
+                TaskId = card.Id,
+                RoleName = card.RoleName,
+                UsedIsolatedWorktree = true,
+                WorktreePath = card.WorktreePath,
+                BranchName = card.BranchName
+            };
+
+            var (removed, errors) = await GetSwarmService().CleanupWorktreesAsync(root, [targetResult]);
+            totalRemoved += removed;
+            if (errors.Count == 0)
+            {
+                card.UsedIsolatedWorktree = false;
+                card.WorktreePath = string.Empty;
+                if (card.Result is not null)
+                {
+                    card.Result.UsedIsolatedWorktree = false;
+                    card.Result.WorktreePath = string.Empty;
+                }
+            }
+            else
+            {
+                allErrors.AddRange(errors);
             }
         }
 
         OnPropertyChanged(nameof(HasSwarmWorktrees));
-        if (errors.Count > 0)
+        if (allErrors.Count > 0)
         {
-            ShowToast($"Removed {removed} worktree(s), {errors.Count} failed.", "warn");
+            ShowToast($"Removed {totalRemoved} worktree(s), {allErrors.Count} failed.", "warn");
         }
         else
         {
-            ShowToast($"Cleaned up {removed} temporary swarm worktree(s).", "success");
+            ShowToast($"Cleaned up {totalRemoved} temporary swarm worktree(s).", "success");
         }
     }
 }

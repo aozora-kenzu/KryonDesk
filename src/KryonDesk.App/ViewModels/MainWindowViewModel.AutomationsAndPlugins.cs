@@ -24,16 +24,24 @@ public sealed partial class MainWindowViewModel
 {
     // ==================== Automations Commands ====================
 
+    private readonly object _automationsSnapshotLock = new();
+    private IReadOnlyList<AutomationTask> _automationsSnapshot = [];
+    private readonly HashSet<string> _runningAutomationIds = new(StringComparer.OrdinalIgnoreCase);
+
+    private void UpdateAutomationsSnapshot()
+    {
+        lock (_automationsSnapshotLock)
+        {
+            _automationsSnapshot = [.. _automations];
+        }
+    }
+
     public IReadOnlyList<AutomationTask> GetAutomationsSnapshot()
     {
-        if (Dispatcher.UIThread.CheckAccess())
+        lock (_automationsSnapshotLock)
         {
-            return [.. _automations];
+            return _automationsSnapshot;
         }
-
-        return Dispatcher.UIThread.InvokeAsync(() => (IReadOnlyList<AutomationTask>)[.. _automations])
-            .GetAwaiter()
-            .GetResult();
     }
 
     [RelayCommand]
@@ -173,7 +181,7 @@ public sealed partial class MainWindowViewModel
     {
         task.Enabled = !task.Enabled;
         _store.SaveAutomations(_automations);
-        OnPropertyChanged(nameof(EnabledAutomationsCount));
+        ReloadAuxCollections();
     }
 
     [RelayCommand]
@@ -190,90 +198,132 @@ public sealed partial class MainWindowViewModel
 
     public async Task RunAutomationBackgroundAsync(AutomationTask task, CancellationToken ct)
     {
-        // Ambil snapshot seluruh koleksi UI di UI thread agar tidak memicu InvalidOperationException lintas thread
-        var snapshot = await Dispatcher.UIThread.InvokeAsync(() =>
+        lock (_automationsSnapshotLock)
         {
-            var provider = _providers.FirstOrDefault(p => p.Id == task.ProviderId) ?? SelectedProvider;
-            var modelId = task.ModelId ?? provider?.DefaultModel;
-            var proj = task.ProjectId is null ? null : _projects.FirstOrDefault(p => p.Id == task.ProjectId);
-            return (
-                Provider: provider,
-                ModelId: modelId,
-                ProjectId: proj?.Id,
-                ProjectName: proj?.Name,
-                WorkspaceRoot: proj?.LocalPath ?? string.Empty,
-                EnabledPlugins: (List<McpPluginConfig>)[.. _plugins.Where(p => p.Enabled)],
-                EnabledConnectors: GetActiveConnectorsSnapshot()
-            );
-        });
-
-        if (snapshot.Provider is null || string.IsNullOrWhiteSpace(snapshot.ModelId))
-        {
-            await Dispatcher.UIThread.InvokeAsync(() =>
+            if (!_runningAutomationIds.Add(task.Id))
             {
-                task.LastStatus = "Skipped (no provider/model)";
-                task.LastRunAt = DateTimeOffset.UtcNow;
-                _store.SaveAutomations(_automations);
-                ReloadAuxCollections();
-            });
-            return;
+                return;
+            }
         }
 
-        var logEntry = new AutomationRunLog { StartedAt = DateTimeOffset.UtcNow };
-        var status = string.Empty;
         try
         {
-            var msg = await _orchestrator.RunTurnAsync(new AgentRunContext
+            // Ambil snapshot seluruh koleksi UI di UI thread agar tidak memicu InvalidOperationException lintas thread
+            var snapshot = await Dispatcher.UIThread.InvokeAsync(() =>
             {
-                Provider = snapshot.Provider,
-                ModelId = snapshot.ModelId,
-                ProjectId = snapshot.ProjectId,
-                ProjectName = snapshot.ProjectName,
-                History = [new ChatMessage { Role = "user", Content = task.Prompt }],
-                WorkspaceRoot = snapshot.WorkspaceRoot,
-                PermissionMode = task.PermissionMode,
-                EnabledPlugins = snapshot.EnabledPlugins,
-                EnabledConnectors = snapshot.EnabledConnectors,
-                MaxSteps = 8
-            }, ct);
-            logEntry.Succeeded = true;
-            logEntry.Summary = msg.Content.Length > 240 ? msg.Content[..240] + "..." : msg.Content;
-            status = "Succeeded";
-        }
-        catch (Exception ex)
-        {
-            logEntry.Succeeded = false;
-            logEntry.Summary = ex.Message;
-            status = $"Failed: {ex.Message}";
+                var provider = _providers.FirstOrDefault(p => p.Id == task.ProviderId) ?? SelectedProvider;
+                var modelId = task.ModelId ?? provider?.DefaultModel;
+                var proj = task.ProjectId is null ? null : _projects.FirstOrDefault(p => p.Id == task.ProjectId);
+                return (
+                    Provider: provider,
+                    ModelId: modelId,
+                    ProjectId: proj?.Id,
+                    ProjectName: proj?.Name,
+                    WorkspaceRoot: proj?.LocalPath ?? string.Empty,
+                    EnabledPlugins: (List<McpPluginConfig>)[.. _plugins.Where(p => p.Enabled)],
+                    EnabledConnectors: GetActiveConnectorsSnapshot()
+                );
+            });
+
+            if (snapshot.Provider is null || string.IsNullOrWhiteSpace(snapshot.ModelId))
+            {
+                await Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    if (!_automations.Any(a => a.Id == task.Id)) return;
+                    task.LastStatus = "Skipped (no provider/model)";
+                    task.LastRunAt = DateTimeOffset.UtcNow;
+                    _store.SaveAutomations(_automations);
+                    ReloadAuxCollections();
+                });
+                return;
+            }
+
+            var logEntry = new AutomationRunLog { StartedAt = DateTimeOffset.UtcNow };
+            var status = string.Empty;
+            var wasCanceled = false;
+            try
+            {
+                var msg = await _orchestrator.RunTurnAsync(new AgentRunContext
+                {
+                    Provider = snapshot.Provider,
+                    ModelId = snapshot.ModelId,
+                    ProjectId = snapshot.ProjectId,
+                    ProjectName = snapshot.ProjectName,
+                    History = [new ChatMessage { Role = "user", Content = task.Prompt }],
+                    WorkspaceRoot = snapshot.WorkspaceRoot,
+                    PermissionMode = task.PermissionMode,
+                    EnabledPlugins = snapshot.EnabledPlugins,
+                    EnabledConnectors = snapshot.EnabledConnectors,
+                    MaxSteps = 8
+                }, ct);
+                logEntry.Succeeded = true;
+                logEntry.Summary = msg.Content.Length > 240 ? msg.Content[..240] + "..." : msg.Content;
+                status = "Succeeded";
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                wasCanceled = true;
+                status = "Cancelled";
+            }
+            catch (Exception ex)
+            {
+                logEntry.Succeeded = false;
+                logEntry.Summary = ex.Message;
+                status = $"Failed: {ex.Message}";
+            }
+            finally
+            {
+                logEntry.FinishedAt = DateTimeOffset.UtcNow;
+                if (!wasCanceled)
+                {
+                    if (task.NotificationKind != AutomationNotificationKind.None)
+                    {
+                        try
+                        {
+                            var (_, deliveryStatus) = await KryonDesk.Core.Automations.ExternalWebhookNotifier.SendAsync(
+                                SharedHttpClientFactory.Shared,
+                                task,
+                                logEntry,
+                                ct);
+                            logEntry.NotificationStatus = deliveryStatus;
+                        }
+                        catch (Exception ex)
+                        {
+                            logEntry.NotificationStatus = $"Notification failed: {ex.Message}";
+                        }
+                    }
+
+                    var taskStillExists = await Dispatcher.UIThread.InvokeAsync(() =>
+                    {
+                        if (!_automations.Any(a => a.Id == task.Id)) return false;
+                        task.LastStatus = status;
+                        task.LastRunAt = logEntry.FinishedAt;
+                        task.RunLogs.Insert(0, logEntry);
+                        if (task.RunLogs.Count > 20) task.RunLogs.RemoveAt(task.RunLogs.Count - 1);
+                        _store.SaveAutomations(_automations);
+                        ReloadAuxCollections();
+                        RefreshUsageSummary();
+                        ShowToast($"Automation '{task.Name}': {task.LastStatus}", logEntry.Succeeded ? "success" : "error");
+                        return true;
+                    });
+
+                    if (taskStillExists)
+                    {
+                        DesktopNotificationRequested?.Invoke(
+                            $"Automation: {task.Name}",
+                            status,
+                            DesktopNotificationKind.AutomationCompleted,
+                            false);
+                    }
+                }
+            }
         }
         finally
         {
-            logEntry.FinishedAt = DateTimeOffset.UtcNow;
-            if (task.NotificationKind != AutomationNotificationKind.None)
+            lock (_automationsSnapshotLock)
             {
-                var (_, deliveryStatus) = await KryonDesk.Core.Automations.ExternalWebhookNotifier.SendAsync(
-                    SharedHttpClientFactory.Shared,
-                    task,
-                    logEntry,
-                    ct);
-                logEntry.NotificationStatus = deliveryStatus;
+                _runningAutomationIds.Remove(task.Id);
             }
-            await Dispatcher.UIThread.InvokeAsync(() =>
-            {
-                task.LastStatus = status;
-                task.LastRunAt = logEntry.FinishedAt;
-                task.RunLogs.Insert(0, logEntry);
-                if (task.RunLogs.Count > 20) task.RunLogs.RemoveAt(task.RunLogs.Count - 1);
-                _store.SaveAutomations(_automations);
-                ReloadAuxCollections();
-                RefreshUsageSummary();
-                ShowToast($"Automation '{task.Name}': {task.LastStatus}", logEntry.Succeeded ? "success" : "error");
-            });
-            DesktopNotificationRequested?.Invoke(
-                $"Automation: {task.Name}",
-                status,
-                DesktopNotificationKind.AutomationCompleted,
-                false);
         }
     }
 
@@ -290,6 +340,16 @@ public sealed partial class MainWindowViewModel
         var transport = !string.IsNullOrWhiteSpace(PluginUrl) && string.IsNullOrWhiteSpace(PluginCommand)
             ? McpTransport.Http
             : PluginTransport;
+        if (transport == McpTransport.Stdio && string.IsNullOrWhiteSpace(PluginCommand))
+        {
+            ShowToast("Provide a command for Stdio MCP server (or an endpoint URL for HTTP).", "warn");
+            return;
+        }
+        if (transport == McpTransport.Http && string.IsNullOrWhiteSpace(PluginUrl))
+        {
+            ShowToast("Provide an endpoint URL for HTTP MCP server.", "warn");
+            return;
+        }
         var plugin = new McpPluginConfig
         {
             Name = PluginName.Trim(),
@@ -303,6 +363,7 @@ public sealed partial class MainWindowViewModel
         _plugins.Add(plugin);
         _store.SavePlugins(_plugins);
         PluginName = PluginDesc = PluginCommand = PluginArgs = PluginUrl = string.Empty;
+        IsCustomMcpFormVisible = false;
         ReloadAuxCollections();
         SelectedPlugin = plugin;
         ShowToast($"Added plugin '{plugin.Name}'.", "success");
@@ -312,6 +373,7 @@ public sealed partial class MainWindowViewModel
     private async Task TestPluginAsync(McpPluginConfig plugin)
     {
         plugin.LastStatus = "Testing...";
+        ReloadAuxCollections();
         try
         {
             var (ok, tools, status) = await _mcp.DiscoverToolsAsync(plugin);
@@ -336,7 +398,7 @@ public sealed partial class MainWindowViewModel
     {
         plugin.Enabled = !plugin.Enabled;
         _store.SavePlugins(_plugins);
-        OnPropertyChanged(nameof(EnabledPluginsCount));
+        ReloadAuxCollections();
     }
 
     [RelayCommand]
@@ -350,10 +412,13 @@ public sealed partial class MainWindowViewModel
 
     // ==================== Updater ====================
 
+    // Parameterless RelayCommand agar Avalonia Button/MenuItem tanpa CommandParameter tidak pernah terkunci disabled (AsyncRelayCommand<bool>)
     [RelayCommand]
-    private async Task CheckForUpdatesAsync(bool silentIfUpToDate = false)
+    private Task CheckForUpdatesAsync() => CheckForUpdatesCoreAsync(silentIfUpToDate: false);
+
+    private async Task CheckForUpdatesCoreAsync(bool silentIfUpToDate)
     {
-        if (IsCheckingUpdate) return;
+        if (IsCheckingUpdate || IsInstallingUpdate) return;
         IsCheckingUpdate = true;
         UpdateStatusText = "Checking GitHub Releases...";
         try
@@ -385,7 +450,7 @@ public sealed partial class MainWindowViewModel
     [RelayCommand]
     private async Task InstallUpdateAndRestartAsync()
     {
-        if (_lastUpdateInfo is null || !_lastUpdateInfo.IsUpdateAvailable || IsInstallingUpdate) return;
+        if (_lastUpdateInfo is null || !_lastUpdateInfo.IsUpdateAvailable || IsInstallingUpdate || IsCheckingUpdate) return;
         IsInstallingUpdate = true;
         try
         {

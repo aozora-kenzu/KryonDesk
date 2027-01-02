@@ -48,6 +48,7 @@ public sealed partial class MainWindowViewModel
     partial void OnPluginsSearchQueryChanged(string value)
     {
         RefreshConnectorCollections();
+        ReloadAuxCollections();
     }
 
     partial void OnSelectedConnectorDetailChanged(ConnectorDetailViewModel? value)
@@ -109,6 +110,7 @@ public sealed partial class MainWindowViewModel
     private void SetPluginsTab(string tab)
     {
         if (string.IsNullOrWhiteSpace(tab)) return;
+        CancelActiveConnectorOperation();
         PluginsTab = tab;
         SelectedConnectorDetail = null;
     }
@@ -166,6 +168,7 @@ public sealed partial class MainWindowViewModel
     [RelayCommand]
     private void CloseConnectorDetail()
     {
+        CancelActiveConnectorOperation();
         SelectedConnectorDetail = null;
         RefreshConnectorCollections();
     }

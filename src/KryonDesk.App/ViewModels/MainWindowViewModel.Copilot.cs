@@ -133,7 +133,8 @@ public sealed partial class MainWindowViewModel
             IsCopilotInPath = _copilotBinary.IsDirectoryInWindowsPath(bin.ExecutablePath);
             if (_agyBinary is not null && IsAgyCliInstalled)
             {
-                IsAgyInPath = _agyBinary.IsDirectoryInWindowsPath(_settings.AgyExecutablePath);
+                // Jangan turunkan status true jika Agy terpasang di system PATH di luar data/bin
+                IsAgyInPath = IsAgyInPath || _agyBinary.IsDirectoryInWindowsPath(_settings.AgyExecutablePath);
             }
             ShowToast(msg, ok ? "success" : "error");
         }

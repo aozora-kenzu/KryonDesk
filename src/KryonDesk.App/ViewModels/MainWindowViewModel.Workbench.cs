@@ -26,6 +26,7 @@ public sealed partial class MainWindowViewModel
 {
     private readonly InteractiveTerminalService _terminal;
     private int _gitWorkbenchVersion;
+    private int _terminalGeneration;
     private string _lastTerminalCommand = string.Empty;
     private int _lastTerminalExitCode;
     private string _lastTerminalOutput = string.Empty;
@@ -87,6 +88,7 @@ public sealed partial class MainWindowViewModel
         if (string.IsNullOrEmpty(cmd) || IsTerminalRunning) return;
 
         var cwd = ResolveActiveWorkspaceDir();
+        var gen = Volatile.Read(ref _terminalGeneration);
         TerminalCommandInput = string.Empty;
         IsTerminalRunning = true;
         TerminalStatusText = $"Running in {Path.GetFileName(cwd)}...";
@@ -102,7 +104,11 @@ public sealed partial class MainWindowViewModel
             var result = await _terminal.RunCommandAsync(
                 cmd,
                 cwd,
-                (line, isErr) => Dispatcher.UIThread.Post(() => AppendTerminalLine(line, isErr)));
+                (line, isErr) => Dispatcher.UIThread.Post(() =>
+                {
+                    if (Volatile.Read(ref _terminalGeneration) != gen) return;
+                    AppendTerminalLine(line, isErr);
+                }));
 
             _lastTerminalExitCode = result.ExitCode;
             _lastTerminalOutput = result.CombinedOutput;
@@ -111,20 +117,39 @@ public sealed partial class MainWindowViewModel
                 ? $"Stopped ({result.Duration.TotalSeconds:0.0}s)"
                 : $"Exit {result.ExitCode} ({result.Duration.TotalSeconds:0.0}s)";
 
-            TerminalStatusText = status;
-            AppendTerminalLine($"[{status}]", isError: result.ExitCode != 0 && !result.WasCancelled);
+            // Antrekan baris exit lewat UIThread.Post agar selalu tampil SETELAH seluruh baris stdout/stderr sebelumnya
+            Dispatcher.UIThread.Post(() =>
+            {
+                TerminalStatusText = status;
+                if (Volatile.Read(ref _terminalGeneration) == gen)
+                {
+                    AppendTerminalLine($"[{status}]", isError: result.ExitCode != 0 && !result.WasCancelled);
+                }
+            });
         }
         catch (OperationCanceledException)
         {
-            TerminalStatusText = "Stopped";
-            AppendTerminalLine("[Stopped]", isError: false);
+            Dispatcher.UIThread.Post(() =>
+            {
+                TerminalStatusText = "Stopped";
+                if (Volatile.Read(ref _terminalGeneration) == gen)
+                {
+                    AppendTerminalLine("[Stopped]", isError: false);
+                }
+            });
         }
         catch (Exception ex)
         {
             _log.Error("Terminal", $"Failed to execute terminal command '{cmd}'", ex);
-            TerminalStatusText = $"Error: {ex.Message}";
-            AppendTerminalLine($"[Error: {ex.Message}]", isError: true);
-            ShowToast($"Terminal error: {ex.Message}", "error");
+            Dispatcher.UIThread.Post(() =>
+            {
+                TerminalStatusText = $"Error: {ex.Message}";
+                if (Volatile.Read(ref _terminalGeneration) == gen)
+                {
+                    AppendTerminalLine($"[Error: {ex.Message}]", isError: true);
+                }
+                ShowToast($"Terminal error: {ex.Message}", "error");
+            });
         }
         finally
         {
@@ -144,10 +169,14 @@ public sealed partial class MainWindowViewModel
     [RelayCommand]
     private void ClearTerminal()
     {
+        Interlocked.Increment(ref _terminalGeneration);
         TerminalLines.Clear();
         _lastTerminalCommand = string.Empty;
         _lastTerminalOutput = string.Empty;
-        TerminalStatusText = "Ready (PowerShell)";
+        if (!IsTerminalRunning)
+        {
+            TerminalStatusText = "Ready (PowerShell)";
+        }
         OnPropertyChanged(nameof(HasTerminalOutput));
         OnPropertyChanged(nameof(HasLastTerminalRun));
     }
@@ -455,10 +484,18 @@ public sealed partial class MainWindowViewModel
                 var generated = sb.ToString().Trim().Trim('`');
                 if (!string.IsNullOrWhiteSpace(generated))
                 {
-                    GitCommitMessage = generated;
-                    ShowToast("Generated commit message with AI.", "success");
+                    if (string.Equals(ResolveActiveWorkspaceDir(), cwd, StringComparison.OrdinalIgnoreCase))
+                    {
+                        GitCommitMessage = generated;
+                        ShowToast("Generated commit message with AI.", "success");
+                    }
                     return;
                 }
+            }
+
+            if (!string.Equals(ResolveActiveWorkspaceDir(), cwd, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
             }
 
             // Fallback cepat berbasis daftar file yang diubah (tetap bekerja tanpa biaya token / offline)

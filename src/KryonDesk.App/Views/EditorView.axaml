@@ -143,7 +143,7 @@
 
       <!-- Left Workspace / Remote SFTP Browser -->
       <Border Grid.Column="0"
-              Width="240"
+              Width="210"
               IsVisible="{Binding ShowFileBrowserPane}"
               Background="#0c0c10"
               BorderBrush="{DynamicResource BgDividerHoverBrush}"
@@ -211,11 +211,12 @@
         <StackPanel Grid.Row="1"
                     IsVisible="{Binding !HasOpenedFiles}"
                     Spacing="10"
+                    Margin="24"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center">
           <controls:SvgIcon IconName="code" Width="32" Height="32" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
-          <TextBlock Text="No file open in Editor." FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
-          <TextBlock Text="Select a file from the workspace browser or click a file link in chat." FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+          <TextBlock Text="No file open in Editor." FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" />
+          <TextBlock Text="Select a file from the workspace browser or click a file link in chat." FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" />
         </StackPanel>
 
         <!-- Breadcrumb & View Toolbar -->
@@ -363,9 +364,9 @@
                       Margin="24">
             <controls:SvgIcon IconName="file" Width="28" Height="28" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
             <TextBlock Text="Binary file cannot be previewed or edited as text."
-                       FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
+                       FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" />
             <TextBlock Text="{Binding SelectedOpenedFile.StatusNote}"
-                       FontSize="11" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+                       FontSize="11" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" />
             <Button Classes="OutlineBtn" Padding="10,5" HorizontalAlignment="Center"
                     Command="{Binding OpenSelectedFileInExternalIdeCommand}">
               <TextBlock Text="Open Externally" FontSize="11.5" />
@@ -380,7 +381,7 @@
                 BorderBrush="{DynamicResource BgDividerHoverBrush}"
                 BorderThickness="0,1,0,0"
                 Padding="12,5">
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+          <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
             <TextBlock Grid.Column="0"
                        Text="{Binding SelectedOpenedFile.StatusNote}"
                        FontSize="10.5"
@@ -391,6 +392,8 @@
                        Text="{Binding SelectedOpenedFile.EditorFooterHint}"
                        FontSize="10.5"
                        Foreground="{DynamicResource TextSecondaryBrush}"
+                       TextTrimming="CharacterEllipsis"
+                       HorizontalAlignment="Right"
                        VerticalAlignment="Center" />
           </Grid>
         </Border>

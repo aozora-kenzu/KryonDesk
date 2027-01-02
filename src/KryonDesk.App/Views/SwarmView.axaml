@@ -7,57 +7,57 @@
   <Grid Background="{DynamicResource BgCanvasBrush}" Margin="28,22">
     <Grid RowDefinitions="Auto,Auto,*" MaxWidth="1060" HorizontalAlignment="Stretch">
 
-      <!-- Header -->
-      <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="16" Margin="0,0,0,14">
-        <StackPanel Grid.Column="0" Spacing="4">
+      <!-- Header (responsif pada jendela sempit tanpa clipping tombol) -->
+      <StackPanel Grid.Row="0" Spacing="10" Margin="0,0,0,14">
+        <StackPanel Spacing="4">
           <StackPanel Orientation="Horizontal" Spacing="10">
             <controls:SvgIcon IconName="git-fork" Width="20" Height="20" Foreground="{DynamicResource AccentPurpleBrush}" />
             <TextBlock Text="Multi-Agent Swarm" FontSize="20" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
           </StackPanel>
-          <TextBlock Text="{Binding SwarmStatusSummary}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+          <TextBlock Text="{Binding SwarmStatusSummary}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
         </StackPanel>
 
-        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-          <Button Classes="OutlineBtn" Padding="10,6" Command="{Binding AddSwarmWorkerCommand}" IsEnabled="{Binding !IsSwarmRunning}">
+        <WrapPanel Orientation="Horizontal">
+          <Button Classes="OutlineBtn" Padding="10,6" Margin="0,0,8,4" Command="{Binding AddSwarmWorkerCommand}" IsEnabled="{Binding !IsSwarmRunning}">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <controls:SvgIcon IconName="plus" Width="13" Height="13" Foreground="{DynamicResource TextContentBrush}" />
               <TextBlock Text="Add Worker" FontSize="12" />
             </StackPanel>
           </Button>
-          <Button Classes="OutlineBtn" Padding="10,6" Command="{Binding CleanupSwarmWorktreesCommand}" IsVisible="{Binding HasSwarmWorktrees}">
+          <Button Classes="OutlineBtn" Padding="10,6" Margin="0,0,8,4" Command="{Binding CleanupSwarmWorktreesCommand}" IsVisible="{Binding HasSwarmWorktrees}" IsEnabled="{Binding !IsSwarmRunning}">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <controls:SvgIcon IconName="trash" Width="13" Height="13" Foreground="{DynamicResource AccentAmberBrush}" />
               <TextBlock Text="Cleanup Worktrees" FontSize="12" />
             </StackPanel>
           </Button>
-          <Button Classes="PrimaryBtn" Padding="14,6" Command="{Binding RunSwarmCommand}" IsVisible="{Binding !IsSwarmRunning}">
+          <Button Classes="PrimaryBtn" Padding="14,6" Margin="0,0,8,4" Command="{Binding RunSwarmCommand}" IsVisible="{Binding !IsSwarmRunning}">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <controls:SvgIcon IconName="play" Width="13" Height="13" Foreground="{DynamicResource TextPureWhiteBrush}" />
               <TextBlock Text="Run Swarm" FontSize="12" />
             </StackPanel>
           </Button>
-          <Button Classes="DangerBtn" Padding="14,6" Command="{Binding StopSwarmCommand}" IsVisible="{Binding IsSwarmRunning}">
+          <Button Classes="DangerBtn" Padding="14,6" Margin="0,0,0,4" Command="{Binding StopSwarmCommand}" IsVisible="{Binding IsSwarmRunning}">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <controls:SvgIcon IconName="stop" Width="13" Height="13" Foreground="{DynamicResource AccentRedBrush}" />
               <TextBlock Text="Stop Swarm" FontSize="12" />
             </StackPanel>
           </Button>
-        </StackPanel>
-      </Grid>
+        </WrapPanel>
+      </StackPanel>
 
       <!-- Options Bar -->
       <Border Grid.Row="1" Background="{DynamicResource BgPanelDeepBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,0,14">
-        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
-          <TextBlock Grid.Column="0" Text="Each worker runs concurrently on the active provider/model. Isolated Git worktrees keep your main branch untouched until you apply changes."
-                     FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
-          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+        <StackPanel Spacing="8">
+          <TextBlock Text="Each worker runs concurrently on the active provider/model. Isolated Git worktrees keep your main branch untouched until you apply changes."
+                     FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
+          <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
             <TextBlock Text="Isolated Git worktrees" FontSize="11.5" Foreground="{DynamicResource TextContentBrush}" VerticalAlignment="Center" />
             <ToggleSwitch IsChecked="{Binding SwarmUseIsolatedWorktrees, Mode=TwoWay}"
                           IsEnabled="{Binding !IsSwarmRunning}"
                           OnContent="On" OffContent="Off"
                           VerticalAlignment="Center" />
           </StackPanel>
-        </Grid>
+        </StackPanel>
       </Border>
 
       <!-- Worker Cards -->
@@ -68,12 +68,13 @@
               <Border Background="{DynamicResource BgPanelDeepBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="16" Margin="0,0,0,12">
                 <StackPanel Spacing="10">
                   <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-                    <TextBox Grid.Column="0" Text="{Binding RoleName, Mode=TwoWay}" PlaceholderText="Worker role (e.g. Backend API)" FontWeight="SemiBold" FontSize="13" />
+                    <TextBox Grid.Column="0" Text="{Binding RoleName, Mode=TwoWay}" IsReadOnly="{Binding $parent[UserControl].DataContext.IsSwarmRunning}" PlaceholderText="Worker role (e.g. Backend API)" FontWeight="SemiBold" FontSize="13" />
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                       <Border Background="{Binding StatusBadgeBackground}" CornerRadius="6" Padding="9,4" VerticalAlignment="Center">
                         <TextBlock Text="{Binding StatusText}" FontSize="11" FontWeight="SemiBold" Foreground="{Binding StatusBadgeForeground}" VerticalAlignment="Center" />
                       </Border>
                       <Button Classes="IconBtn" ToolTip.Tip="Remove worker" AutomationProperties.Name="Remove worker"
+                              IsEnabled="{Binding !$parent[UserControl].DataContext.IsSwarmRunning}"
                               Command="{Binding $parent[UserControl].DataContext.RemoveSwarmWorkerCommand}"
                               CommandParameter="{Binding}">
                         <controls:SvgIcon IconName="trash" Width="13" Height="13" Foreground="{DynamicResource AccentRedBrush}" />
@@ -82,6 +83,7 @@
                   </Grid>
 
                   <TextBox Text="{Binding Prompt, Mode=TwoWay}"
+                           IsReadOnly="{Binding $parent[UserControl].DataContext.IsSwarmRunning}"
                            AcceptsReturn="True"
                            TextWrapping="Wrap"
                            MinHeight="72"

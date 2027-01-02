@@ -432,7 +432,8 @@ public sealed partial class MainWindowViewModel
             IsAgyInPath = _agyBinary.IsDirectoryInWindowsPath(bin.ExecutablePath);
             if (_copilotBinary is not null && IsCopilotCliInstalled)
             {
-                IsCopilotInPath = _copilotBinary.IsDirectoryInWindowsPath();
+                // Jangan turunkan status true jika Copilot terpasang di system PATH di luar data/bin
+                IsCopilotInPath = IsCopilotInPath || _copilotBinary.IsDirectoryInWindowsPath();
             }
             ShowToast(msg, ok ? "success" : "error");
         }
@@ -645,9 +646,16 @@ public sealed partial class MainWindowViewModel
                 OnPropertyChanged(nameof(HasAgyQuotaGroups));
                 NotifyActiveAccountFooterChanged();
                 ShowToast($"Removed Antigravity account '{item.DisplayTitle}'.", "info");
-                if (_accounts.GetActiveAgyAccount()?.IsAuthenticated == true)
+                var nextActiveAgy = _accounts.GetActiveAgyAccount();
+                if (nextActiveAgy?.IsAuthenticated == true)
                 {
                     FireAndForget(RefreshAgyQuotaAsync(force: true), nameof(RefreshAgyQuotaAsync));
+                }
+                else
+                {
+                    AgyQuotaSummary = nextActiveAgy is null
+                        ? "Add an Antigravity account in Settings -> Accounts"
+                        : $"Sign in to '{nextActiveAgy.DisplayTitle}' to view live quota";
                 }
             });
     }
@@ -911,8 +919,7 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    [RelayCommand]
-    private void SaveCopilotAccount(CopilotAccountItemViewModel item)
+    private void PersistCopilotAccount(CopilotAccountItemViewModel item, bool showToast, bool refreshQuota)
     {
         item.Profile.Label = string.IsNullOrWhiteSpace(item.Label) ? "GitHub Account" : item.Label.Trim();
         if (!string.IsNullOrWhiteSpace(item.PatInput))
@@ -926,13 +933,20 @@ public sealed partial class MainWindowViewModel
         item.StatusText = item.HasSavedPat ? "Saved (DPAPI encrypted)" : "Saved (no PAT)";
         item.StatusColorHex = item.HasSavedPat ? "#34d399" : "#fbbf24";
         NotifyActiveAccountFooterChanged();
-        ShowToast($"Saved Copilot account '{item.Label}'.", "success");
+        if (showToast)
+        {
+            ShowToast($"Saved Copilot account '{item.Label}'.", "success");
+        }
 
-        if (item.IsActive && item.HasSavedPat)
+        if (refreshQuota && item.IsActive && item.HasSavedPat)
         {
             FireAndForget(RefreshCopilotQuotaAsync(force: true), nameof(RefreshCopilotQuotaAsync));
         }
     }
+
+    [RelayCommand]
+    private void SaveCopilotAccount(CopilotAccountItemViewModel item)
+        => PersistCopilotAccount(item, showToast: true, refreshQuota: true);
 
     [RelayCommand]
     private async Task SetActiveCopilotAccountAsync(CopilotAccountItemViewModel item)
@@ -962,40 +976,51 @@ public sealed partial class MainWindowViewModel
     private async Task TestCopilotAccountAsync(CopilotAccountItemViewModel item)
     {
         if (item.IsBusy) return;
-        SaveCopilotAccount(item);
+        PersistCopilotAccount(item, showToast: false, refreshQuota: false);
 
         var ghProvider = _providers.FirstOrDefault(p => p.Kind == ProviderKind.GitHubModels);
         if (ghProvider is null) return;
 
+        var targetAccountId = item.Id;
         item.IsBusy = true;
         item.StatusText = "Testing PAT & quota...";
         item.StatusColorHex = "#60a5fa";
         try
         {
-            var (ok, msg) = await _router.TestConnectionAsync(ghProvider, CancellationToken.None, item.Id);
-            var pat = _router.ResolveApiKey(ghProvider, item.Id);
-            var quota = !string.IsNullOrWhiteSpace(pat) && _copilotQuota is not null
+            var (ok, msg) = await _router.TestConnectionAsync(ghProvider, CancellationToken.None, targetAccountId);
+            var pat = _router.ResolveApiKey(ghProvider, targetAccountId);
+            var quota = ok && !string.IsNullOrWhiteSpace(pat) && _copilotQuota is not null
                 ? await _copilotQuota.TryFetchRealtimeQuotaAsync(pat)
                 : null;
 
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
+                // Verifikasi profil masih ada & perbarui instance VM yang aktif di koleksi
+                var currentProfile = _accounts.CopilotAccounts.FirstOrDefault(a =>
+                    a.Id.Equals(targetAccountId, StringComparison.OrdinalIgnoreCase));
+                if (currentProfile is null) return;
+
+                var currentVm = CopilotAccounts.FirstOrDefault(a =>
+                    a.Id.Equals(targetAccountId, StringComparison.OrdinalIgnoreCase)) ?? item;
+
                 if (quota is not null)
                 {
                     if (!string.IsNullOrWhiteSpace(quota.AccountLogin))
                     {
-                        item.Profile.AccountLogin = quota.AccountLogin;
-                        item.AccountLogin = quota.AccountLogin;
+                        currentProfile.AccountLogin = quota.AccountLogin;
+                        currentVm.AccountLogin = quota.AccountLogin;
                     }
                     if (!string.IsNullOrWhiteSpace(quota.PlanLabel))
                     {
-                        item.Profile.PlanLabel = quota.PlanLabel;
-                        item.PlanLabel = quota.PlanLabel;
+                        currentProfile.PlanLabel = quota.PlanLabel;
+                        currentVm.PlanLabel = quota.PlanLabel;
                     }
                     _store.SaveAccounts(_accounts);
-                    item.NotifyPatUpdated();
+                    currentVm.NotifyPatUpdated();
 
-                    if (item.IsActive)
+                    var activeCopilot = _accounts.GetActiveCopilotAccount();
+                    if (activeCopilot is not null &&
+                        activeCopilot.Id.Equals(targetAccountId, StringComparison.OrdinalIgnoreCase))
                     {
                         HasCopilotQuota = quota.HasQuota;
                         CopilotPlanLabel = quota.PlanLabel;
@@ -1009,10 +1034,10 @@ public sealed partial class MainWindowViewModel
                     }
                 }
 
-                item.StatusText = msg;
-                item.StatusColorHex = ok ? "#34d399" : "#f87171";
+                currentVm.StatusText = msg;
+                currentVm.StatusColorHex = ok ? "#34d399" : "#f87171";
                 NotifyActiveAccountFooterChanged();
-                ShowToast($"{item.DisplayTitle}: {msg}", ok ? "success" : "error");
+                ShowToast($"{currentVm.DisplayTitle}: {msg}", ok ? "success" : "error");
             });
         }
         catch (Exception ex)
@@ -1020,14 +1045,22 @@ public sealed partial class MainWindowViewModel
             _log.Error("Copilot", $"Connection test failed for Copilot account '{item.DisplayTitle}'", ex);
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
-                item.StatusText = ex.Message;
-                item.StatusColorHex = "#f87171";
-                ShowToast($"{item.DisplayTitle}: {ex.Message}", "error");
+                var currentVm = CopilotAccounts.FirstOrDefault(a =>
+                    a.Id.Equals(targetAccountId, StringComparison.OrdinalIgnoreCase)) ?? item;
+                currentVm.StatusText = ex.Message;
+                currentVm.StatusColorHex = "#f87171";
+                ShowToast($"{currentVm.DisplayTitle}: {ex.Message}", "error");
             });
         }
         finally
         {
-            item.IsBusy = false;
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                item.IsBusy = false;
+                var currentVm = CopilotAccounts.FirstOrDefault(a =>
+                    a.Id.Equals(targetAccountId, StringComparison.OrdinalIgnoreCase));
+                if (currentVm is not null) currentVm.IsBusy = false;
+            });
         }
     }
 

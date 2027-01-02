@@ -94,8 +94,12 @@ public sealed partial class MainWindowViewModel
 
     [RelayCommand]
     private void NewConversation(ProjectItem? project = null)
+        => NewConversationCore(project, clearProject: false);
+
+    private void NewConversationCore(ProjectItem? project, bool clearProject)
     {
         DetachActiveGenerationForConversationSwitch();
+        IsRewindModalOpen = false;
         if (_activeConversation.Messages.Count > 0 &&
             !_deletedConversationIds.Contains(_activeConversation.Id) &&
             _conversations.Any(c => c.Id == _activeConversation.Id))
@@ -104,8 +108,27 @@ public sealed partial class MainWindowViewModel
             _navForwardStack.Clear();
         }
         _sessionApprovedTools = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        _activeConversation = CreateFreshConversation(project ?? SelectedProject);
-        if (project is not null)
+
+        var targetProject = clearProject ? null : (project ?? SelectedProject);
+        _activeConversation = CreateFreshConversation(targetProject);
+
+        if (clearProject)
+        {
+            _isLoadingConversation = true;
+            try
+            {
+                SelectedProject = null;
+                SelectedHostMode = HostMode.Local;
+                SelectedSshHost = null;
+                _activeConversation.HostMode = HostMode.Local;
+                _activeConversation.SshHostId = null;
+            }
+            finally
+            {
+                _isLoadingConversation = false;
+            }
+        }
+        else if (project is not null)
         {
             SelectedProject = project;
             if (project.HostMode == HostMode.Ssh)
@@ -122,6 +145,7 @@ public sealed partial class MainWindowViewModel
                 _activeConversation.SshHostId = null;
             }
         }
+
         ClearMessagesAndDispose();
         SessionDiffFiles.Clear();
         SelectedDiffFile = null;
@@ -136,6 +160,8 @@ public sealed partial class MainWindowViewModel
         UpdateContextRing();
         ActiveView = "Chat";
         RebuildSidebarCollections();
+        // Reset state scroll & hover card pada ChatView agar tidak menyisakan state percakapan lama
+        ScrollToBottomRequested?.Invoke(true);
     }
 
     private void ClearMessagesAndDispose()
@@ -292,14 +318,19 @@ public sealed partial class MainWindowViewModel
     [RelayCommand]
     private void OpenConversation(ConversationListItemViewModel item)
     {
-        if (item.Record.Id == _activeConversation.Id && ActiveView == "Chat") return;
-        if (_activeConversation.Messages.Count > 0)
+        IsSearchOpen = false;
+        if (item.Record.Id == _activeConversation.Id)
+        {
+            ActiveView = "Chat";
+            return;
+        }
+        if (_activeConversation.Messages.Count > 0 &&
+            _conversations.Any(c => c.Id == _activeConversation.Id))
         {
             _navBackStack.Add(_activeConversation.Id);
         }
         _navForwardStack.Clear();
         LoadConversationIntoView(item.Record);
-        IsSearchOpen = false;
         OnPropertyChanged(nameof(CanGoBack));
         OnPropertyChanged(nameof(CanGoForward));
     }
@@ -319,7 +350,11 @@ public sealed partial class MainWindowViewModel
 
         if (prev is not null)
         {
-            _navForwardStack.Add(_activeConversation.Id);
+            if (_activeConversation.Messages.Count > 0 &&
+                _conversations.Any(c => c.Id == _activeConversation.Id))
+            {
+                _navForwardStack.Add(_activeConversation.Id);
+            }
             LoadConversationIntoView(prev);
         }
 
@@ -342,7 +377,11 @@ public sealed partial class MainWindowViewModel
 
         if (next is not null)
         {
-            _navBackStack.Add(_activeConversation.Id);
+            if (_activeConversation.Messages.Count > 0 &&
+                _conversations.Any(c => c.Id == _activeConversation.Id))
+            {
+                _navBackStack.Add(_activeConversation.Id);
+            }
             LoadConversationIntoView(next);
         }
 
@@ -353,6 +392,7 @@ public sealed partial class MainWindowViewModel
     private void LoadConversationIntoView(ConversationRecord record)
     {
         DetachActiveGenerationForConversationSwitch();
+        IsRewindModalOpen = false;
         _sessionApprovedTools = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         _isLoadingConversation = true;
@@ -400,6 +440,10 @@ public sealed partial class MainWindowViewModel
         OnPropertyChanged(nameof(HasBreadcrumb));
         UpdateContextRing();
         RebuildSidebarCollections();
+        if (IsRightPanelVisible && IsGitTab)
+        {
+            FireAndForget(RefreshGitWorkbenchAsync(), nameof(RefreshGitWorkbenchAsync));
+        }
         ScrollToBottomRequested?.Invoke(true);
     }
 

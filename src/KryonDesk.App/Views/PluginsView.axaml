@@ -90,21 +90,38 @@
               </DockPanel>
             </Border>
 
-            <!-- Built-in Connectors Catalog -->
+            <!-- Built-in Connectors Catalog (WrapPanel responsif agar tidak terpotong di jendela sempit) -->
             <ItemsControl ItemsSource="{Binding MarketplaceConnectors}">
               <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate>
-                  <UniformGrid Columns="2" />
+                  <WrapPanel Orientation="Horizontal" />
                 </ItemsPanelTemplate>
               </ItemsControl.ItemsPanel>
               <ItemsControl.ItemTemplate>
                 <DataTemplate DataType="vm:ConnectorCardViewModel">
-                  <Border Background="{DynamicResource BgPanelDeepBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="15" Margin="0,0,12,12"
+                  <Border Width="310" Background="{DynamicResource BgPanelDeepBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="15" Margin="0,0,12,12"
                           Opacity="{Binding CardOpacity}"
                           IsHitTestVisible="{Binding IsInteractive}">
                     <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
-                      <DockPanel Grid.Row="0" LastChildFill="True">
-                        <Button DockPanel.Dock="Right" Classes="OutlineBtn" Padding="10,5" VerticalAlignment="Top"
+                      <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <Grid Grid.Column="0" ColumnDefinitions="Auto,*" ColumnSpacing="10" VerticalAlignment="Center">
+                          <Border Grid.Column="0" Width="38" Height="38" CornerRadius="9" Background="#191922" BorderBrush="#272733" BorderThickness="1">
+                            <controls:SvgIcon IconName="{Binding IconName}" Width="22" Height="22" Foreground="{Binding IconAccentBrush}"
+                                              PreserveExplicitColor="True"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center" />
+                          </Border>
+                          <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <WrapPanel Orientation="Horizontal">
+                              <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,6,0" VerticalAlignment="Center" />
+                              <Border Background="{DynamicResource BgSubtleSurfaceBrush}" CornerRadius="5" Padding="5,1" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding MarketplaceGroup}" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" />
+                              </Border>
+                            </WrapPanel>
+                            <TextBlock Text="{Binding Handle}" FontSize="11" Foreground="{DynamicResource TextIconMutedBrush}" TextTrimming="CharacterEllipsis" />
+                          </StackPanel>
+                        </Grid>
+
+                        <Button Grid.Column="1" Classes="OutlineBtn" Padding="9,5" VerticalAlignment="Top"
                                 IsEnabled="{Binding IsInteractive}"
                                 IsVisible="{Binding IsInteractive}"
                                 Command="{Binding $parent[UserControl].DataContext.OpenConnectorDetailCommand}"
@@ -114,24 +131,7 @@
                             <TextBlock Text="{Binding PrimaryButtonText}" FontSize="11.5" />
                           </StackPanel>
                         </Button>
-
-                        <StackPanel Orientation="Horizontal" Spacing="11" VerticalAlignment="Center">
-                          <Border Width="38" Height="38" CornerRadius="9" Background="#191922" BorderBrush="#272733" BorderThickness="1">
-                            <controls:SvgIcon IconName="{Binding IconName}" Width="22" Height="22" Foreground="{Binding IconAccentBrush}"
-                                              PreserveExplicitColor="True"
-                                              HorizontalAlignment="Center" VerticalAlignment="Center" />
-                          </Border>
-                          <StackPanel Spacing="2" VerticalAlignment="Center">
-                            <StackPanel Orientation="Horizontal" Spacing="6">
-                              <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                              <Border Background="{DynamicResource BgSubtleSurfaceBrush}" CornerRadius="5" Padding="5,1">
-                                <TextBlock Text="{Binding MarketplaceGroup}" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" />
-                              </Border>
-                            </StackPanel>
-                            <TextBlock Text="{Binding Handle}" FontSize="11" Foreground="{DynamicResource TextIconMutedBrush}" />
-                          </StackPanel>
-                        </StackPanel>
-                      </DockPanel>
+                      </Grid>
 
                       <TextBlock Grid.Row="1" Text="{Binding Description}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
 
@@ -175,17 +175,32 @@
                 <ItemsControl.ItemTemplate>
                   <DataTemplate DataType="vm:ConnectorCardViewModel">
                     <Border Background="{DynamicResource BgPanelDeepBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="14" Margin="0,0,0,8">
-                      <DockPanel LastChildFill="True">
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                          <Border Background="{Binding StatusBadgeBg}" CornerRadius="999" Padding="9,3" VerticalAlignment="Center">
+                      <StackPanel Spacing="10">
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                          <Border Grid.Column="0" Width="36" Height="36" CornerRadius="8" Background="#191922" BorderBrush="#272733" BorderThickness="1" VerticalAlignment="Center">
+                            <controls:SvgIcon IconName="{Binding IconName}" Width="20" Height="20" Foreground="{Binding IconAccentBrush}"
+                                              PreserveExplicitColor="True"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center" />
+                          </Border>
+                          <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <WrapPanel Orientation="Horizontal">
+                              <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,7,0" VerticalAlignment="Center" />
+                              <TextBlock Text="{Binding Handle}" FontSize="11.5" Foreground="{DynamicResource TextIconMutedBrush}" VerticalAlignment="Center" />
+                            </WrapPanel>
+                            <TextBlock Text="{Binding LastStatus}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                          </StackPanel>
+                        </Grid>
+
+                        <WrapPanel Orientation="Horizontal">
+                          <Border Background="{Binding StatusBadgeBg}" CornerRadius="999" Padding="9,3" Margin="0,0,8,4" VerticalAlignment="Center">
                             <TextBlock Text="{Binding StatusBadgeText}" FontSize="11" Foreground="{Binding StatusBadgeBrush}" />
                           </Border>
-                          <Button Classes="OutlineBtn" Padding="10,5"
+                          <Button Classes="OutlineBtn" Padding="10,5" Margin="0,0,8,4"
                                   Command="{Binding $parent[UserControl].DataContext.ToggleConnectorCardEnabledCommand}"
                                   CommandParameter="{Binding}">
                             <TextBlock Text="{Binding Enabled, StringFormat='On: {0}'}" FontSize="11.5" />
                           </Button>
-                          <Button Classes="OutlineBtn" Padding="10,5"
+                          <Button Classes="OutlineBtn" Padding="10,5" Margin="0,0,0,4"
                                   Command="{Binding $parent[UserControl].DataContext.OpenConnectorDetailCommand}"
                                   CommandParameter="{Binding}">
                             <StackPanel Orientation="Horizontal" Spacing="5">
@@ -193,23 +208,8 @@
                               <TextBlock Text="Configure" FontSize="11.5" />
                             </StackPanel>
                           </Button>
-                        </StackPanel>
-
-                        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                          <Border Width="36" Height="36" CornerRadius="8" Background="#191922" BorderBrush="#272733" BorderThickness="1">
-                            <controls:SvgIcon IconName="{Binding IconName}" Width="20" Height="20" Foreground="{Binding IconAccentBrush}"
-                                              PreserveExplicitColor="True"
-                                              HorizontalAlignment="Center" VerticalAlignment="Center" />
-                          </Border>
-                          <StackPanel Spacing="2">
-                            <StackPanel Orientation="Horizontal" Spacing="7">
-                              <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                              <TextBlock Text="{Binding Handle}" FontSize="11.5" Foreground="{DynamicResource TextIconMutedBrush}" VerticalAlignment="Center" />
-                            </StackPanel>
-                            <TextBlock Text="{Binding LastStatus}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" MaxWidth="460" />
-                          </StackPanel>
-                        </StackPanel>
-                      </DockPanel>
+                        </WrapPanel>
+                      </StackPanel>
                     </Border>
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
@@ -278,43 +278,41 @@
                   <DataTemplate DataType="models:McpPluginConfig">
                     <Border Background="{DynamicResource BgPanelDeepBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="14" Margin="0,0,0,8">
                       <StackPanel Spacing="8">
-                        <DockPanel>
-                          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6">
-                            <Button Classes="OutlineBtn" Padding="9,4"
-                                    Command="{Binding $parent[UserControl].DataContext.TestPluginCommand}"
-                                    CommandParameter="{Binding}">
-                              <StackPanel Orientation="Horizontal" Spacing="5">
-                                <controls:SvgIcon IconName="refresh" Width="12" Height="12" Foreground="{DynamicResource AccentBlueBrush}" />
-                                <TextBlock Text="Discover" FontSize="11.5" />
-                              </StackPanel>
-                            </Button>
-                            <Button Classes="OutlineBtn" Padding="9,4"
-                                    Command="{Binding $parent[UserControl].DataContext.OpenCustomMcpDetailCommand}"
-                                    CommandParameter="{Binding}">
-                              <StackPanel Orientation="Horizontal" Spacing="5">
-                                <controls:SvgIcon IconName="shield" Width="12" Height="12" Foreground="{DynamicResource AccentPurpleBrush}" />
-                                <TextBlock Text="Permissions" FontSize="11.5" />
-                              </StackPanel>
-                            </Button>
-                            <Button Classes="OutlineBtn" Padding="9,4"
-                                    Command="{Binding $parent[UserControl].DataContext.TogglePluginCommand}"
-                                    CommandParameter="{Binding}">
-                              <TextBlock Text="{Binding Enabled, StringFormat='On: {0}'}" FontSize="11.5" />
-                            </Button>
-                            <Button Classes="IconBtn" ToolTip.Tip="Delete plugin" AutomationProperties.Name="Delete plugin"
-                                    Command="{Binding $parent[UserControl].DataContext.DeletePluginCommand}"
-                                    CommandParameter="{Binding}">
-                              <controls:SvgIcon IconName="trash" Width="14" Height="14" Foreground="{DynamicResource AccentRedBrush}" />
-                            </Button>
-                          </StackPanel>
-
-                          <StackPanel Spacing="2">
-                            <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                            <TextBlock Text="{Binding LastStatus}" FontSize="11" Foreground="{DynamicResource AccentPurpleBrush}" />
-                          </StackPanel>
-                        </DockPanel>
+                        <StackPanel Spacing="2">
+                          <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Text="{Binding LastStatus}" FontSize="11" Foreground="{DynamicResource AccentPurpleBrush}" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
 
                         <TextBlock Text="{Binding Description}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
+
+                        <WrapPanel Orientation="Horizontal">
+                          <Button Classes="OutlineBtn" Padding="9,4" Margin="0,0,6,4"
+                                  Command="{Binding $parent[UserControl].DataContext.TestPluginCommand}"
+                                  CommandParameter="{Binding}">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                              <controls:SvgIcon IconName="refresh" Width="12" Height="12" Foreground="{DynamicResource AccentBlueBrush}" />
+                              <TextBlock Text="Discover" FontSize="11.5" />
+                            </StackPanel>
+                          </Button>
+                          <Button Classes="OutlineBtn" Padding="9,4" Margin="0,0,6,4"
+                                  Command="{Binding $parent[UserControl].DataContext.OpenCustomMcpDetailCommand}"
+                                  CommandParameter="{Binding}">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                              <controls:SvgIcon IconName="shield" Width="12" Height="12" Foreground="{DynamicResource AccentPurpleBrush}" />
+                              <TextBlock Text="Permissions" FontSize="11.5" />
+                            </StackPanel>
+                          </Button>
+                          <Button Classes="OutlineBtn" Padding="9,4" Margin="0,0,6,4"
+                                  Command="{Binding $parent[UserControl].DataContext.TogglePluginCommand}"
+                                  CommandParameter="{Binding}">
+                            <TextBlock Text="{Binding Enabled, StringFormat='On: {0}'}" FontSize="11.5" />
+                          </Button>
+                          <Button Classes="IconBtn" Margin="0,0,0,4" ToolTip.Tip="Delete plugin" AutomationProperties.Name="Delete plugin"
+                                  Command="{Binding $parent[UserControl].DataContext.DeletePluginCommand}"
+                                  CommandParameter="{Binding}">
+                            <controls:SvgIcon IconName="trash" Width="14" Height="14" Foreground="{DynamicResource AccentRedBrush}" />
+                          </Button>
+                        </WrapPanel>
                       </StackPanel>
                     </Border>
                   </DataTemplate>
@@ -352,26 +350,36 @@
                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
               </Border>
 
-              <DockPanel LastChildFill="True">
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                  <Button Classes="OutlineBtn" Padding="12,6" CornerRadius="999"
+              <StackPanel Spacing="10">
+                <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding Name}" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,10,0" VerticalAlignment="Center" />
+                  <Border Background="#1c1c24" BorderBrush="#2c2c38" BorderThickness="1" CornerRadius="999" Padding="10,3" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Handle}" FontSize="11.5" Foreground="{DynamicResource TextContentBrush}" />
+                  </Border>
+                </WrapPanel>
+
+                <WrapPanel Orientation="Horizontal">
+                  <Button Classes="OutlineBtn" Padding="12,6" Margin="0,0,8,4" CornerRadius="999"
+                          IsEnabled="{Binding !$parent[UserControl].DataContext.IsConnectorBusy}"
                           Command="{Binding $parent[UserControl].DataContext.ToggleSelectedConnectorEnabledCommand}">
                     <TextBlock Text="{Binding EnabledToggleText}" FontSize="12" />
                   </Button>
-                  <Button Classes="PrimaryBtn" Padding="14,6" CornerRadius="999"
-                          IsVisible="{Binding IsConnected}"
+                  <Button Classes="PrimaryBtn" Padding="14,6" Margin="0,0,8,4" CornerRadius="999"
+                          IsVisible="{Binding CanDisconnect}"
+                          IsEnabled="{Binding !$parent[UserControl].DataContext.IsConnectorBusy}"
                           Command="{Binding $parent[UserControl].DataContext.DisconnectSelectedConnectorCommand}">
                     <TextBlock Text="Disconnect" FontSize="12" />
                   </Button>
-                  <Button Classes="OutlineBtn" Padding="12,6" CornerRadius="999"
+                  <Button Classes="OutlineBtn" Padding="12,6" Margin="0,0,8,4" CornerRadius="999"
                           IsVisible="{Binding IsCustomMcp}"
+                          IsEnabled="{Binding !$parent[UserControl].DataContext.IsConnectorBusy}"
                           Command="{Binding $parent[UserControl].DataContext.RediscoverSelectedCustomMcpCommand}">
                     <StackPanel Orientation="Horizontal" Spacing="5">
                       <controls:SvgIcon IconName="refresh" Width="12" Height="12" Foreground="{DynamicResource AccentBlueBrush}" />
                       <TextBlock Text="Rediscover" FontSize="12" />
                     </StackPanel>
                   </Button>
-                  <Button Classes="IconBtn" ToolTip.Tip="More connector options" AutomationProperties.Name="More connector options">
+                  <Button Classes="IconBtn" Margin="0,0,0,4" ToolTip.Tip="More connector options" AutomationProperties.Name="More connector options">
                     <controls:SvgIcon IconName="more-horizontal" Width="16" Height="16" Foreground="{DynamicResource TextContentBrush}" />
                     <Button.Flyout>
                       <Flyout Placement="BottomEdgeAlignedRight">
@@ -388,15 +396,8 @@
                       </Flyout>
                     </Button.Flyout>
                   </Button>
-                </StackPanel>
-
-                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                  <TextBlock Text="{Binding Name}" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
-                  <Border Background="#1c1c24" BorderBrush="#2c2c38" BorderThickness="1" CornerRadius="999" Padding="10,3" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding Handle}" FontSize="11.5" Foreground="{DynamicResource TextContentBrush}" />
-                  </Border>
-                </StackPanel>
-              </DockPanel>
+                </WrapPanel>
+              </StackPanel>
 
               <StackPanel Orientation="Horizontal" Spacing="8">
                 <TextBlock Text="{Binding ConnectionPillText}" FontSize="12" FontWeight="Medium" Foreground="{Binding ConnectionPillBrush}" />
@@ -423,13 +424,14 @@
                     <TextBlock Text="Default Cloudflare Account ID (optional, for Pages / Workers / R2)" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" />
                     <TextBox Text="{Binding AccountIdInput, Mode=TwoWay}" PlaceholderText="32-character Cloudflare Account ID" />
                   </StackPanel>
-                  <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button Classes="PrimaryBtn"
+                  <WrapPanel Orientation="Horizontal">
+                    <Button Classes="PrimaryBtn" Margin="0,0,8,4"
+                            IsEnabled="{Binding !$parent[UserControl].DataContext.IsConnectorBusy}"
                             Command="{Binding $parent[UserControl].DataContext.SaveAndTestConnectorCommand}">
                       <TextBlock Text="Save &amp; Test Connection" FontSize="12" />
                     </Button>
-                    <TextBlock IsVisible="{Binding HasSavedCredentials}" Text="Token stored securely (leave blank to keep existing)" FontSize="11" Foreground="{DynamicResource TextIconMutedBrush}" VerticalAlignment="Center" />
-                  </StackPanel>
+                    <TextBlock IsVisible="{Binding HasSavedCredentials}" Text="Token stored securely (leave blank to keep existing)" FontSize="11" Foreground="{DynamicResource TextIconMutedBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                  </WrapPanel>
                 </StackPanel>
 
                 <!-- OAuth2 PKCE Flow (Google Workspace / OneDrive) -->
@@ -458,6 +460,7 @@
 
                   <DockPanel LastChildFill="False">
                     <Button DockPanel.Dock="Left" Classes="PrimaryBtn"
+                            IsEnabled="{Binding !$parent[UserControl].DataContext.IsConnectorBusy}"
                             Command="{Binding $parent[UserControl].DataContext.ConnectConnectorOAuthCommand}">
                       <StackPanel Orientation="Horizontal" Spacing="6">
                         <controls:SvgIcon IconName="external-link" Width="13" Height="13" Foreground="{DynamicResource TextPureWhiteBrush}" />
@@ -483,6 +486,7 @@
                       </StackPanel>
                       <StackPanel Orientation="Horizontal" Spacing="8">
                         <Button Classes="OutlineBtn" Padding="10,5"
+                                IsEnabled="{Binding !$parent[UserControl].DataContext.IsConnectorBusy}"
                                 Command="{Binding $parent[UserControl].DataContext.SaveAndTestConnectorCommand}">
                           <TextBlock Text="Save &amp; Test Token" FontSize="11.5" />
                         </Button>

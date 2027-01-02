@@ -27,6 +27,7 @@ public sealed class SlidingBlocksLoader : Control
     private readonly List<Visual> _trackedAncestors = [];
     private MainWindowViewModel? _subscribedVm;
     private bool _isAttached;
+    private bool _cachedCanAnimate = true;
 
     public SlidingBlocksLoader()
     {
@@ -38,7 +39,7 @@ public sealed class SlidingBlocksLoader : Control
         };
         _timer.Tick += (_, _) =>
         {
-            if (!_isAttached || !IsEffectivelyVisible || !IsEnabled || !ShouldAnimate())
+            if (!_isAttached || !IsEffectivelyVisible || !IsEnabled || !_cachedCanAnimate)
             {
                 UpdateTimerState();
                 InvalidateVisual();
@@ -55,6 +56,7 @@ public sealed class SlidingBlocksLoader : Control
         AppIconThemeManager.ModeChanged += OnIconColorModeChanged;
         AttachAncestorVisibilityWatchers();
         AttachAnimationVmWatcher();
+        RefreshCanAnimate();
         UpdateTimerState();
     }
 
@@ -70,10 +72,12 @@ public sealed class SlidingBlocksLoader : Control
 
     private void OnIconColorModeChanged(IconColorMode _) => InvalidateVisual();
 
-    private bool ShouldAnimate()
+    private void RefreshCanAnimate()
     {
-        var reducedMotion = TopLevel.GetTopLevel(this)?.DataContext is MainWindowViewModel vm && vm.ReducedMotion;
-        return AppAnimationPolicy.ShouldAnimate(reducedMotion);
+        var reducedMotion = _subscribedVm is not null
+            ? _subscribedVm.ReducedMotion
+            : (TopLevel.GetTopLevel(this)?.DataContext is MainWindowViewModel vm && vm.ReducedMotion);
+        _cachedCanAnimate = AppAnimationPolicy.ShouldAnimate(reducedMotion);
     }
 
     private void AttachAnimationVmWatcher()
@@ -99,6 +103,7 @@ public sealed class SlidingBlocksLoader : Control
     {
         if (e.PropertyName is nameof(MainWindowViewModel.ForceSmoothAnimations) or nameof(MainWindowViewModel.ReducedMotion))
         {
+            RefreshCanAnimate();
             UpdateTimerState();
             InvalidateVisual();
         }
@@ -144,7 +149,8 @@ public sealed class SlidingBlocksLoader : Control
 
     private void UpdateTimerState()
     {
-        var shouldRun = _isAttached && IsEffectivelyVisible && IsEnabled && ShouldAnimate();
+        if (_isAttached) RefreshCanAnimate();
+        var shouldRun = _isAttached && IsEffectivelyVisible && IsEnabled && _cachedCanAnimate;
         if (shouldRun)
         {
             if (!_clock.IsRunning) _clock.Start();
@@ -177,7 +183,7 @@ public sealed class SlidingBlocksLoader : Control
         (double X, double Y) b1;
         (double X, double Y) b2;
 
-        if (!ShouldAnimate())
+        if (!_cachedCanAnimate)
         {
             // Posisi statis awal: Kiri-Atas, Kiri-Bawah, Kanan-Bawah (Kanan-Atas kosong)
             b0 = (0.0, 0.0);

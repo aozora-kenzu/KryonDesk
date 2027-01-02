@@ -137,6 +137,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private bool _suppressChatFontSizePersist;
     private bool _suppressIconColorPersist;
     private bool _suppressNotificationPersist;
+    private bool _suppressSettingsPersist;
 
     public ObservableCollection<AppFontOptionViewModel> AvailableFonts { get; } = [];
     public FontFamily SelectedFontPreviewFamily => SelectedFontOption?.PreviewFontFamily ?? Services.AppFontManager.CurrentFontFamily;
@@ -195,6 +196,26 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _isInstallingUpdate;
     private UpdateInfo? _lastUpdateInfo;
 
+    public bool CanCheckForUpdates => !IsCheckingUpdate && !IsInstallingUpdate;
+    public bool CanInstallUpdate => IsUpdateAvailable && !IsCheckingUpdate && !IsInstallingUpdate;
+
+    partial void OnIsCheckingUpdateChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanCheckForUpdates));
+        OnPropertyChanged(nameof(CanInstallUpdate));
+    }
+
+    partial void OnIsInstallingUpdateChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanCheckForUpdates));
+        OnPropertyChanged(nameof(CanInstallUpdate));
+    }
+
+    partial void OnIsUpdateAvailableChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanInstallUpdate));
+    }
+
     // GitHub Copilot CLI Portable & Live Quota (%) state
     [ObservableProperty] private string _copilotCliStatusText = "Checking Copilot CLI...";
     [ObservableProperty] private bool _isCopilotCliInstalled;
@@ -237,7 +258,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             _settings.MonthlyByokBudgetUsd,
             _settings.DisplayCurrencyCode,
             _settings.CurrencyRatesPerUsd);
-        _lastNotifiedBudgetAlertKey = string.Empty;
         _store.SaveSettings(_settings);
         foreach (var msg in Messages)
         {
@@ -621,7 +641,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         if (_settings.AutoCheckUpdates)
         {
-            FireAndForget(CheckForUpdatesAsync(silentIfUpToDate: true), nameof(CheckForUpdatesAsync));
+            FireAndForget(CheckForUpdatesCoreAsync(silentIfUpToDate: true), nameof(CheckForUpdatesCoreAsync));
         }
 
         FireAndForget(RefreshCopilotStatusAsync(), nameof(RefreshCopilotStatusAsync));
@@ -659,6 +679,31 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsEditorView));
         OnPropertyChanged(nameof(ShowSidePanelFileEditor));
         OnPropertyChanged(nameof(ShowFullEditorControl));
+        OnPropertyChanged(nameof(ShowSidePanelImagePreview));
+        OnPropertyChanged(nameof(ShowFullEditorImagePreview));
+        OnPropertyChanged(nameof(ShowSidePanelBinaryNotice));
+        OnPropertyChanged(nameof(ShowFullEditorBinaryNotice));
+    }
+
+    partial void OnIsRightPanelVisibleChanged(bool value)
+    {
+        if (!value) return;
+        if (RightPanelTab == "Files" && FileBrowserEntries.Count == 0 && !IsFileBrowserLoading)
+        {
+            FireAndForget(LoadFileBrowserRootAsync(), nameof(LoadFileBrowserRootAsync));
+        }
+        else if (RightPanelTab == "Git")
+        {
+            FireAndForget(RefreshGitWorkbenchAsync(), nameof(RefreshGitWorkbenchAsync));
+        }
+    }
+
+    partial void OnIsSettingsOpenChanged(bool value)
+    {
+        if (!value)
+        {
+            SyncFormFieldsFromSettings();
+        }
     }
 
     partial void OnRightPanelTabChanged(string value)
@@ -698,13 +743,18 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsSettingsGeneral));
         OnPropertyChanged(nameof(IsSettingsAppearance));
         OnPropertyChanged(nameof(IsSettingsUsage));
-        if (value == "Usage")
+        RefreshActiveSettingsTabData(value);
+    }
+
+    private void RefreshActiveSettingsTabData(string tab)
+    {
+        if (tab == "Usage")
         {
             RefreshUsageSummary();
             FireAndForget(RefreshAgyQuotaAsync(force: false), nameof(RefreshAgyQuotaAsync));
             FireAndForget(RefreshCopilotQuotaAsync(force: false), nameof(RefreshCopilotQuotaAsync));
         }
-        else if (value == "Accounts")
+        else if (tab == "Accounts")
         {
             FireAndForget(RefreshAgyStatusAsync(), nameof(RefreshAgyStatusAsync));
             FireAndForget(RefreshCopilotStatusAsync(), nameof(RefreshCopilotStatusAsync));
@@ -726,7 +776,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             _activeConversation is not null &&
             ConversationContextGuard.ShouldSyncConversationProject(_activeConversation.Id, _generatingConversationId))
         {
+            var projectChanged = !string.Equals(_activeConversation.ProjectId, value?.Id, StringComparison.Ordinal);
             _activeConversation.ProjectId = value?.Id;
+            if (projectChanged)
+            {
+                // Bersihkan worktree/branch dari project sebelumnya agar tool tidak memakai path lama
+                _activeConversation.WorktreePath = null;
+                _activeConversation.GitBranch = string.Empty;
+            }
             PersistActiveConversationMetadataIfSaved();
         }
         if (value is not null)
@@ -742,6 +799,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             ActiveBranchDisplay = "Local Checkout";
         }
         OnFileBrowserContextChanged();
+        if (IsRightPanelVisible && IsGitTab)
+        {
+            FireAndForget(RefreshGitWorkbenchAsync(), nameof(RefreshGitWorkbenchAsync));
+        }
     }
 
     partial void OnSelectedHostModeChanged(HostMode value)
@@ -848,6 +909,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     partial void OnIsGeneratingChanged(bool value)
     {
         OnPropertyChanged(nameof(CanSendMessage));
+        OnPropertyChanged(nameof(CanConfirmRewind));
     }
 
     partial void OnModelSearchQueryChanged(string value)
@@ -1000,8 +1062,20 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     partial void OnForceSmoothAnimationsChanged(bool value)
     {
-        if (value && ReducedMotion) ReducedMotion = false;
         Services.AppAnimationPolicy.ForceSmoothAnimations = value;
+        if (_suppressSettingsPersist) return;
+
+        var prev = _suppressSettingsPersist;
+        _suppressSettingsPersist = true;
+        try
+        {
+            if (value && ReducedMotion) ReducedMotion = false;
+        }
+        finally
+        {
+            _suppressSettingsPersist = prev;
+        }
+
         _settings.ForceSmoothAnimations = value;
         _settings.ReducedMotion = ReducedMotion;
         _store.SaveSettings(_settings);
@@ -1009,33 +1083,56 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     partial void OnReducedMotionChanged(bool value)
     {
-        if (value && ForceSmoothAnimations) ForceSmoothAnimations = false;
+        if (_suppressSettingsPersist) return;
+
+        var prev = _suppressSettingsPersist;
+        _suppressSettingsPersist = true;
+        try
+        {
+            if (value && ForceSmoothAnimations) ForceSmoothAnimations = false;
+        }
+        finally
+        {
+            _suppressSettingsPersist = prev;
+        }
+
+        Services.AppAnimationPolicy.ForceSmoothAnimations = ForceSmoothAnimations;
         _settings.ReducedMotion = value;
         _settings.ForceSmoothAnimations = ForceSmoothAnimations;
         _store.SaveSettings(_settings);
     }
 
+    partial void OnAutoCheckUpdatesChanged(bool value)
+    {
+        if (_suppressSettingsPersist || _settings.AutoCheckUpdates == value) return;
+        _settings.AutoCheckUpdates = value;
+        _store.SaveSettings(_settings);
+    }
+
     partial void OnAutoGenerateTitlesChanged(bool value)
     {
-        if (_settings.AutoGenerateTitles == value) return;
+        if (_suppressSettingsPersist || _settings.AutoGenerateTitles == value) return;
         _settings.AutoGenerateTitles = value;
         _store.SaveSettings(_settings);
     }
 
     partial void OnEnableDesktopNotificationsChanged(bool value)
     {
+        if (_suppressSettingsPersist || _settings.EnableDesktopNotifications == value) return;
         _settings.EnableDesktopNotifications = value;
         _store.SaveSettings(_settings);
     }
 
     partial void OnEnableNotificationSoundChanged(bool value)
     {
+        if (_suppressSettingsPersist || _settings.EnableNotificationSound == value) return;
         _settings.EnableNotificationSound = value;
         _store.SaveSettings(_settings);
     }
 
     partial void OnNotifyOnlyWhenUnfocusedChanged(bool value)
     {
+        if (_suppressSettingsPersist || _settings.NotifyOnlyWhenUnfocused == value) return;
         _settings.NotifyOnlyWhenUnfocused = value;
         _store.SaveSettings(_settings);
     }
@@ -1133,16 +1230,24 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         InitializeChatAppearanceFromSettings();
 
-        DisplayName = string.IsNullOrWhiteSpace(_settings.DisplayName) ? "AKZ" : _settings.DisplayName;
-        PreferredIdeCommand = string.IsNullOrWhiteSpace(_settings.PreferredIdeCommand) ? "zed" : _settings.PreferredIdeCommand;
-        ForceSmoothAnimations = _settings.ForceSmoothAnimations;
-        Services.AppAnimationPolicy.ForceSmoothAnimations = ForceSmoothAnimations;
-        ReducedMotion = _settings.ReducedMotion;
-        AutoCheckUpdates = _settings.AutoCheckUpdates;
-        AutoGenerateTitles = _settings.AutoGenerateTitles;
-        EnableDesktopNotifications = _settings.EnableDesktopNotifications;
-        EnableNotificationSound = _settings.EnableNotificationSound;
-        NotifyOnlyWhenUnfocused = _settings.NotifyOnlyWhenUnfocused;
+        _suppressSettingsPersist = true;
+        try
+        {
+            DisplayName = string.IsNullOrWhiteSpace(_settings.DisplayName) ? "AKZ" : _settings.DisplayName;
+            PreferredIdeCommand = string.IsNullOrWhiteSpace(_settings.PreferredIdeCommand) ? "zed" : _settings.PreferredIdeCommand;
+            ForceSmoothAnimations = _settings.ForceSmoothAnimations;
+            Services.AppAnimationPolicy.ForceSmoothAnimations = ForceSmoothAnimations;
+            ReducedMotion = _settings.ReducedMotion;
+            AutoCheckUpdates = _settings.AutoCheckUpdates;
+            AutoGenerateTitles = _settings.AutoGenerateTitles;
+            EnableDesktopNotifications = _settings.EnableDesktopNotifications;
+            EnableNotificationSound = _settings.EnableNotificationSound;
+            NotifyOnlyWhenUnfocused = _settings.NotifyOnlyWhenUnfocused;
+        }
+        finally
+        {
+            _suppressSettingsPersist = false;
+        }
         _suppressNotificationPersist = true;
         try
         {
@@ -1289,6 +1394,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             SelectedModel = AvailableModels.FirstOrDefault(m => m.Id == _settings.DefaultModelId && m.ProviderId == SelectedProvider?.Id)
                             ?? AvailableModels.FirstOrDefault(m => m.ProviderId == SelectedProvider?.Id)
                             ?? AvailableModels.FirstOrDefault();
+        }
+
+        // Pastikan SelectedProvider selalu selaras dengan SelectedModel bila provider sebelumnya tidak memiliki model ter-cache
+        if (SelectedModel is not null &&
+            !string.Equals(SelectedProvider?.Id, SelectedModel.ProviderId, StringComparison.OrdinalIgnoreCase))
+        {
+            SelectedProvider = _providers.FirstOrDefault(p => p.Id == SelectedModel.ProviderId && p.Enabled) ?? SelectedProvider;
         }
 
         RebuildFilteredModels();
@@ -1678,9 +1790,21 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         AutomationsList.Clear();
         foreach (var a in _automations) AutomationsList.Add(a);
+        UpdateAutomationsSnapshot();
 
         PluginsList.Clear();
-        foreach (var p in _plugins) PluginsList.Add(p);
+        var pluginQuery = (PluginsSearchQuery ?? string.Empty).Trim();
+        foreach (var p in _plugins)
+        {
+            if (string.IsNullOrEmpty(pluginQuery) ||
+                p.Name.Contains(pluginQuery, StringComparison.OrdinalIgnoreCase) ||
+                (p.Description?.Contains(pluginQuery, StringComparison.OrdinalIgnoreCase) == true) ||
+                (p.Command?.Contains(pluginQuery, StringComparison.OrdinalIgnoreCase) == true) ||
+                (p.EndpointUrl?.Contains(pluginQuery, StringComparison.OrdinalIgnoreCase) == true))
+            {
+                PluginsList.Add(p);
+            }
+        }
 
         OnPropertyChanged(nameof(EnabledAutomationsCount));
         OnPropertyChanged(nameof(EnabledPluginsCount));
@@ -1755,6 +1879,23 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         StopGeneration();
         _terminal.Dispose();
+        CancelActiveConnectorOperation();
+
+        var fileBrowserCts = Interlocked.Exchange(ref _fileBrowserCts, null);
+        try
+        {
+            fileBrowserCts?.Cancel();
+            fileBrowserCts?.Dispose();
+        }
+        catch (ObjectDisposedException) { }
+
+        var swarmCts = Interlocked.Exchange(ref _swarmCts, null);
+        try
+        {
+            swarmCts?.Cancel();
+            swarmCts?.Dispose();
+        }
+        catch (ObjectDisposedException) { }
         var cts = Interlocked.Exchange(ref _generationCts, null);
         try
         {
